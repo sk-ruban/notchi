@@ -106,6 +106,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
 
         let contentView = NotchContentView()
         let hostingView = NSHostingView(rootView: contentView)
+        // The hosting view is pinned to the panel by constraints below; letting it also publish
+        // its SwiftUI content's ideal and maximum size as constraints makes every animation
+        // frame re-measure the whole notch view tree for Auto Layout.
+        hostingView.sizingOptions = []
 
         let hitTestView = NotchHitTestView()
         hitTestView.panelManager = NotchPanelManager.shared
