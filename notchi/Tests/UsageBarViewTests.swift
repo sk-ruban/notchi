@@ -98,7 +98,7 @@ final class UsageBarViewTests: XCTestCase {
         let view = UsageBarView(
             usage: nil,
             isLoading: false,
-            error: "Start a Claude Code session to track usage",
+            error: "Open Claude Code in a terminal to refresh usage",
             statusMessage: nil,
             isStale: false,
             recoveryAction: .waitForClaudeCode,

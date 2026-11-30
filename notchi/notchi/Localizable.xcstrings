@@ -6376,6 +6376,40 @@
         }
       }
     },
+    "Open Claude Code in a terminal to refresh usage" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用状況を更新するにはターミナルで Claude Code を開いてください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용량을 새로 고치려면 터미널에서 Claude Code를 열어 주세요"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở Claude Code trong terminal để làm mới mức sử dụng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在终端中打开 Claude Code 以刷新用量"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在終端機中開啟 Claude Code 以重新整理用量"
+          }
+        }
+      }
+    },
     "Open Codex in Terminal" : {
       "localizations" : {
         "ja" : {
@@ -7861,40 +7895,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 GitHub 上加星標"
-          }
-        }
-      }
-    },
-    "Start a Claude Code session to track usage" : {
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "使用状況を追跡するには Claude Code セッションを開始してください"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "사용량을 추적하려면 Claude Code 세션을 시작해 주세요"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bắt đầu phiên Claude Code để theo dõi mức sử dụng"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "开始 Claude Code 会话以跟踪用量"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "開始 Claude Code 工作階段以追蹤用量"
           }
         }
       }
