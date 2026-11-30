@@ -72,6 +72,10 @@ final class ClaudeUsageService {
     private static let headersFallbackOAuthProbeInterval: TimeInterval = 600
     private static let headersFallbackRefreshInterval: TimeInterval = 60
     private static let resumeReconnectDelay: TimeInterval = 2
+    // A terminal session renews the stored token; sessions started from other apps may not.
+    private static var waitForClaudeCodeMessage: String {
+        String(localized: "Open Claude Code in a terminal to refresh usage")
+    }
     private static let selfHealRetryInterval: TimeInterval = 300
 
     private let dependencies: ClaudeUsageServiceDependencies
@@ -906,7 +910,7 @@ final class ClaudeUsageService {
                 return .handled
             }
 
-            presentWaitForClaudeCode(message: String(localized: "Start a Claude Code session to track usage"))
+            presentWaitForClaudeCode(message: Self.waitForClaudeCodeMessage)
             haltPolling()
             return .handled
         }
@@ -930,7 +934,7 @@ final class ClaudeUsageService {
             return .retry(credentialToken)
         }
 
-        return .waitForClaudeCode(String(localized: "Start a Claude Code session to track usage"))
+        return .waitForClaudeCode(Self.waitForClaudeCodeMessage)
     }
 
     private func recoverFromEmptyHeadersFallback(afterOAuth403With currentToken: String, userInitiated: Bool) async {

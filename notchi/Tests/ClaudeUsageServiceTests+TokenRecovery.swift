@@ -2,6 +2,8 @@ import Foundation
 import XCTest
 @testable import notchi
 
+private let waitForClaudeCodeMessage = "Open Claude Code in a terminal to refresh usage"
+
 extension ClaudeUsageServiceTests {
     func testReconnectStateSchedulesSelfHealRetryThatResumesPolling() async throws {
         let scheduler = PollSchedulerSpy()
@@ -338,7 +340,7 @@ extension ClaudeUsageServiceTests {
         await Task.yield()
 
         XCTAssertTrue(usageSettings.isUsageEnabled)
-        XCTAssertEqual(service.error, "Start a Claude Code session to track usage")
+        XCTAssertEqual(service.error, waitForClaudeCodeMessage)
         XCTAssertEqual(service.recoveryAction, .waitForClaudeCode)
         XCTAssertTrue(scheduler.intervals.isEmpty)
     }
@@ -475,7 +477,7 @@ extension ClaudeUsageServiceTests {
         await Task.yield()
 
         XCTAssertNil(service.error)
-        XCTAssertEqual(service.statusMessage, "Start a Claude Code session to track usage")
+        XCTAssertEqual(service.statusMessage, waitForClaudeCodeMessage)
         XCTAssertTrue(service.isUsageStale)
         XCTAssertEqual(service.recoveryAction, .waitForClaudeCode)
         XCTAssertEqual(service.currentUsage?.usagePercentage, 55)
@@ -505,7 +507,7 @@ extension ClaudeUsageServiceTests {
             let service = ClaudeUsageService(dependencies: dependencies)
             usageSettings.isUsageEnabled = true
             service.recoveryAction = .waitForClaudeCode
-            service.error = "Start a Claude Code session to track usage"
+            service.error = waitForClaudeCodeMessage
 
             service.handleClaudeResumeTrigger(trigger)
 
@@ -626,7 +628,7 @@ extension ClaudeUsageServiceTests {
         let service = ClaudeUsageService(dependencies: dependencies)
         usageSettings.isUsageEnabled = true
         service.recoveryAction = .waitForClaudeCode
-        service.error = "Start a Claude Code session to track usage"
+        service.error = waitForClaudeCodeMessage
 
         service.handleClaudeResumeTrigger(.sessionStart)
         XCTAssertEqual(scheduler.intervals, [2])
@@ -751,7 +753,7 @@ extension ClaudeUsageServiceTests {
 
         XCTAssertEqual(clearCachedTokenCalls, 1)
         XCTAssertNil(service.currentUsage)
-        XCTAssertEqual(service.error, "Start a Claude Code session to track usage")
+        XCTAssertEqual(service.error, waitForClaudeCodeMessage)
         XCTAssertNil(service.statusMessage)
         XCTAssertEqual(service.recoveryAction, .waitForClaudeCode)
         XCTAssertTrue(scheduler.intervals.isEmpty)
@@ -853,7 +855,7 @@ extension ClaudeUsageServiceTests {
         XCTAssertEqual(refreshCalls, 1)
         XCTAssertFalse(fetchCalled)
         XCTAssertNil(service.currentUsage)
-        XCTAssertEqual(service.error, "Start a Claude Code session to track usage")
+        XCTAssertEqual(service.error, waitForClaudeCodeMessage)
         XCTAssertEqual(service.recoveryAction, .waitForClaudeCode)
         XCTAssertTrue(scheduler.intervals.isEmpty)
     }
