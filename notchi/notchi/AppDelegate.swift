@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
 
         NSApplication.shared.setActivationPolicy(.accessory)
         setupNotchWindow()
+        FloatingPanelController.shared.restoreIfNeeded()
         globalShortcutService.start()
         installMinimizeShortcutGuard()
         observeScreenChanges()

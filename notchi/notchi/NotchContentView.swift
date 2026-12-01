@@ -618,6 +618,11 @@ struct NotchContentView: View {
                                 label: isMuted ? String(localized: "Unmute") : String(localized: "Mute"),
                                 action: toggleMute
                             )
+                            PanelHeaderButton(
+                                sfSymbol: "pip.exit",
+                                label: String(localized: "Float panel"),
+                                action: popOutToFloatingPanel
+                            )
                         }
                         .padding(.leading, 12 * panelScale)
                     }
@@ -849,6 +854,12 @@ struct NotchContentView: View {
     private func toggleMute() {
         haptics.playToggle()
         AppSettings.toggleMute()
+    }
+
+    private func popOutToFloatingPanel() {
+        haptics.playNavigationTap()
+        FloatingPanelController.shared.show()
+        panelManager.collapse()
     }
 }
 
