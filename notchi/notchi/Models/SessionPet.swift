@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What a session's sprite is drawn as: its provider's own mascot, or one of the rare creatures.
+/// What a session's sprite is drawn as: its provider's own mascot, or one of the four creatures.
 /// A pet is only a look. The session keeps its provider for usage, hooks and the notch slots.
 enum SessionPet: String, CaseIterable {
     case own, cat, frog, ghost, octopus
@@ -34,18 +34,19 @@ struct SessionAppearance: Equatable {
     let pet: SessionPet
     let color: ClaudeAccountColor
 
-    /// One session in this many is a rare creature; the rest keep their provider's mascot.
-    static let rareCreatureOdds: UInt64 = 10
+    /// One session in this many is a creature, each of the four as likely as the others. The rest, 80%,
+    /// keep their provider's mascot.
+    static let creatureOdds: UInt64 = 5
 
-    /// Orange, Claude's own color, comes up most: weight 4 against 1 for each other color,
-    /// so about 44% of sessions are orange and about 11% each of the rest.
-    static let colorWeights: [(color: ClaudeAccountColor, weight: UInt64)] =
-        ClaudeAccountColor.allCases.map { ($0, $0 == .orange ? 4 : 1) }
+    /// A session that keeps its own mascot is mostly orange, Claude's own color: weight 35 against 3 for
+    /// each other color, so 70% of them are orange and 6% each of the rest.
+    static let ownColorWeights: [(color: ClaudeAccountColor, weight: UInt64)] =
+        ClaudeAccountColor.allCases.map { ($0, $0 == .orange ? 35 : 3) }
 
-    static func weightedColor(roll: UInt64) -> ClaudeAccountColor {
-        let total = colorWeights.reduce(0) { $0 + $1.weight }
+    static func ownColor(roll: UInt64) -> ClaudeAccountColor {
+        let total = ownColorWeights.reduce(0) { $0 + $1.weight }
         var remaining = roll % total
-        for entry in colorWeights {
+        for entry in ownColorWeights {
             if remaining < entry.weight { return entry.color }
             remaining -= entry.weight
         }
@@ -54,10 +55,14 @@ struct SessionAppearance: Equatable {
 
     static func random(forKey key: String) -> SessionAppearance {
         var random = StableRandom(key: key)
-        let color = weightedColor(roll: random.next())
-        let isRare = random.next() % rareCreatureOdds == 0
+        // The pet is drawn first: the odds of each color depend on it.
+        guard random.next() % creatureOdds == 0 else {
+            return SessionAppearance(pet: .own, color: ownColor(roll: random.next()))
+        }
         let creature = SessionPet.creatures[Int(random.next() % UInt64(SessionPet.creatures.count))]
-        return SessionAppearance(pet: isRare ? creature : .own, color: color)
+        // Orange is the Claude mascot's color, not a creature's, so a creature takes any color evenly.
+        let colors = ClaudeAccountColor.allCases
+        return SessionAppearance(pet: creature, color: colors[Int(random.next() % UInt64(colors.count))])
     }
 }
 

@@ -45,11 +45,12 @@ final class SessionAppearanceTests: XCTestCase {
     // Worked out by hand from FNV-1a and SplitMix64, so a hash that changes between launches can't pass.
     func testLooksAreTheSameOnEveryLaunch() {
         let expected: [(String, SessionAppearance)] = [
-            ("name:billing-fix", SessionAppearance(pet: .own, color: .orange)),
+            ("name:billing-fix", SessionAppearance(pet: .own, color: .purple)),
             ("dir:/tmp/project", SessionAppearance(pet: .own, color: .orange)),
-            ("name:café ☕️", SessionAppearance(pet: .own, color: .purple)),
-            ("dir:/Users/someone/projects/project-5", SessionAppearance(pet: .frog, color: .teal)),
-            ("dir:/Users/someone/projects/project-27", SessionAppearance(pet: .ghost, color: .pink)),
+            ("name:café ☕️", SessionAppearance(pet: .octopus, color: .purple)),
+            ("dir:/Users/someone/projects/project-1", SessionAppearance(pet: .cat, color: .blue)),
+            ("dir:/Users/someone/projects/project-7", SessionAppearance(pet: .ghost, color: .pink)),
+            ("dir:/Users/someone/projects/project-20", SessionAppearance(pet: .frog, color: .pink)),
         ]
 
         for (key, look) in expected {
@@ -61,28 +62,41 @@ final class SessionAppearanceTests: XCTestCase {
         XCTAssertEqual(Set(syntheticLooks().map { "\($0.pet)-\($0.color)" }).count, 30)
     }
 
-    func testAboutOneSessionInTenIsARareCreature() {
+    func testAboutOneSessionInFiveIsACreature() {
         let looks = syntheticLooks()
-        let rare = looks.filter { $0.pet != .own }
+        let creatures = looks.filter { $0.pet != .own }
 
-        XCTAssertEqual(Double(rare.count) / Double(looks.count), 0.1, accuracy: 0.03)
+        XCTAssertEqual(Double(creatures.count) / Double(looks.count), 0.2, accuracy: 0.03)
     }
 
-    func testRareCreaturesHaveEqualOdds() {
-        let rare = syntheticLooks().filter { $0.pet != .own }
+    func testCreaturesHaveEqualOdds() {
+        let creatures = syntheticLooks().filter { $0.pet != .own }
 
         for creature in SessionPet.creatures {
-            let share = Double(rare.filter { $0.pet == creature }.count) / Double(rare.count)
-            XCTAssertEqual(share, 0.25, accuracy: 0.1, "\(creature)")
+            let share = Double(creatures.filter { $0.pet == creature }.count) / Double(creatures.count)
+            XCTAssertEqual(share, 0.25, accuracy: 0.05, "\(creature)")
         }
     }
 
-    func testOrangeComesUpMostAndTheOtherColorsAboutEvenly() {
-        let looks = syntheticLooks()
+    func testOwnMascotIsMostlyOrangeAndTheOtherColorsComeUpAboutEvenly() {
+        let own = syntheticLooks().filter { $0.pet == .own }
 
         for color in ClaudeAccountColor.allCases {
-            let share = Double(looks.filter { $0.color == color }.count) / Double(looks.count)
-            XCTAssertEqual(share, color == .orange ? 4.0 / 9 : 1.0 / 9, accuracy: 0.04, "\(color)")
+            let share = Double(own.filter { $0.color == color }.count) / Double(own.count)
+            if color == .orange {
+                XCTAssertEqual(share, 0.7, accuracy: 0.03, "\(color)")
+            } else {
+                XCTAssertEqual(share, 0.06, accuracy: 0.02, "\(color)")
+            }
+        }
+    }
+
+    func testCreaturesTakeEveryColorAboutEvenly() {
+        let creatures = syntheticLooks().filter { $0.pet != .own }
+
+        for color in ClaudeAccountColor.allCases {
+            let share = Double(creatures.filter { $0.color == color }.count) / Double(creatures.count)
+            XCTAssertEqual(share, 1.0 / 6, accuracy: 0.04, "\(color)")
         }
     }
 
