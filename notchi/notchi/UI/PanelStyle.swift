@@ -46,6 +46,18 @@ extension EnvironmentValues {
     }
 }
 
+private struct AnswersQuestionShortcutsKey: EnvironmentKey {
+    static let defaultValue = true
+}
+
+extension EnvironmentValues {
+    /// False in a panel nobody can see, so the number-key shortcut only answers the question on screen.
+    var answersQuestionShortcuts: Bool {
+        get { self[AnswersQuestionShortcutsKey.self] }
+        set { self[AnswersQuestionShortcutsKey.self] = newValue }
+    }
+}
+
 extension View {
     func panelIcon(size: CGFloat, weight: Font.Weight = .regular) -> some View {
         modifier(PanelIconModifier(size: size, weight: weight))

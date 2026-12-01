@@ -126,14 +126,20 @@ struct FloatingPanelContentView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .environment(\.panelScale, panelScale)
-        // Only a sleeping display pauses the sprites here; the notch panel's occlusion says nothing about this window.
-        .environment(\.isAnimationPaused, animationVisibility.isDisplayAsleep)
+        // The notch panel's occlusion says nothing about this window: its sprites hold still
+        // while the display sleeps or while it steps aside for the open notch.
+        .environment(\.isAnimationPaused, animationVisibility.isDisplayAsleep || controller.isSuspended)
+        // Number keys pressed in the open notch must not also answer a question in this hidden panel.
+        .environment(\.answersQuestionShortcuts, !controller.isSuspended)
         .fixedSize()
         .onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { size in
             controller.contentSizeDidChange(size)
         }
+        // The panel resizes around its top-left corner, so the content stays pinned there
+        // instead of drifting to the centre while the window catches up with a new size.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(.easeInOut(duration: 0.25), value: panelMode)
         .onChange(of: sessionStore.activeSessionCount) { _, count in
             if count < 2 {

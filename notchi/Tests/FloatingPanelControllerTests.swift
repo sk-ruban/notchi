@@ -6,40 +6,52 @@ import XCTest
 final class FloatingPanelControllerTests: XCTestCase {
     private var defaults: UserDefaults!
     private var suiteName: String!
+    // The notch manager of each test posts here, so nothing reaches or comes from the app's own panels.
+    private var notificationCenter: NotificationCenter!
+    private var controllers: [FloatingPanelController] = []
 
     override func setUp() {
         super.setUp()
         suiteName = "FloatingPanelControllerTests-\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
+        notificationCenter = NotificationCenter()
     }
 
     override func tearDown() {
+        for controller in controllers {
+            controller.hide()
+            // The content holds its controller, so a panel left with it would stay alive, and live, for the whole run.
+            controller.panel?.contentView = nil
+        }
+        controllers = []
         defaults.removePersistentDomain(forName: suiteName)
         defaults = nil
+        notificationCenter = nil
         super.tearDown()
     }
 
     func testStartsUnlockedAndFullyOpaque() {
-        let controller = FloatingPanelController(defaults: defaults, frameAutosaveName: nil)
+        let controller = makeController()
 
         XCTAssertFalse(controller.isVisible)
+        XCTAssertFalse(controller.isSuspended)
         XCTAssertFalse(controller.isLocked)
         XCTAssertEqual(controller.opacity, 1)
     }
 
     func testLockAndOpacitySurviveARelaunch() {
-        let controller = FloatingPanelController(defaults: defaults, frameAutosaveName: nil)
+        let controller = makeController()
         controller.setLocked(true)
         controller.setOpacity(0.7)
 
-        let relaunched = FloatingPanelController(defaults: defaults, frameAutosaveName: nil)
+        let relaunched = makeController()
 
         XCTAssertTrue(relaunched.isLocked)
         XCTAssertEqual(relaunched.opacity, 0.7)
     }
 
     func testOpacityNeverDropsBelowTheMinimumOrAboveOne() {
-        let controller = FloatingPanelController(defaults: defaults, frameAutosaveName: nil)
+        let controller = makeController()
 
         controller.setOpacity(0.05)
         XCTAssertEqual(controller.opacity, FloatingPanelController.minimumOpacity)
@@ -49,7 +61,7 @@ final class FloatingPanelControllerTests: XCTestCase {
     }
 
     func testRestoreDoesNothingWhenThePanelWasHiddenAtQuit() {
-        let controller = FloatingPanelController(defaults: defaults, frameAutosaveName: nil)
+        let controller = makeController()
 
         controller.restoreIfNeeded()
 
@@ -58,15 +70,15 @@ final class FloatingPanelControllerTests: XCTestCase {
     }
 
     func testShowingAppliesTheLockAndOpacityAndRemembersItWasOpen() throws {
-        let controller = FloatingPanelController(defaults: defaults, frameAutosaveName: nil)
+        let controller = makeController()
         controller.setLocked(true)
         controller.setOpacity(0.5)
 
         controller.show()
-        defer { controller.hide() }
         let panel = try XCTUnwrap(controller.panel)
 
         XCTAssertTrue(controller.isVisible)
+        XCTAssertTrue(panel.isVisible)
         XCTAssertFalse(panel.isMovable)
         XCTAssertFalse(panel.isMovableByWindowBackground)
         XCTAssertEqual(panel.alphaValue, 0.5, accuracy: 0.001)
@@ -74,12 +86,13 @@ final class FloatingPanelControllerTests: XCTestCase {
     }
 
     func testHidingForgetsItWasOpen() {
-        let controller = FloatingPanelController(defaults: defaults, frameAutosaveName: nil)
+        let controller = makeController()
         controller.show()
 
         controller.hide()
 
         XCTAssertFalse(controller.isVisible)
+        XCTAssertEqual(controller.panel?.isVisible, false)
         XCTAssertFalse(defaults.bool(forKey: AppSettings.floatingPanelVisibleKey))
     }
 
@@ -102,5 +115,228 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertEqual(frame.maxX, visible.maxX - FloatingPanelController.screenMargin)
         XCTAssertEqual(frame.maxY, visible.maxY - FloatingPanelController.screenMargin)
         XCTAssertEqual(frame.size, size)
+    }
+
+    func testOpensAlreadyFittedToItsContent() throws {
+        let controller = makeController()
+
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+
+        // The same content as the opened notch, plus this window's own side and bottom insets,
+        // so the first layout has nothing left to resize.
+        let scale = NotchPanelManager.shared.panelScale
+        XCTAssertEqual(
+            panel.frame.width,
+            NotchConstants.expandedPanelContentWidth * scale + FloatingPanelContentView.horizontalInset * 2,
+            accuracy: 0.5
+        )
+        XCTAssertEqual(
+            panel.frame.height,
+            NotchConstants.scalablePanelHeight * scale + FloatingPanelContentView.bottomInset,
+            accuracy: 0.5
+        )
+    }
+
+    func testOpeningTheNotchMovesThePanelOutOfTheWay() throws {
+        let controller = makeController()
+        let notch = makeNotchManager()
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+
+        notch.expand()
+
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(controller.isSuspended)
+        XCTAssertTrue(controller.isVisible)
+    }
+
+    func testClosingTheNotchBringsThePanelBackWhereItWas() throws {
+        let controller = makeController()
+        let notch = makeNotchManager()
+        controller.setOpacity(0.7)
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        panel.setFrameOrigin(CGPoint(x: panel.frame.minX - 120, y: panel.frame.minY - 80))
+        let frame = panel.frame
+
+        notch.expand()
+        notch.collapse()
+
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(controller.isSuspended)
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertEqual(panel.alphaValue, 0.7, accuracy: 0.001)
+    }
+
+    func testClosingTheNotchLeavesAPanelThePersonClosedAlone() throws {
+        let controller = makeController()
+        let notch = makeNotchManager()
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        controller.hide()
+
+        notch.expand()
+        notch.collapse()
+
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertFalse(controller.isSuspended)
+    }
+
+    func testClosingThePanelWhileTheNotchIsOpenKeepsItClosed() throws {
+        let controller = makeController()
+        let notch = makeNotchManager()
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        notch.expand()
+
+        controller.hide()
+        notch.collapse()
+
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertFalse(defaults.bool(forKey: AppSettings.floatingPanelVisibleKey))
+    }
+
+    func testSteppingAsideDoesNotForgetThePanelWasOpen() {
+        let controller = makeController()
+        let notch = makeNotchManager()
+        controller.show()
+
+        notch.expand()
+
+        XCTAssertTrue(defaults.bool(forKey: AppSettings.floatingPanelVisibleKey))
+
+        // Quitting with the notch open: the next launch still reopens the panel.
+        let relaunched = makeController()
+        relaunched.restoreIfNeeded()
+
+        XCTAssertTrue(relaunched.isVisible)
+        XCTAssertEqual(relaunched.panel?.isVisible, true)
+    }
+
+    func testPoppingOutOfTheOpenNotchEndsWithThePanelShowing() throws {
+        let controller = makeController()
+        let notch = makeNotchManager()
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        notch.expand()
+        XCTAssertFalse(panel.isVisible, "precondition: the open notch has the panel out of the way")
+
+        // What the notch's "Float panel" button does.
+        controller.show()
+        notch.collapse()
+
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(controller.isSuspended)
+        XCTAssertEqual(panel.alphaValue, controller.opacity, accuracy: 0.001)
+    }
+
+    func testTheNotchDoesNotOpenAPanelNobodyAskedFor() {
+        let controller = makeController()
+        let notch = makeNotchManager()
+
+        notch.expand()
+        notch.collapse()
+
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertFalse(controller.isSuspended)
+        XCTAssertNil(controller.panel)
+    }
+
+    func testTheFadeEndsWithThePanelOutAndThenBackAtItsOpacity() async throws {
+        let controller = makeController(fadeDuration: 0.05)
+        let notch = makeNotchManager()
+        controller.setOpacity(0.5)
+        let panel = try showWithoutContent(controller)
+
+        notch.expand()
+        await waitUntil { !panel.isVisible }
+
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertEqual(panel.alphaValue, 0.5, accuracy: 0.001, "a hidden panel is never left transparent")
+
+        notch.collapse()
+        XCTAssertTrue(panel.isVisible)
+        await waitUntil { abs(panel.alphaValue - 0.5) < 0.001 }
+
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.alphaValue, 0.5, accuracy: 0.001)
+    }
+
+    func testClosingTheNotchMidFadeKeepsThePanelOnScreen() async throws {
+        let controller = makeController(fadeDuration: 0.3)
+        let notch = makeNotchManager()
+        let panel = try showWithoutContent(controller)
+
+        notch.expand()
+        await waitUntil { panel.alphaValue < 0.9 }
+        notch.collapse()
+        await waitUntil { abs(panel.alphaValue - 1) < 0.001 }
+        // Long enough for both fades' completions to have run.
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(controller.isSuspended)
+        XCTAssertEqual(panel.alphaValue, 1, accuracy: 0.001)
+    }
+
+    func testPoppingOutMidFadeKeepsThePanelOnScreen() async throws {
+        let controller = makeController(fadeDuration: 0.3)
+        let notch = makeNotchManager()
+        let panel = try showWithoutContent(controller)
+
+        notch.expand()
+        await waitUntil { panel.alphaValue < 0.9 }
+        controller.show()
+        notch.collapse()
+        // Past the end of the fade-out that was cut short, whose completion must not take the panel away.
+        try await Task.sleep(for: .milliseconds(400))
+
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(panel.alphaValue, 1, accuracy: 0.001)
+    }
+
+    private func makeController(fadeDuration: TimeInterval = 0) -> FloatingPanelController {
+        let controller = FloatingPanelController(
+            defaults: defaults,
+            frameAutosaveName: nil,
+            notificationCenter: notificationCenter,
+            fadeDuration: fadeDuration
+        )
+        controllers.append(controller)
+        return controller
+    }
+
+    /// The fade tests let the run loop turn, and the real content would then run its onAppear work,
+    /// a shell probe for installed hooks, inside the test host.
+    private func showWithoutContent(_ controller: FloatingPanelController) throws -> NSPanel {
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        panel.contentView = NSView()
+        return panel
+    }
+
+    private func makeNotchManager() -> NotchPanelManager {
+        NotchPanelManager(
+            notificationCenter: notificationCenter,
+            userDefaults: defaults,
+            activeSessionCountProvider: { 0 },
+            collapsedRingVisibleProvider: { false },
+            mouseLocationProvider: { .zero },
+            isTextEditingActive: { false },
+            collapsedHoverEnterFeedback: {},
+            pinToggleFeedback: {},
+            startEventMonitors: false,
+            observeExternalState: false
+        )
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<100 {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 }
