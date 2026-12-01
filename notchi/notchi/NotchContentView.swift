@@ -417,6 +417,16 @@ struct NotchContentView: View {
         PanelHeaderButton.baseSize + expandedHeaderTopPadding
     }
 
+    /// The gap sprites keep under the header buttons. It also takes the point and a half that a working
+    /// sprite bobs.
+    static let islandCeilingMargin: CGFloat = 4
+
+    /// How far down from its top edge the island is covered: by the notch, or by the header buttons where
+    /// their row reaches lower than the notch.
+    static func islandCeiling(notchHeight: CGFloat, panelScale: CGFloat) -> CGFloat {
+        max(notchHeight, expandedHeaderRowHeight * panelScale) + islandCeilingMargin
+    }
+
     static func expandedPanelHeight(mode: ExpandedPanelMode, notchHeight: CGFloat) -> CGFloat {
         mode == .islandOnly
             ? islandOnlyPanelHeight
@@ -427,6 +437,10 @@ struct NotchContentView: View {
 
     private var expandedPanelHeight: CGFloat {
         Self.expandedPanelHeight(mode: panelMode, notchHeight: notchSize.height)
+    }
+
+    private var islandCeiling: CGFloat {
+        Self.islandCeiling(notchHeight: notchSize.height, panelScale: panelScale)
     }
 
     private static let islandBadgeLeadingInset: CGFloat = 30
@@ -460,7 +474,7 @@ struct NotchContentView: View {
                         isHandoffCollapsing: spriteHandoff?.direction == .collapsing
                     )
                     .environment(\.panelScale, panelScale)
-                    .environment(\.islandNotchHeight, notchSize.height)
+                    .environment(\.islandCeiling, islandCeiling)
                     .frame(height: grassHeight, alignment: .bottom)
                     .opacity(shouldShowGrassIsland ? 1 : 0)
                     .animation(grassIslandOpacityAnimation, value: shouldShowGrassIsland)
@@ -480,7 +494,7 @@ struct NotchContentView: View {
                     }
                 )
                 .environment(\.panelScale, panelScale)
-                .environment(\.islandNotchHeight, notchSize.height)
+                .environment(\.islandCeiling, islandCeiling)
                 .frame(height: grassHeight, alignment: .bottom)
             }
         }

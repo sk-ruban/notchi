@@ -107,83 +107,134 @@ final class SpriteGrowthTests: XCTestCase {
 
     // MARK: - Under the notch
 
-    /// The standard panel on a 32pt notch: a 150.2pt island whose top 32pt lie behind the notch.
-    private func notchRoom(notchHeight: CGFloat = 32, panelScale: CGFloat = 1) -> SpriteGrowthRoom {
+    private let spriteYOffsets = stride(from: CGFloat(-55), through: -5, by: 1)
+    private let notchHeights: [CGFloat] = [24, 32, 38]
+    private let panelScales: [CGFloat] = [1, 1.25]
+
+    /// The island as the notch panel lays it out. The standard panel on a 32pt notch has a 150.2pt island
+    /// whose top 40pt lie behind the notch and the header buttons.
+    private func notchRoom(notchHeight: CGFloat = 32, panelScale: CGFloat = 1) -> SpriteRoom {
         let contentHeight = NotchConstants.expandedContentHeight(notchHeight: notchHeight)
-        return SpriteGrowthRoom(
+        return SpriteRoom(
             placement: .notch,
             islandHeight: (contentHeight * 0.3 + notchHeight) * panelScale,
-            notchHeight: notchHeight,
+            ceiling: NotchContentView.islandCeiling(notchHeight: notchHeight, panelScale: panelScale),
             spriteSize: SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
         )
     }
 
-    // Feet 5pt up leave 150.2 - 5 - 32 - 2 = 111.2pt under the notch, and a full sprite is 89.6pt tall.
-    func testSpriteAtTheFrontGrowsAllTheWayUnderTheNotch() {
-        XCTAssertEqual(notchRoom().scale(contextScale: 1.4, spriteYOffset: -5), 1.4)
+    // 150.2 - 40 leaves 110.2pt under the ceiling, so a 64pt sprite's feet go no higher than 46.2pt.
+    func testSpriteAtTheBackStandsUnderTheCeiling() {
+        XCTAssertEqual(notchRoom().yOffset(-55), -46.2, accuracy: 0.0001)
+        XCTAssertEqual(notchRoom().yOffset(-47), -46.2, accuracy: 0.0001)
     }
 
-    // Feet 40pt up leave 150.2 - 40 - 32 - 2 = 76.2pt for the 64pt sprite.
-    func testSpriteFurtherBackStopsGrowingBeforeTheNotch() {
-        XCTAssertEqual(notchRoom().scale(contextScale: 1.4, spriteYOffset: -40), 76.2 / 64, accuracy: 0.0001)
+    func testSpriteAlreadyUnderTheCeilingStaysWhereItWasPlaced() {
+        XCTAssertEqual(notchRoom().yOffset(-46), -46)
+        XCTAssertEqual(notchRoom().yOffset(-5), -5)
     }
 
-    // Feet 55pt up leave 61.2pt, less than the sprite's own 64pt.
-    func testSpriteAtTheBackKeepsItsOwnSize() {
-        XCTAssertEqual(notchRoom().scale(contextScale: 1.4, spriteYOffset: -55), 1)
-        XCTAssertEqual(notchRoom().scale(contextScale: 1, spriteYOffset: -55), 1)
+    func testOnlyTheBackOfTheStandardIslandMovesDown() throws {
+        let moved = spriteYOffsets.map { notchRoom().yOffset($0) - $0 }.filter { $0 > 0 }
+
+        XCTAssertEqual(moved.count, 9)
+        XCTAssertEqual(try XCTUnwrap(moved.max()), 8.8, accuracy: 0.0001)
+        // The large panel's island is tall enough for every place on it.
+        XCTAssertTrue(spriteYOffsets.allSatisfy { notchRoom(panelScale: 1.25).yOffset($0) == $0 })
     }
 
-    func testRoomUnderTheNotchNeverGrowsASpritePastItsContext() {
-        XCTAssertEqual(notchRoom().scale(contextScale: 1.1, spriteYOffset: -5), 1.1)
-    }
-
-    func testTallerNotchLeavesLessRoomToGrow() {
-        let scale = notchRoom(notchHeight: 38).scale(contextScale: 1.4, spriteYOffset: -40)
-
-        XCTAssertEqual(scale, (154.4 - 40 - 38 - 2) / 64, accuracy: 0.0001)
-        XCTAssertLessThan(scale, notchRoom().scale(contextScale: 1.4, spriteYOffset: -40))
-    }
-
-    func testNoGrownSpriteReachesTheNotch() {
-        for notchHeight in [24, 32, 38] as [CGFloat] {
-            for panelScale in [1, 1.25] as [CGFloat] {
+    func testEverySpriteStandsBetweenTheCeilingAndTheBottomEdge() {
+        for notchHeight in notchHeights {
+            for panelScale in panelScales {
                 let room = notchRoom(notchHeight: notchHeight, panelScale: panelScale)
-                for spriteYOffset in stride(from: CGFloat(-55), through: -5, by: 1) {
-                    let scale = room.scale(contextScale: 1.4, spriteYOffset: spriteYOffset)
-                    let top = room.islandHeight + spriteYOffset - room.spriteSize * scale
+                for spriteYOffset in spriteYOffsets {
+                    let yOffset = room.yOffset(spriteYOffset)
+                    let top = room.islandHeight + yOffset - room.spriteSize
                     let place = "notch \(notchHeight), panel \(panelScale), y \(spriteYOffset)"
 
-                    XCTAssertGreaterThanOrEqual(scale, 1, place)
-                    XCTAssertLessThanOrEqual(scale, 1.4, place)
-                    // Only a sprite that has not grown may stand closer: that is where it was placed.
-                    if scale > 1 {
-                        XCTAssertGreaterThanOrEqual(top, notchHeight + SpriteGrowth.notchClearance - 0.0001, place)
-                    }
+                    XCTAssertGreaterThanOrEqual(top, room.ceiling - 0.0001, place)
+                    XCTAssertLessThanOrEqual(yOffset, 0, place)
+                    XCTAssertGreaterThanOrEqual(yOffset, spriteYOffset, place)
                 }
             }
         }
     }
 
-    func testFloatingIslandLetsEverySpriteGrowAllTheWay() {
-        let room = SpriteGrowthRoom(placement: .floating, islandHeight: 150.2, notchHeight: 32, spriteSize: 64)
+    // An island with less than a sprite's height under its ceiling: the sprite stops at the bottom edge.
+    func testSpriteNeverStandsBelowTheBottomEdge() {
+        let room = SpriteRoom(placement: .notch, islandHeight: 90, ceiling: 40, spriteSize: 64)
 
-        for spriteYOffset in stride(from: CGFloat(-55), through: -5, by: 1) {
+        XCTAssertEqual(room.yOffset(-55), 0)
+        XCTAssertEqual(room.scale(contextScale: 1.4, spriteYOffset: -55), 1)
+    }
+
+    // Feet 5pt up leave 150.2 - 5 - 40 = 105.2pt under the ceiling, and a full sprite is 89.6pt tall.
+    func testSpriteAtTheFrontGrowsAllTheWayUnderTheCeiling() {
+        XCTAssertEqual(notchRoom().scale(contextScale: 1.4, spriteYOffset: -5), 1.4)
+    }
+
+    // Feet 40pt up leave 150.2 - 40 - 40 = 70.2pt for the 64pt sprite.
+    func testSpriteFurtherBackStopsGrowingAtTheCeiling() {
+        XCTAssertEqual(notchRoom().scale(contextScale: 1.4, spriteYOffset: -40), 70.2 / 64, accuracy: 0.0001)
+    }
+
+    // Moved down to stand right under the ceiling, it has no room left to grow into.
+    func testSpriteAtTheBackKeepsItsOwnSize() {
+        XCTAssertEqual(notchRoom().scale(contextScale: 1.4, spriteYOffset: -55), 1, accuracy: 0.0001)
+        XCTAssertEqual(notchRoom().scale(contextScale: 1, spriteYOffset: -55), 1)
+    }
+
+    func testRoomUnderTheCeilingNeverGrowsASpritePastItsContext() {
+        XCTAssertEqual(notchRoom().scale(contextScale: 1.1, spriteYOffset: -5), 1.1)
+    }
+
+    func testLowerCeilingLeavesLessRoomToGrow() {
+        let room = SpriteRoom(placement: .notch, islandHeight: 150.2, ceiling: 50, spriteSize: 64)
+
+        XCTAssertEqual(room.scale(contextScale: 1.4, spriteYOffset: -30), 70.2 / 64, accuracy: 0.0001)
+        XCTAssertLessThan(
+            room.scale(contextScale: 1.4, spriteYOffset: -30),
+            notchRoom().scale(contextScale: 1.4, spriteYOffset: -30)
+        )
+    }
+
+    func testNoGrownSpriteCrossesTheCeiling() {
+        for notchHeight in notchHeights {
+            for panelScale in panelScales {
+                let room = notchRoom(notchHeight: notchHeight, panelScale: panelScale)
+                for spriteYOffset in spriteYOffsets {
+                    let scale = room.scale(contextScale: 1.4, spriteYOffset: spriteYOffset)
+                    let top = room.islandHeight + room.yOffset(spriteYOffset) - room.spriteSize * scale
+                    let place = "notch \(notchHeight), panel \(panelScale), y \(spriteYOffset)"
+
+                    XCTAssertGreaterThanOrEqual(scale, 1, place)
+                    XCTAssertLessThanOrEqual(scale, 1.4, place)
+                    XCTAssertGreaterThanOrEqual(top, room.ceiling - 0.0001, place)
+                }
+            }
+        }
+    }
+
+    func testFloatingIslandLeavesEverySpriteWhereItWasAndLetsItGrowAllTheWay() {
+        let room = SpriteRoom(placement: .floating, islandHeight: 150.2, ceiling: 40, spriteSize: 64)
+
+        for spriteYOffset in spriteYOffsets {
+            XCTAssertEqual(room.yOffset(spriteYOffset), spriteYOffset)
             XCTAssertEqual(room.scale(contextScale: 1.4, spriteYOffset: spriteYOffset), 1.4)
         }
     }
 
-    func testSessionIsCappedWhereItStandsOnTheIsland() {
+    func testSessionStandsAndGrowsWhereItWasPlacedOnTheIsland() {
         let session = SessionData(sessionId: "half-full", provider: .claude, cwd: "/tmp/project")
         session.updateContextTokens(100_000)
-        let limit = SpriteGrowth.notchScaleLimit(
-            spriteSize: 64,
-            spriteYOffset: session.spriteYOffset,
-            islandHeight: 150.2,
-            notchHeight: 32
-        )
+        let room = notchRoom()
 
-        XCTAssertEqual(notchRoom().scale(for: session), min(1.2, limit), accuracy: 0.0001)
+        XCTAssertEqual(room.yOffset(for: session), room.yOffset(session.spriteYOffset))
+        XCTAssertEqual(
+            room.scale(for: session),
+            room.scale(contextScale: 1.2, spriteYOffset: session.spriteYOffset),
+            accuracy: 0.0001
+        )
     }
 
     func testSessionGrowsAgainstItsOwnWindow() {

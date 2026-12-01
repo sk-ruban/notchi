@@ -17,23 +17,6 @@ enum SpriteGrowth {
         scale(contextTokens: session.contextTokens, contextWindowTokens: session.contextWindowTokens)
     }
 
-    /// A working sprite bobs a point and a half and sways, so growth stops this far short of the notch.
-    static let notchClearance: CGFloat = 2
-
-    /// The biggest a sprite can be drawn on an island in the notch without reaching the notch itself. The
-    /// whole frame counts as the sprite: its speech bubble is part of the art, drawn up to the first row.
-    /// A sprite at the back stands that close to the notch at its own size, which it always keeps.
-    static func notchScaleLimit(
-        spriteSize: CGFloat,
-        spriteYOffset: CGFloat,
-        islandHeight: CGFloat,
-        notchHeight: CGFloat
-    ) -> CGFloat {
-        guard spriteSize > 0 else { return 1 }
-        let room = islandHeight + spriteYOffset - notchHeight - notchClearance
-        return max(1, room / spriteSize)
-    }
-
     /// The gap the island leaves between a sprite and its name label, and the room that label needs.
     static let labelGap: CGFloat = 2
     static let labelHeight: CGFloat = 20
@@ -74,28 +57,36 @@ enum SpriteGrowth {
     }
 }
 
-/// The island a sprite grows on. In the notch the top of the island lies behind the notch, so a sprite stops
-/// growing before it gets there; on a floating island it grows all the way.
-struct SpriteGrowthRoom {
+/// The room a sprite has on its island. In the notch the top of the island lies behind the notch and the
+/// header buttons, so a sprite stands and grows under a ceiling; a floating island has none.
+struct SpriteRoom {
     let placement: IslandPlacement
     let islandHeight: CGFloat
-    let notchHeight: CGFloat
+    /// How far down from the island's top edge the notch and the header buttons reach.
+    let ceiling: CGFloat
     /// A sprite's size before it grows.
     let spriteSize: CGFloat
 
+    /// Where a sprite's feet rest, from the island's bottom edge (negative is up). A sprite placed at the
+    /// back would have its head above the ceiling, so it stands as far back as fits under it. The whole
+    /// frame counts as the sprite: its speech bubble is part of the art, drawn up to the first row.
+    func yOffset(_ spriteYOffset: CGFloat) -> CGFloat {
+        guard placement == .notch else { return spriteYOffset }
+        let furthestBack = ceiling + spriteSize - islandHeight
+        // Never past the bottom edge, where the session list starts.
+        return min(0, max(spriteYOffset, furthestBack))
+    }
+
+    /// How big a sprite is drawn: as big as its context makes it while its head stays under the ceiling,
+    /// and never smaller than its own size.
     func scale(contextScale: CGFloat, spriteYOffset: CGFloat) -> CGFloat {
-        switch placement {
-        case .floating:
-            return contextScale
-        case .notch:
-            let limit = SpriteGrowth.notchScaleLimit(
-                spriteSize: spriteSize,
-                spriteYOffset: spriteYOffset,
-                islandHeight: islandHeight,
-                notchHeight: notchHeight
-            )
-            return min(contextScale, limit)
-        }
+        guard placement == .notch, spriteSize > 0 else { return contextScale }
+        let room = islandHeight + yOffset(spriteYOffset) - ceiling
+        return min(contextScale, max(1, room / spriteSize))
+    }
+
+    func yOffset(for session: SessionData) -> CGFloat {
+        yOffset(session.spriteYOffset)
     }
 
     func scale(for session: SessionData) -> CGFloat {
@@ -103,15 +94,15 @@ struct SpriteGrowthRoom {
     }
 }
 
-private struct IslandNotchHeightKey: EnvironmentKey {
+private struct IslandCeilingKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
 extension EnvironmentValues {
-    /// How much of the top of an island in the notch lies behind the notch and the header.
-    var islandNotchHeight: CGFloat {
-        get { self[IslandNotchHeightKey.self] }
-        set { self[IslandNotchHeightKey.self] = newValue }
+    /// How far down from its top edge an island in the notch is covered by the notch and the header buttons.
+    var islandCeiling: CGFloat {
+        get { self[IslandCeilingKey.self] }
+        set { self[IslandCeilingKey.self] = newValue }
     }
 }
 
@@ -133,7 +124,7 @@ struct SpriteGrowthEffect: ViewModifier {
 struct SpriteGrowthLift: ViewModifier {
     let session: SessionData
     let side: SpriteNameLabelPosition.Side
-    let room: SpriteGrowthRoom
+    let room: SpriteRoom
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -143,7 +134,7 @@ struct SpriteGrowthLift: ViewModifier {
             side: side,
             scale: growth,
             spriteSize: room.spriteSize,
-            spriteYOffset: session.spriteYOffset,
+            spriteYOffset: room.yOffset(for: session),
             islandHeight: room.islandHeight
         )
         content
