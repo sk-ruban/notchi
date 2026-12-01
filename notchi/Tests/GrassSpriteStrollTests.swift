@@ -10,7 +10,6 @@ final class GrassSpriteStrollTests: XCTestCase {
     private static let seeds = ["session-a", "session-b", "claude:3f2c", "codex:17", "devin:9"]
     private static let sampleInterval: TimeInterval = 0.1
     private static let sampledTime: TimeInterval = 4 * 3600
-    private static let longestWalk = TimeInterval(2 * GrassSpriteStroll.reach / GrassSpriteStroll.walkSpeed)
     private static let islandWidth: CGFloat = 450
 
     // MARK: - Which sprites stroll
@@ -98,7 +97,7 @@ final class GrassSpriteStrollTests: XCTestCase {
 
     func testSpriteWhoseClockStopsStaysWhereItStopped() throws {
         let walking = runningStroll(seed: "session-a")
-        let midWalk = try XCTUnwrap(samples(of: walking).first { $0.pose.hop > 0.5 })
+        let midWalk = try XCTUnwrap(sampleMidWalk(of: walking))
         var clock = StrollClock(runningSince: Self.clockStart)
         clock.setRunning(false, at: midWalk.date)
 
@@ -113,7 +112,7 @@ final class GrassSpriteStrollTests: XCTestCase {
 
     func testSpriteCarriesOnFromWhereItStoppedOnceItsClockRunsAgain() throws {
         let walking = runningStroll(seed: "session-a")
-        let midWalk = try XCTUnwrap(samples(of: walking).first { $0.pose.hop > 0.5 })
+        let midWalk = try XCTUnwrap(sampleMidWalk(of: walking))
         let resumedAt = midWalk.date.addingTimeInterval(900)
         var clock = StrollClock(runningSince: Self.clockStart)
         clock.setRunning(false, at: midWalk.date)
@@ -146,7 +145,7 @@ final class GrassSpriteStrollTests: XCTestCase {
     // MARK: - Bounds
 
     func testSpriteStaysInsideItsRoom() {
-        let rooms: [ClosedRange<CGFloat>] = [Self.fullRoom, -20...0, 0...20, -7...13]
+        let rooms: [ClosedRange<CGFloat>] = [Self.fullRoom, -20...0, 0...20, -7...13, -2...2]
         for room in rooms {
             for seed in Self.seeds {
                 let offsets = samples(of: runningStroll(seed: seed, room: room)).map(\.pose.xOffset)
@@ -158,7 +157,7 @@ final class GrassSpriteStrollTests: XCTestCase {
     }
 
     func testSpriteWithNoRoomNeverMoves() {
-        let stroll = runningStroll(seed: "session-a", room: -9...9)
+        let stroll = runningStroll(seed: "session-a", room: -1...1)
 
         XCTAssertFalse(stroll.isActive)
         XCTAssertTrue(samples(of: stroll).allSatisfy { $0.pose == Pose() })
@@ -227,26 +226,115 @@ final class GrassSpriteStrollTests: XCTestCase {
 
     // MARK: - Pauses dominate
 
-    func testWalkingIsAFewPercentOfTheTimeASpriteMayStroll() {
-        for seed in Self.seeds {
-            let walks = walks(in: samples(of: runningStroll(seed: seed)))
-            let walked = walks.reduce(0) { $0 + $1.duration }
-            let fraction = walked / Self.sampledTime
+    func testWalkingIsAboutFourPercentOfTheTimeASpriteMayStroll() {
+        // Sprites with shorter slots move a little more often than those with longer ones.
+        let shares = Self.seeds.map { seed in
+            outings(in: samples(of: runningStroll(seed: seed))).reduce(0) { $0 + $1.moving } / Self.sampledTime
+        }
 
-            XCTAssertGreaterThan(fraction, 0.01, seed)
-            XCTAssertLessThan(fraction, 0.05, seed)
+        for (seed, share) in zip(Self.seeds, shares) {
+            XCTAssertGreaterThan(share, 0.025, seed)
+            XCTAssertLessThan(share, 0.055, seed)
+        }
+        XCTAssertEqual(shares.reduce(0, +) / Double(shares.count), 0.04, accuracy: 0.007)
+    }
+
+    func testOutingsAreShortAndPausesBetweenThemLong() {
+        // Sampling can stretch an outing by one sample at each end.
+        let slack = 2 * Self.sampleInterval
+        for seed in Self.seeds {
+            let outings = outings(in: samples(of: runningStroll(seed: seed)))
+            let pauses = zip(outings, outings.dropFirst()).map { $1.start - $0.end }.sorted()
+
+            XCTAssertGreaterThan(outings.count, 200, seed)
+            XCTAssertLessThanOrEqual(outings.map(\.duration).max() ?? 0, 8, seed)
+            XCTAssertGreaterThanOrEqual(pauses.first ?? 0, 2 * GrassSpriteStroll.slotMargin - slack, seed)
+            XCTAssertGreaterThan(pauses[pauses.count / 2], 20, seed)
         }
     }
 
-    func testWalksAreShortAndPausesBetweenThemLong() {
+    func testLookingAroundKeepsClearOfWalksToo() {
+        let slack = 2 * Self.sampleInterval
         for seed in Self.seeds {
-            let walks = walks(in: samples(of: runningStroll(seed: seed)))
-            let pauses = zip(walks, walks.dropFirst()).map { $1.start - $0.end }
+            let samples = samples(of: runningStroll(seed: seed))
+            let busy = (outings(in: samples).map { ($0.start, $0.end) } + lookArounds(in: samples).map { ($0.start, $0.end) })
+                .sorted { $0.0 < $1.0 }
 
-            XCTAssertGreaterThan(walks.count, 100, seed)
-            // Sampling can stretch a walk by one sample at each end.
-            XCTAssertLessThanOrEqual(walks.map(\.duration).max() ?? 0, Self.longestWalk + 2 * Self.sampleInterval, seed)
-            XCTAssertGreaterThanOrEqual(pauses.min() ?? 0, 10, seed)
+            for (earlier, later) in zip(busy, busy.dropFirst()) {
+                XCTAssertGreaterThanOrEqual(later.0 - earlier.1, 2 * GrassSpriteStroll.slotMargin - slack, "\(seed) at \(later.0)")
+            }
+        }
+    }
+
+    // MARK: - A varied pattern
+
+    func testWalksVaryInLength() {
+        for seed in Self.seeds {
+            let lengths = outings(in: samples(of: runningStroll(seed: seed))).map { abs($0.displacement) }
+            let shuffles = lengths.filter { $0 < 8 }.count
+            let wanders = lengths.filter { $0 >= 20 }.count
+
+            XCTAssertGreaterThan(Double(shuffles) / Double(lengths.count), 0.35, seed)
+            XCTAssertGreaterThan(Double(wanders) / Double(lengths.count), 0.03, seed)
+            XCTAssertLessThan(Double(wanders) / Double(lengths.count), 0.25, seed)
+            XCTAssertLessThanOrEqual(lengths.max() ?? 0, 2 * GrassSpriteStroll.reach, seed)
+        }
+    }
+
+    func testWalksVaryInSpeed() {
+        for seed in Self.seeds {
+            // Long enough that the pace shows, and in one stretch.
+            let paces = outings(in: samples(of: runningStroll(seed: seed)))
+                .filter { $0.path >= 15 && $0.stops.isEmpty && $0.turns == 0 }
+                .map { Double($0.path) / $0.moving }
+
+            XCTAssertGreaterThan(paces.count, 20, seed)
+            XCTAssertGreaterThan(paces.max() ?? 0, 1.3 * (paces.min() ?? 0), seed)
+            XCTAssertLessThanOrEqual(paces.max() ?? 0, Double(GrassSpriteStroll.walkSpeeds.upperBound), seed)
+        }
+    }
+
+    func testSomeWalksHesitateOnTheWay() {
+        // A stop shows up a sample or so longer or shorter than it is.
+        let stopLengths = (GrassSpriteStroll.hesitations.lowerBound - 0.15)...(GrassSpriteStroll.hesitations.upperBound + 0.15)
+        for seed in Self.seeds {
+            let outings = outings(in: samples(of: runningStroll(seed: seed)))
+            let hesitant = outings.filter { !$0.stops.isEmpty && $0.turns == 0 }
+
+            XCTAssertGreaterThan(Double(hesitant.count) / Double(outings.count), 0.05, seed)
+            XCTAssertLessThan(Double(hesitant.count) / Double(outings.count), 0.3, seed)
+            for outing in hesitant {
+                XCTAssertEqual(outing.stops.count, 1, "\(seed) at \(outing.start)")
+                XCTAssertTrue(stopLengths.contains(outing.stops[0]), "\(seed) at \(outing.start) stopped for \(outing.stops[0])")
+            }
+        }
+    }
+
+    func testSomeWalksGoTooFarAndComeBack() {
+        for seed in Self.seeds {
+            let outings = outings(in: samples(of: runningStroll(seed: seed)))
+            let turning = outings.filter { $0.turns > 0 }
+
+            XCTAssertGreaterThan(Double(turning.count) / Double(outings.count), 0.05, seed)
+            XCTAssertLessThan(Double(turning.count) / Double(outings.count), 0.25, seed)
+            for outing in turning {
+                XCTAssertEqual(outing.turns, 1, "\(seed) at \(outing.start)")
+                // It comes back less far than it went.
+                XCTAssertGreaterThan(outing.path, abs(outing.displacement), "\(seed) at \(outing.start)")
+                XCTAssertLessThan(outing.path - abs(outing.displacement), 2 * GrassSpriteStroll.overshoots.upperBound + 0.001, "\(seed) at \(outing.start)")
+            }
+        }
+    }
+
+    func testSpriteSometimesLooksAroundWithoutMoving() {
+        let lookLengths = (2 * GrassSpriteStroll.lookDurations.lowerBound - 0.15)...(2 * GrassSpriteStroll.lookDurations.upperBound + 0.15)
+        for seed in Self.seeds {
+            let looks = lookArounds(in: samples(of: runningStroll(seed: seed)))
+
+            XCTAssertGreaterThan(looks.count, 20, seed)
+            for look in looks {
+                XCTAssertTrue(lookLengths.contains(look.end - look.start), "\(seed) at \(look.start)")
+            }
         }
     }
 
@@ -268,31 +356,43 @@ final class GrassSpriteStrollTests: XCTestCase {
     }
 
     func testSpriteKeepsItsHeadingBrieflyAfterArrivingThenLeavesItToTheMirrorPolicy() {
-        // Every slot leaves at least this long between the end of its walk and its own end.
-        let shortestRestInSlot = 4.0
+        // Every slot leaves more than this between the end of its outing and its own end.
+        let shortestRestInSlot = GrassSpriteStroll.slotMargin - 1
         for seed in Self.seeds {
             let stroll = runningStroll(seed: seed)
 
-            for walk in walks(in: samples(of: stroll)) {
-                let arrival = Self.clockStart.addingTimeInterval(walk.end)
+            for outing in outings(in: samples(of: stroll)) {
+                let arrival = Self.clockStart.addingTimeInterval(outing.end)
                 let heading = stroll.pose(at: arrival).facesLeft
                 let settled = arrival.addingTimeInterval(GrassSpriteStroll.headingHold + 2 * Self.sampleInterval)
 
-                XCTAssertNotNil(heading, "\(seed) at \(walk.end)")
-                XCTAssertEqual(stroll.pose(at: arrival.addingTimeInterval(shortestRestInSlot)).facesLeft, heading, "\(seed) at \(walk.end)")
-                XCTAssertNil(stroll.pose(at: settled).facesLeft, "\(seed) at \(walk.end)")
+                XCTAssertNotNil(heading, "\(seed) at \(outing.end)")
+                XCTAssertEqual(stroll.pose(at: arrival.addingTimeInterval(shortestRestInSlot)).facesLeft, heading, "\(seed) at \(outing.end)")
+                XCTAssertNil(stroll.pose(at: settled).facesLeft, "\(seed) at \(outing.end)")
             }
         }
     }
 
-    func testSpriteOnlyHopsWhileItWalks() {
+    func testSpriteOnlyHopsWhileItWalksOrTurns() {
         for seed in Self.seeds {
             let samples = samples(of: runningStroll(seed: seed))
 
-            for (previous, current) in zip(samples, samples.dropFirst()) where current.pose.xOffset == previous.pose.xOffset {
+            for (previous, current) in zip(samples, samples.dropFirst())
+            where current.pose.xOffset == previous.pose.xOffset && current.pose.facesLeft == nil {
                 XCTAssertEqual(current.pose.hop, 0, accuracy: 0.001, "\(seed) at \(current.time)")
             }
             XCTAssertEqual(samples.map(\.pose.hop).max() ?? 0, GrassSpriteStroll.hopHeight, accuracy: 0.2, seed)
+        }
+    }
+
+    func testSpriteHopsAsItTurnsToLookAround() {
+        for seed in Self.seeds {
+            let samples = samples(of: runningStroll(seed: seed))
+
+            for look in lookArounds(in: samples) {
+                let hops = samples.filter { $0.time >= look.start && $0.time <= look.end }.map(\.pose.hop)
+                XCTAssertGreaterThan(hops.max() ?? 0, GrassSpriteStroll.hopHeight / 2, "\(seed) at \(look.start)")
+            }
         }
     }
 
@@ -304,10 +404,23 @@ final class GrassSpriteStrollTests: XCTestCase {
         let pose: Pose
     }
 
-    private struct Walk {
+    /// One trip away from a resting spot, with any short stops on the way.
+    private struct Outing {
+        let start: TimeInterval
+        var end: TimeInterval
+        /// Points covered, and where that left the sprite from where it set out.
+        var path: CGFloat = 0
+        var displacement: CGFloat = 0
+        var moving: TimeInterval = 0
+        var stops: [TimeInterval] = []
+        var turns = 0
+
+        var duration: TimeInterval { end - start }
+    }
+
+    private struct LookAround {
         let start: TimeInterval
         let end: TimeInterval
-        var duration: TimeInterval { end - start }
     }
 
     private func runningStroll(
@@ -335,21 +448,73 @@ final class GrassSpriteStrollTests: XCTestCase {
         }
     }
 
-    /// The stretches in which the sprite's position changes from one sample to the next.
-    private func walks(in samples: [Sample]) -> [Walk] {
-        var walks: [Walk] = []
-        var start: TimeInterval?
+    private func sampleMidWalk(of stroll: GrassSpriteStroll) -> Sample? {
+        let samples = samples(of: stroll)
+        return zip(samples, samples.dropFirst())
+            .first { $1.pose.hop > 0.5 && $1.pose.xOffset != $0.pose.xOffset }?.1
+    }
 
-        for (previous, current) in zip(samples, samples.dropFirst()) {
-            let isMoving = current.pose.xOffset != previous.pose.xOffset
-            if isMoving, start == nil {
-                start = previous.time
-            } else if !isMoving, let walkStart = start {
-                walks.append(Walk(start: walkStart, end: previous.time))
+    /// The trips in which the sprite's position changes, joining stretches a short stop apart.
+    private func outings(in samples: [Sample]) -> [Outing] {
+        let longestStop = 1.5
+        var outings: [Outing] = []
+        var current: Outing?
+        var heading: CGFloat = 0
+        var stoppedAt: TimeInterval?
+
+        for (previous, sample) in zip(samples, samples.dropFirst()) {
+            let step = sample.pose.xOffset - previous.pose.xOffset
+            if step != 0 {
+                var outing = current ?? Outing(start: previous.time, end: sample.time)
+                if current == nil { heading = 0 }
+                if let stoppedAt {
+                    outing.stops.append(previous.time - stoppedAt)
+                }
+                stoppedAt = nil
+                if heading != 0, (step < 0) != (heading < 0) { outing.turns += 1 }
+                heading = step
+                outing.path += abs(step)
+                outing.displacement += step
+                outing.moving += Self.sampleInterval
+                outing.end = sample.time
+                current = outing
+            } else if let outing = current {
+                stoppedAt = stoppedAt ?? previous.time
+                if sample.time - outing.end > longestStop {
+                    outings.append(outing)
+                    current = nil
+                    stoppedAt = nil
+                }
+            }
+        }
+
+        return outings
+    }
+
+    /// The times the sprite faces one way and then the other without leaving its spot.
+    private func lookArounds(in samples: [Sample]) -> [LookAround] {
+        var looks: [LookAround] = []
+        var start: Sample?
+        var facings = Set<Bool>()
+        var moved = false
+
+        for (previous, sample) in zip(samples, samples.dropFirst()) {
+            if let facesLeft = sample.pose.facesLeft {
+                if start == nil {
+                    start = sample
+                    facings = []
+                    moved = false
+                }
+                facings.insert(facesLeft)
+                moved = moved || sample.pose.xOffset != previous.pose.xOffset
+            } else if let began = start {
+                if !moved, facings.count == 2 {
+                    looks.append(LookAround(start: began.time, end: sample.time))
+                }
                 start = nil
             }
         }
 
-        return walks
+        return looks
     }
 }
