@@ -1,0 +1,153 @@
+import SwiftUI
+import XCTest
+@testable import notchi
+
+@MainActor
+final class SessionAppearanceTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private var suiteName: String!
+    private var colors: SessionColorStore!
+    private var pets: SessionPetStore!
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "SessionAppearanceTests-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+        colors = SessionColorStore(defaults: defaults)
+        pets = SessionPetStore(defaults: defaults)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults = nil
+        colors = nil
+        pets = nil
+        super.tearDown()
+    }
+
+    private func syntheticLooks() -> [SessionAppearance] {
+        (0..<2000).map { SessionAppearance.random(forKey: "dir:/Users/someone/projects/project-\($0)") }
+    }
+
+    private func appearance(of session: SessionData) -> SessionAppearance {
+        SessionAppearance(session: session, colors: colors, pets: pets)
+    }
+
+    // MARK: - Random pick
+
+    func testTheSameKeyAlwaysGetsTheSameLook() {
+        XCTAssertEqual(
+            SessionAppearance.random(forKey: "name:billing-fix"),
+            SessionAppearance.random(forKey: "name:billing-fix")
+        )
+    }
+
+    // Worked out by hand from FNV-1a and SplitMix64, so a hash that changes between launches can't pass.
+    func testLooksAreTheSameOnEveryLaunch() {
+        let expected: [(String, SessionAppearance)] = [
+            ("name:billing-fix", SessionAppearance(pet: .own, color: .orange)),
+            ("dir:/tmp/project", SessionAppearance(pet: .own, color: .purple)),
+            ("name:café ☕️", SessionAppearance(pet: .own, color: .purple)),
+            ("dir:/Users/someone/projects/project-5", SessionAppearance(pet: .frog, color: .green)),
+            ("dir:/Users/someone/projects/project-27", SessionAppearance(pet: .ghost, color: .blue)),
+        ]
+
+        for (key, look) in expected {
+            XCTAssertEqual(SessionAppearance.random(forKey: key), look, key)
+        }
+    }
+
+    func testDifferentKeysGetDifferentLooks() {
+        XCTAssertEqual(Set(syntheticLooks().map { "\($0.pet)-\($0.color)" }).count, 30)
+    }
+
+    func testAboutOneSessionInTenIsARareCreature() {
+        let looks = syntheticLooks()
+        let rare = looks.filter { $0.pet != .own }
+
+        XCTAssertEqual(Double(rare.count) / Double(looks.count), 0.1, accuracy: 0.03)
+    }
+
+    func testRareCreaturesHaveEqualOdds() {
+        let rare = syntheticLooks().filter { $0.pet != .own }
+
+        for creature in SessionPet.creatures {
+            let share = Double(rare.filter { $0.pet == creature }.count) / Double(rare.count)
+            XCTAssertEqual(share, 0.25, accuracy: 0.1, "\(creature)")
+        }
+    }
+
+    func testEveryColorIsPickedAboutAsOften() {
+        let looks = syntheticLooks()
+
+        for color in ClaudeAccountColor.allCases {
+            let share = Double(looks.filter { $0.color == color }.count) / Double(looks.count)
+            XCTAssertEqual(share, 1.0 / 6, accuracy: 0.04, "\(color)")
+        }
+    }
+
+    // MARK: - Picks from the menus
+
+    func testUntouchedSessionGetsItsRandomLook() {
+        let session = SessionData(sessionId: "fresh", provider: .claude, cwd: "/tmp/project")
+
+        XCTAssertEqual(appearance(of: session), SessionAppearance.random(forKey: "dir:/tmp/project"))
+    }
+
+    func testPickedColorAndPetReplaceTheRandomOnes() {
+        let session = SessionData(sessionId: "picked", provider: .claude, cwd: "/tmp/project")
+        colors.setColor(.green, for: session)
+        pets.setPet(.octopus, for: session)
+
+        XCTAssertEqual(appearance(of: session), SessionAppearance(pet: .octopus, color: .green))
+    }
+
+    func testPickingOnlyAPetKeepsTheRandomColor() {
+        let session = SessionData(sessionId: "pet-only", provider: .claude, cwd: "/tmp/project")
+        pets.setPet(.cat, for: session)
+
+        XCTAssertEqual(appearance(of: session), SessionAppearance(pet: .cat, color: .purple))
+    }
+
+    func testPickingDefaultReturnsToTheRandomLook() {
+        let session = SessionData(sessionId: "cleared", provider: .claude, cwd: "/tmp/project")
+        colors.setColor(.green, for: session)
+        pets.setPet(.octopus, for: session)
+
+        colors.setColor(nil, for: session)
+        pets.setPet(nil, for: session)
+
+        XCTAssertEqual(appearance(of: session), SessionAppearance.random(forKey: "dir:/tmp/project"))
+    }
+
+    // MARK: - Drawing
+
+    func testOwnPetIsTheProvidersMascot() {
+        let claude = SessionData(sessionId: "claude", provider: .claude, cwd: "/tmp/project")
+        let codex = SessionData(sessionId: "codex", provider: .codex, cwd: "/tmp/project")
+        let look = SessionAppearance(pet: .own, color: .blue)
+
+        XCTAssertEqual(look.spriteState(for: claude).spriteFamily, .claude)
+        XCTAssertEqual(look.spriteState(for: codex).spriteFamily, .codex)
+    }
+
+    func testCreatureOnlyChangesHowTheSessionIsDrawn() {
+        let session = SessionData(sessionId: "ghost", provider: .codex, cwd: "/tmp/project")
+        session.updateTask(.working)
+        let look = SessionAppearance(pet: .ghost, color: .blue)
+
+        XCTAssertEqual(look.spriteState(for: session), NotchiState(task: .working, spriteFamily: .ghost))
+        XCTAssertEqual(session.state.spriteFamily, .codex)
+    }
+
+    func testTintRotatesFromThePetsOwnHue() {
+        let session = SessionData(sessionId: "tinted", provider: .claude, cwd: "/tmp/project")
+
+        let asFrog = SessionAppearance(pet: .frog, color: .green).spriteHueRotation(for: session)
+        let asItself = SessionAppearance(pet: .own, color: .green).spriteHueRotation(for: session)
+
+        XCTAssertEqual(asFrog, ClaudeAccountColor.green.spriteHueRotation(from: .frog))
+        XCTAssertEqual(asItself, ClaudeAccountColor.green.spriteHueRotation(from: .claude))
+        XCTAssertNotEqual(asFrog, asItself)
+    }
+}

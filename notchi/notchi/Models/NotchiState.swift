@@ -95,6 +95,11 @@ enum NotchiSpriteFamily: String {
     case claude
     case codex
     case devin
+    // Rare session pets. They are only a look: no provider maps to them, see `SessionPet`.
+    case cat
+    case frog
+    case ghost
+    case octopus
 }
 
 struct SpriteSheetPresentation: Equatable {

@@ -115,14 +115,16 @@ struct GrassIslandView: View {
 
                 if !sessions.isEmpty {
                     ForEach(SpriteLayout.depthSorted(sessions)) { session in
+                        let appearance = SessionAppearance(session: session)
                         GrassSpriteView(
-                            state: session.state,
+                            state: appearance.spriteState(for: session),
                             sessionId: session.id,
                             xPosition: session.spriteXPosition,
                             yOffset: session.spriteYOffset,
                             totalWidth: geometry.size.width,
+                            growth: SpriteGrowth.scale(for: session),
                             glowOpacity: glowOpacity(for: session.id),
-                            hueRotation: SessionColorStore.shared.spriteHueRotation(for: session)
+                            hueRotation: appearance.spriteHueRotation(for: session)
                         )
                         .opacity(spriteOpacity(for: session.id))
                         .blur(radius: spriteBlur(for: session.id))
@@ -135,6 +137,7 @@ struct GrassIslandView: View {
                             x: SpriteLayout.xOffset(xPosition: hovered.spriteXPosition, totalWidth: geometry.size.width),
                             y: hovered.spriteYOffset - SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale) - 2
                         )
+                        .modifier(SpriteGrowthLift(session: hovered, islandHeight: geometry.size.height))
                         .transition(.opacity)
                 }
             }
@@ -268,6 +271,7 @@ private struct SpriteTapTarget: View {
 
     var body: some View {
         let spriteSize = SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
+            * SpriteGrowth.scale(for: session)
         return Button(action: handleTap) {
             Color.clear
                 .frame(width: spriteSize, height: spriteSize)
@@ -276,6 +280,7 @@ private struct SpriteTapTarget: View {
         .buttonStyle(NoHighlightButtonStyle())
         .contextMenu {
             SessionColorMenu(session: session)
+            SessionPetMenu(session: session)
         }
         .onHover { hovering in
             if hovering {
@@ -336,6 +341,7 @@ private struct GrassSpriteView: View {
     let xPosition: CGFloat
     let yOffset: CGFloat
     let totalWidth: CGFloat
+    var growth: CGFloat = 1
     var glowOpacity: Double = 0
     var hueRotation: Angle?
 
@@ -381,6 +387,7 @@ private struct GrassSpriteView: View {
                         .offset(y: 4)
                 }
             }
+            .modifier(SpriteGrowthEffect(scale: growth))
             .rotationEffect(.degrees(swayDegrees(at: timeline.date, amplitude: motion.swayAmplitude)), anchor: .bottom)
             .offset(
                 x: SpriteLayout.xOffset(xPosition: xPosition, totalWidth: totalWidth)

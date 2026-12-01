@@ -37,7 +37,6 @@ final class SessionColorStoreTests: XCTestCase {
         let session = SessionData(sessionId: "fresh", provider: .claude, cwd: "/tmp/project")
 
         XCTAssertNil(store.color(for: session))
-        XCTAssertNil(store.spriteHueRotation(for: session))
     }
 
     func testPickedColorSurvivesANewStoreAndANewSessionWithTheSameName() {

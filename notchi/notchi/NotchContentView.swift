@@ -132,10 +132,11 @@ struct NotchContentView: View {
     private func spriteContent(for content: NotchSlotContent, side: NotchSide) -> HeaderSpriteContent? {
         let excluded = (side == .left ? rightContent : leftContent).spriteProvider
         if let session = sessionForSprite(content, excluding: excluded) {
+            let appearance = SessionAppearance(session: session)
             return HeaderSpriteContent(
-                state: session.state,
+                state: appearance.spriteState(for: session),
                 mirrorSeed: session.id,
-                hueRotation: SessionColorStore.shared.spriteHueRotation(for: session)
+                hueRotation: appearance.spriteHueRotation(for: session)
             )
         }
         if let launchWave,

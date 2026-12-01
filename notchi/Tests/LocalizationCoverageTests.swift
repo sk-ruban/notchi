@@ -22,6 +22,8 @@ final class LocalizationCoverageTests: XCTestCase {
         "Pin panel", "Unpin panel", "Mute", "Unmute", "Settings", "Close", "Show activity", "Hide activity",
         "Remove session", "Rename", "Delete", "Save API key", "Use custom model",
         "Previous question", "Next question", "Submit answer",
+        // The session Pet menu:
+        "Pet", "Cat", "Frog", "Ghost", "Octopus",
     ]
     private let targetLocales = ["ja", "zh-Hans", "zh-Hant", "ko", "vi"]
 

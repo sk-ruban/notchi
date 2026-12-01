@@ -5,6 +5,7 @@ import SwiftUI
 /// The color someone picks for a session, so its sprite and row stay recognizable when several run at once.
 /// Colors are keyed by the Claude Code session name when there is one (`/rename`, `claude -n`), so a named
 /// session keeps its color across restarts; unnamed sessions fall back to their working directory.
+/// A session nobody picked a color for gets a random one from that same key, see `SessionAppearance`.
 @MainActor
 @Observable
 final class SessionColorStore {
@@ -32,11 +33,6 @@ final class SessionColorStore {
         defaults.set(colors.mapValues(\.rawValue), forKey: Self.defaultsKey)
     }
 
-    /// The sprite tint for a session, or nil when it keeps the family's own colors.
-    func spriteHueRotation(for session: SessionData) -> Angle? {
-        color(for: session)?.spriteHueRotation(from: session.state.spriteFamily)
-    }
-
     static func key(for session: SessionData) -> String {
         if let name = session.claudeSessionName {
             return "name:\(name)"
@@ -52,6 +48,10 @@ extension NotchiSpriteFamily {
         case .claude: 19
         case .codex: 218
         case .devin: 33
+        case .cat: 28
+        case .frog: 108
+        case .ghost: 262
+        case .octopus: 344
         }
     }
 }
