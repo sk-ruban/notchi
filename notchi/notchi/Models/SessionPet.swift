@@ -7,6 +7,18 @@ enum SessionPet: String, CaseIterable {
 
     static let creatures: [SessionPet] = [.cat, .frog, .ghost, .octopus]
 
+    /// The palette color closest to the creature's own drawing (the cat is orange, the frog green…).
+    /// A creature never gets it at random, so a rare creature always shows up recolored.
+    var nativeColor: ClaudeAccountColor? {
+        guard self != .own else { return nil }
+        let base = spriteFamily(for: .claude).baseHueDegrees
+        func distance(_ color: ClaudeAccountColor) -> Double {
+            let gap = abs(color.hueDegrees - base).truncatingRemainder(dividingBy: 360)
+            return min(gap, 360 - gap)
+        }
+        return ClaudeAccountColor.allCases.min { distance($0) < distance($1) }
+    }
+
     func spriteFamily(for provider: AgentProvider) -> NotchiSpriteFamily {
         switch self {
         case .own: provider.spriteFamily
@@ -60,8 +72,8 @@ struct SessionAppearance: Equatable {
             return SessionAppearance(pet: .own, color: ownColor(roll: random.next()))
         }
         let creature = SessionPet.creatures[Int(random.next() % UInt64(SessionPet.creatures.count))]
-        // Orange is the Claude mascot's color, not a creature's, so a creature takes any color evenly.
-        let colors = ClaudeAccountColor.allCases
+        // A creature takes any of the other five colors evenly, never the one it's already drawn in.
+        let colors = ClaudeAccountColor.allCases.filter { $0 != creature.nativeColor }
         return SessionAppearance(pet: creature, color: colors[Int(random.next() % UInt64(colors.count))])
     }
 }

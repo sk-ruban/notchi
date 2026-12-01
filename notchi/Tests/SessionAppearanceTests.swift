@@ -47,10 +47,10 @@ final class SessionAppearanceTests: XCTestCase {
         let expected: [(String, SessionAppearance)] = [
             ("name:billing-fix", SessionAppearance(pet: .own, color: .purple)),
             ("dir:/tmp/project", SessionAppearance(pet: .own, color: .orange)),
-            ("name:café ☕️", SessionAppearance(pet: .octopus, color: .purple)),
-            ("dir:/Users/someone/projects/project-1", SessionAppearance(pet: .cat, color: .blue)),
-            ("dir:/Users/someone/projects/project-7", SessionAppearance(pet: .ghost, color: .pink)),
-            ("dir:/Users/someone/projects/project-20", SessionAppearance(pet: .frog, color: .pink)),
+            ("name:café ☕️", SessionAppearance(pet: .octopus, color: .blue)),
+            ("dir:/Users/someone/projects/project-1", SessionAppearance(pet: .cat, color: .pink)),
+            ("dir:/Users/someone/projects/project-7", SessionAppearance(pet: .ghost, color: .orange)),
+            ("dir:/Users/someone/projects/project-20", SessionAppearance(pet: .frog, color: .orange)),
         ]
 
         for (key, look) in expected {
@@ -59,7 +59,8 @@ final class SessionAppearanceTests: XCTestCase {
     }
 
     func testDifferentKeysGetDifferentLooks() {
-        XCTAssertEqual(Set(syntheticLooks().map { "\($0.pet)-\($0.color)" }).count, 30)
+        // 6 colored Claudes + 4 creatures × the 5 colors that aren't their own.
+        XCTAssertEqual(Set(syntheticLooks().map { "\($0.pet)-\($0.color)" }).count, 26)
     }
 
     func testAboutOneSessionInFiveIsACreature() {
@@ -91,12 +92,25 @@ final class SessionAppearanceTests: XCTestCase {
         }
     }
 
-    func testCreaturesTakeEveryColorAboutEvenly() {
+    func testEachCreatureIsDrawnInTheColorClosestToItsArt() {
+        XCTAssertEqual(SessionPet.cat.nativeColor, .orange)
+        XCTAssertEqual(SessionPet.frog.nativeColor, .green)
+        XCTAssertEqual(SessionPet.ghost.nativeColor, .purple)
+        XCTAssertEqual(SessionPet.octopus.nativeColor, .pink)
+        XCTAssertNil(SessionPet.own.nativeColor)
+    }
+
+    // An orange cat looks like it has no color, so a random creature always takes another one.
+    func testCreaturesNeverTakeTheirOwnColorAndShareTheOtherFiveEvenly() {
         let creatures = syntheticLooks().filter { $0.pet != .own }
 
-        for color in ClaudeAccountColor.allCases {
-            let share = Double(creatures.filter { $0.color == color }.count) / Double(creatures.count)
-            XCTAssertEqual(share, 1.0 / 6, accuracy: 0.04, "\(color)")
+        XCTAssertFalse(creatures.contains { $0.color == $0.pet.nativeColor })
+        for creature in SessionPet.creatures {
+            let looks = creatures.filter { $0.pet == creature }
+            for color in ClaudeAccountColor.allCases where color != creature.nativeColor {
+                let share = Double(looks.filter { $0.color == color }.count) / Double(looks.count)
+                XCTAssertEqual(share, 1.0 / 5, accuracy: 0.12, "\(creature) \(color)")
+            }
         }
     }
 
