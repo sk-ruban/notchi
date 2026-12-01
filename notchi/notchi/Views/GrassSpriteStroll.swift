@@ -1,15 +1,15 @@
 import Foundation
 
-/// An idle sprite's stroll along the grass: now and then it walks a few steps to a nearby spot and
-/// rests there. The pose is a pure function of the session's seed and idle clock, so the island, the
-/// tap target under the sprite and any other view of the same island agree on it without a shared timer.
+/// A sprite's stroll along the grass: now and then it walks a few steps to a nearby spot and rests
+/// there. The pose is a pure function of the session's seed and stroll clock, so the island, the tap
+/// target under the sprite and any other view of the same island agree on it without a shared timer.
 struct GrassSpriteStroll: Equatable {
     struct Pose: Equatable {
         /// Points from the sprite's fixed spot.
         var xOffset: CGFloat = 0
         /// How high the current step lifts the sprite.
         var hop: CGFloat = 0
-        /// Set from the start of a walk until its slot ends; nil leaves the facing to the mirror policy.
+        /// Set from a walk's first step until a little after it ends; nil leaves the facing to the mirror policy.
         var facesLeft: Bool?
     }
 
@@ -18,11 +18,15 @@ struct GrassSpriteStroll: Equatable {
     static let maxSteps = 2
     /// Points per second, averaged over a walk.
     static let walkSpeed: CGFloat = 12
-    /// Idle seconds per slot, fixed per sprite. A slot holds at most one walk of a few seconds, so a
-    /// sprite rests far longer than it walks; moving much more than that soon gets annoying.
+    /// Seconds on the stroll clock per slot, fixed per sprite. A slot holds at most one walk of a few
+    /// seconds, so a sprite rests far longer than it walks; moving much more than that soon gets annoying.
     static let slotDurations: ClosedRange<UInt64> = 40...70
     /// A walk starts in this part of its slot, which keeps two walks from running back to back.
     static let walkStartFractions: ClosedRange<Double> = 0.2...0.8
+    /// How long, at most, a sprite keeps facing the way it walked once it has arrived, so the timed
+    /// mirroring can't turn it round the moment it stops. Kept to about one beat of a working sprite's
+    /// mirroring (10-15 seconds), which goes on as usual the rest of the time.
+    static let headingHold: TimeInterval = 10
     /// There is no walk sprite sheet, so small hops stand in for steps.
     static let hopHeight: CGFloat = 1.5
     static let hopLength: CGFloat = 5
@@ -32,13 +36,13 @@ struct GrassSpriteStroll: Equatable {
     static var reach: CGFloat { stepLength * CGFloat(maxSteps) }
 
     private let seed: UInt64
-    private let clock: IdleClock
+    private let clock: StrollClock
     private let steps: ClosedRange<Int>
     private let slotDuration: TimeInterval
     private let reduceMotion: Bool
 
     /// - Parameter room: the offsets from its fixed spot the sprite may stand at; see `room(home:neighbours:bounds:)`.
-    init(seed: String, clock: IdleClock, room: ClosedRange<CGFloat>, reduceMotion: Bool) {
+    init(seed: String, clock: StrollClock, room: ClosedRange<CGFloat>, reduceMotion: Bool) {
         let seed = SpriteMirrorPolicy.hash("\(seed)|stroll")
         self.seed = seed
         self.clock = clock
@@ -78,17 +82,21 @@ struct GrassSpriteStroll: Equatable {
         let distance = abs(to - from)
         let duration = TimeInterval(distance / Self.walkSpeed)
         let start = min(slotDuration * walkStartFraction(slot), slotDuration - duration)
-        let progress = min(1, (time - TimeInterval(slot) * slotDuration - start) / duration)
-        guard progress > 0 else { return Pose(xOffset: from) }
+        let sinceSetOff = time - TimeInterval(slot) * slotDuration - start
+        guard sinceSetOff > 0 else { return Pose(xOffset: from) }
 
+        let progress = min(1, sinceSetOff / duration)
         let eased = CGFloat(progress * progress * (3 - 2 * progress))
         var pose = Pose(xOffset: from + (to - from) * eased)
-        // A sprite that got busy mid-walk just stands where it is, and its new state picks the facing.
+        // A sprite stopped mid-walk (it is waiting for you, say) just stands where it is, and its new
+        // state picks the facing.
         guard clock.isRunning else { return pose }
         // Whole hops, so the sprite lands exactly as it arrives.
         let hops = (distance / Self.hopLength).rounded()
         pose.hop = Self.hopHeight * abs(sin(.pi * hops * eased))
-        pose.facesLeft = to < from
+        if sinceSetOff < duration + Self.headingHold {
+            pose.facesLeft = to < from
+        }
         return pose
     }
 

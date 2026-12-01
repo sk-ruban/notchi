@@ -1,8 +1,8 @@
 import Foundation
 
-/// A stopwatch for the time a session has spent idle. The island strolls idle sprites on it, so a
-/// sprite that gets busy stops where it stands and carries on from there once it is idle again.
-struct IdleClock: Equatable {
+/// A stopwatch for the time a session's sprite has been free to stroll. The island times the stroll
+/// on it, so a sprite that has to stand still stops where it is and carries on from there afterwards.
+struct StrollClock: Equatable {
     private var banked: TimeInterval = 0
     private var runningSince: Date?
 

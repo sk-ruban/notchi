@@ -33,8 +33,8 @@ final class SessionData: Identifiable {
     let isInteractive: Bool
 
     private(set) var task: NotchiTask = .idle
-    /// Runs only while the task is idle; the island times an idle sprite's stroll on it.
-    private(set) var idleClock: IdleClock
+    /// Runs while the task lets the sprite stroll; the island times the stroll on it.
+    private(set) var strollClock: StrollClock
     let emotionState = EmotionState()
     var state: NotchiState {
         NotchiState(task: task, emotion: emotionState.currentEmotion, spriteFamily: provider.spriteFamily)
@@ -180,8 +180,8 @@ final class SessionData: Identifiable {
         self.isInteractive = isInteractive
         self.sessionStartTime = sessionStartTime
         self.lastActivity = sessionStartTime
-        // A session starts out idle.
-        self.idleClock = IdleClock(runningSince: sessionStartTime)
+        // A session starts out idle, free to stroll.
+        self.strollClock = StrollClock(runningSince: sessionStartTime)
         self.currentSpinnerVerb = SpinnerVerbs.providerVerb(for: sessionKey.provider)
 
         let hash = UInt(bitPattern: sessionKey.stableId.hashValue)
@@ -259,10 +259,10 @@ final class SessionData: Identifiable {
 
         task = newTask
         lastActivity = Date()
-        let isIdle = newTask == .idle
-        // Most events repeat the current task; only touch the clock, and so its observers, on a real change.
-        if idleClock.isRunning != isIdle {
-            idleClock.setRunning(isIdle, at: lastActivity)
+        // Most events leave this as it is (idle and working both stroll); only touch the clock, and so
+        // its observers, on a real change.
+        if strollClock.isRunning != newTask.strolls {
+            strollClock.setRunning(newTask.strolls, at: lastActivity)
         }
     }
 

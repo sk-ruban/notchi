@@ -5,42 +5,101 @@ import XCTest
 final class GrassSpriteStrollTests: XCTestCase {
     private typealias Pose = GrassSpriteStroll.Pose
 
-    private static let idleStart = Date(timeIntervalSinceReferenceDate: 1_000)
+    private static let clockStart = Date(timeIntervalSinceReferenceDate: 1_000)
     private static let fullRoom = -GrassSpriteStroll.reach...GrassSpriteStroll.reach
     private static let seeds = ["session-a", "session-b", "claude:3f2c", "codex:17", "devin:9"]
     private static let sampleInterval: TimeInterval = 0.1
-    private static let sampledIdleTime: TimeInterval = 4 * 3600
+    private static let sampledTime: TimeInterval = 4 * 3600
     private static let longestWalk = TimeInterval(2 * GrassSpriteStroll.reach / GrassSpriteStroll.walkSpeed)
+    private static let islandWidth: CGFloat = 450
 
-    // MARK: - Only idle sprites stroll
+    // MARK: - Which sprites stroll
 
-    func testSessionRunsItsIdleClockOnlyWhileIdle() {
-        let session = SessionData(sessionId: "idle-clock", cwd: "/tmp")
-        XCTAssertTrue(session.idleClock.isRunning)
+    func testOnlyIdleAndWorkingTasksStroll() {
+        XCTAssertEqual(NotchiTask.allCases.filter(\.strolls), [.idle, .working])
+    }
 
-        for task in [NotchiTask.working, .waiting, .compacting, .sleeping] {
-            session.updateTask(task)
-            XCTAssertFalse(session.idleClock.isRunning, task.rawValue)
+    func testSessionRunsItsStrollClockWhileIdleOrWorking() {
+        let session = SessionData(sessionId: "strolls", cwd: "/tmp")
+        XCTAssertTrue(session.strollClock.isRunning)
 
-            session.updateTask(.idle)
-            XCTAssertTrue(session.idleClock.isRunning, task.rawValue)
+        session.updateTask(.working)
+        XCTAssertTrue(session.strollClock.isRunning)
+
+        session.updateTask(.idle)
+        XCTAssertTrue(session.strollClock.isRunning)
+    }
+
+    func testSessionStopsItsStrollClockWhileWaitingCompactingOrSleeping() {
+        let session = SessionData(sessionId: "stands-still", cwd: "/tmp")
+
+        for strolling in [NotchiTask.idle, .working] {
+            for still in [NotchiTask.waiting, .compacting, .sleeping] {
+                session.updateTask(strolling)
+                XCTAssertTrue(session.strollClock.isRunning, "\(strolling.rawValue) before \(still.rawValue)")
+
+                session.updateTask(still)
+                XCTAssertFalse(session.strollClock.isRunning, "\(strolling.rawValue) to \(still.rawValue)")
+            }
         }
     }
 
-    func testIdleClockCountsOnlyTheTimeItRan() {
-        var clock = IdleClock(runningSince: Self.idleStart)
+    func testGoingFromIdleToWorkingAndBackLeavesTheStrollClockAlone() {
+        let session = SessionData(sessionId: "keeps-strolling", cwd: "/tmp", sessionStartTime: Self.clockStart)
+        let clock = session.strollClock
 
-        clock.setRunning(false, at: Self.idleStart.addingTimeInterval(30))
-        XCTAssertEqual(clock.time(at: Self.idleStart.addingTimeInterval(500)), 30)
+        session.updateTask(.working)
+        XCTAssertEqual(session.strollClock, clock)
 
-        clock.setRunning(true, at: Self.idleStart.addingTimeInterval(600))
-        XCTAssertEqual(clock.time(at: Self.idleStart.addingTimeInterval(610)), 40)
+        session.updateTask(.idle)
+        XCTAssertEqual(session.strollClock, clock)
     }
 
-    func testSpriteThatStopsBeingIdleStaysWhereItStopped() throws {
-        let walking = idleStroll(seed: "session-a")
+    func testWorkingSpriteThatStartsWaitingStopsWhereItStands() {
+        let session = SessionData(sessionId: "needs-you", cwd: "/tmp", sessionStartTime: Self.clockStart)
+        session.updateTask(.working)
+        let working = islandStroll(for: session)
+
+        session.updateTask(.waiting)
+        // The task change is the session's latest activity, so this is the moment its clock stopped.
+        let stoppedAt = session.lastActivity
+        let waiting = islandStroll(for: session)
+        let whereItStood = Pose(xOffset: working.pose(at: stoppedAt).xOffset)
+
+        XCTAssertTrue(working.isActive)
+        XCTAssertFalse(waiting.isActive)
+        for seconds in stride(from: 0.0, through: 3600, by: 7) {
+            XCTAssertEqual(waiting.pose(at: stoppedAt.addingTimeInterval(seconds)), whereItStood)
+        }
+    }
+
+    func testIslandStrollsIdleAndWorkingSpritesAndKeepsTheOthersStill() {
+        for task in NotchiTask.allCases {
+            let session = SessionData(sessionId: "island-\(task.rawValue)", cwd: "/tmp", sessionStartTime: Self.clockStart)
+            session.updateTask(task)
+
+            let stroll = islandStroll(for: session)
+            let offsets = Set(samples(of: stroll).map(\.pose.xOffset))
+
+            XCTAssertEqual(stroll.isActive, task.strolls, task.rawValue)
+            XCTAssertEqual(offsets.count > 1, task.strolls, task.rawValue)
+        }
+    }
+
+    func testStrollClockCountsOnlyTheTimeItRan() {
+        var clock = StrollClock(runningSince: Self.clockStart)
+
+        clock.setRunning(false, at: Self.clockStart.addingTimeInterval(30))
+        XCTAssertEqual(clock.time(at: Self.clockStart.addingTimeInterval(500)), 30)
+
+        clock.setRunning(true, at: Self.clockStart.addingTimeInterval(600))
+        XCTAssertEqual(clock.time(at: Self.clockStart.addingTimeInterval(610)), 40)
+    }
+
+    func testSpriteWhoseClockStopsStaysWhereItStopped() throws {
+        let walking = runningStroll(seed: "session-a")
         let midWalk = try XCTUnwrap(samples(of: walking).first { $0.pose.hop > 0.5 })
-        var clock = IdleClock(runningSince: Self.idleStart)
+        var clock = StrollClock(runningSince: Self.clockStart)
         clock.setRunning(false, at: midWalk.date)
 
         let stopped = GrassSpriteStroll(seed: "session-a", clock: clock, room: Self.fullRoom, reduceMotion: false)
@@ -52,21 +111,21 @@ final class GrassSpriteStrollTests: XCTestCase {
         }
     }
 
-    func testSpriteCarriesOnFromWhereItStoppedOnceIdleAgain() throws {
-        let walking = idleStroll(seed: "session-a")
+    func testSpriteCarriesOnFromWhereItStoppedOnceItsClockRunsAgain() throws {
+        let walking = runningStroll(seed: "session-a")
         let midWalk = try XCTUnwrap(samples(of: walking).first { $0.pose.hop > 0.5 })
-        let backToIdle = midWalk.date.addingTimeInterval(900)
-        var clock = IdleClock(runningSince: Self.idleStart)
+        let resumedAt = midWalk.date.addingTimeInterval(900)
+        var clock = StrollClock(runningSince: Self.clockStart)
         clock.setRunning(false, at: midWalk.date)
-        clock.setRunning(true, at: backToIdle)
+        clock.setRunning(true, at: resumedAt)
 
         let resumed = GrassSpriteStroll(seed: "session-a", clock: clock, room: Self.fullRoom, reduceMotion: false)
 
         XCTAssertTrue(resumed.isActive)
-        XCTAssertEqual(resumed.pose(at: backToIdle), midWalk.pose)
+        XCTAssertEqual(resumed.pose(at: resumedAt), midWalk.pose)
         for seconds in stride(from: 0.0, through: 600, by: 0.5) {
             XCTAssertEqual(
-                resumed.pose(at: backToIdle.addingTimeInterval(seconds)).xOffset,
+                resumed.pose(at: resumedAt.addingTimeInterval(seconds)).xOffset,
                 walking.pose(at: midWalk.date.addingTimeInterval(seconds)).xOffset,
                 accuracy: 0.001
             )
@@ -77,7 +136,7 @@ final class GrassSpriteStrollTests: XCTestCase {
 
     func testReduceMotionKeepsTheSpriteOnItsSpot() {
         for seed in Self.seeds {
-            let stroll = idleStroll(seed: seed, reduceMotion: true)
+            let stroll = runningStroll(seed: seed, reduceMotion: true)
 
             XCTAssertFalse(stroll.isActive, seed)
             XCTAssertTrue(samples(of: stroll).allSatisfy { $0.pose == Pose() }, seed)
@@ -90,7 +149,7 @@ final class GrassSpriteStrollTests: XCTestCase {
         let rooms: [ClosedRange<CGFloat>] = [Self.fullRoom, -20...0, 0...20, -7...13]
         for room in rooms {
             for seed in Self.seeds {
-                let offsets = samples(of: idleStroll(seed: seed, room: room)).map(\.pose.xOffset)
+                let offsets = samples(of: runningStroll(seed: seed, room: room)).map(\.pose.xOffset)
 
                 XCTAssertTrue(offsets.allSatisfy(room.contains), "\(seed) left \(room)")
                 XCTAssertGreaterThan(Set(offsets).count, 1, "\(seed) never moved in \(room)")
@@ -99,7 +158,7 @@ final class GrassSpriteStrollTests: XCTestCase {
     }
 
     func testSpriteWithNoRoomNeverMoves() {
-        let stroll = idleStroll(seed: "session-a", room: -9...9)
+        let stroll = runningStroll(seed: "session-a", room: -9...9)
 
         XCTAssertFalse(stroll.isActive)
         XCTAssertTrue(samples(of: stroll).allSatisfy { $0.pose == Pose() })
@@ -133,16 +192,16 @@ final class GrassSpriteStrollTests: XCTestCase {
     }
 
     func testIslandKeepsAStrollingSpriteOnTheGrass() {
-        let totalWidth: CGFloat = 450
-        let session = SessionData(sessionId: "on-the-grass", cwd: "/tmp", sessionStartTime: Self.idleStart)
+        let totalWidth = Self.islandWidth
+        let session = SessionData(sessionId: "on-the-grass", cwd: "/tmp", sessionStartTime: Self.clockStart)
         let home = SpriteLayout.xOffset(xPosition: session.spriteXPosition, totalWidth: totalWidth)
         // A hair of slack for a sprite standing exactly on the edge.
         let leftEdge = SpriteLayout.xOffset(xPosition: 0.05, totalWidth: totalWidth) - 0.001
         let rightEdge = SpriteLayout.xOffset(xPosition: 0.95, totalWidth: totalWidth) + 0.001
         let grass = leftEdge...rightEdge
 
-        let stroll = SpriteLayout.stroll(for: session, among: [session], totalWidth: totalWidth, reduceMotion: false)
-        let still = SpriteLayout.stroll(for: session, among: [session], totalWidth: totalWidth, reduceMotion: true)
+        let stroll = islandStroll(for: session)
+        let still = islandStroll(for: session, reduceMotion: true)
 
         XCTAssertTrue(stroll.isActive)
         XCTAssertTrue(samples(of: stroll).allSatisfy { grass.contains(home + $0.pose.xOffset) })
@@ -151,10 +210,10 @@ final class GrassSpriteStrollTests: XCTestCase {
 
     // MARK: - Determinism
 
-    func testPoseDependsOnlyOnTheSessionAndItsIdleClock() {
-        let first = samples(of: idleStroll(seed: "session-a")).map(\.pose)
-        let second = samples(of: idleStroll(seed: "session-a")).map(\.pose)
-        let other = samples(of: idleStroll(seed: "session-b")).map(\.pose)
+    func testPoseDependsOnlyOnTheSessionAndItsStrollClock() {
+        let first = samples(of: runningStroll(seed: "session-a")).map(\.pose)
+        let second = samples(of: runningStroll(seed: "session-a")).map(\.pose)
+        let other = samples(of: runningStroll(seed: "session-b")).map(\.pose)
 
         XCTAssertEqual(first, second)
         XCTAssertNotEqual(first, other)
@@ -162,17 +221,17 @@ final class GrassSpriteStrollTests: XCTestCase {
 
     func testSpriteStartsOutOnItsSpot() {
         for seed in Self.seeds {
-            XCTAssertEqual(idleStroll(seed: seed).pose(at: Self.idleStart), Pose(), seed)
+            XCTAssertEqual(runningStroll(seed: seed).pose(at: Self.clockStart), Pose(), seed)
         }
     }
 
     // MARK: - Pauses dominate
 
-    func testWalkingIsAFewPercentOfIdleTime() {
+    func testWalkingIsAFewPercentOfTheTimeASpriteMayStroll() {
         for seed in Self.seeds {
-            let walks = walks(in: samples(of: idleStroll(seed: seed)))
+            let walks = walks(in: samples(of: runningStroll(seed: seed)))
             let walked = walks.reduce(0) { $0 + $1.duration }
-            let fraction = walked / Self.sampledIdleTime
+            let fraction = walked / Self.sampledTime
 
             XCTAssertGreaterThan(fraction, 0.01, seed)
             XCTAssertLessThan(fraction, 0.05, seed)
@@ -181,7 +240,7 @@ final class GrassSpriteStrollTests: XCTestCase {
 
     func testWalksAreShortAndPausesBetweenThemLong() {
         for seed in Self.seeds {
-            let walks = walks(in: samples(of: idleStroll(seed: seed)))
+            let walks = walks(in: samples(of: runningStroll(seed: seed)))
             let pauses = zip(walks, walks.dropFirst()).map { $1.start - $0.end }
 
             XCTAssertGreaterThan(walks.count, 100, seed)
@@ -195,7 +254,7 @@ final class GrassSpriteStrollTests: XCTestCase {
 
     func testSpriteFacesTheWayItWalks() {
         for seed in Self.seeds {
-            let samples = samples(of: idleStroll(seed: seed))
+            let samples = samples(of: runningStroll(seed: seed))
             var headings = Set<Bool>()
 
             for (previous, current) in zip(samples, samples.dropFirst()) where current.pose.xOffset != previous.pose.xOffset {
@@ -208,9 +267,27 @@ final class GrassSpriteStrollTests: XCTestCase {
         }
     }
 
+    func testSpriteKeepsItsHeadingBrieflyAfterArrivingThenLeavesItToTheMirrorPolicy() {
+        // Every slot leaves at least this long between the end of its walk and its own end.
+        let shortestRestInSlot = 4.0
+        for seed in Self.seeds {
+            let stroll = runningStroll(seed: seed)
+
+            for walk in walks(in: samples(of: stroll)) {
+                let arrival = Self.clockStart.addingTimeInterval(walk.end)
+                let heading = stroll.pose(at: arrival).facesLeft
+                let settled = arrival.addingTimeInterval(GrassSpriteStroll.headingHold + 2 * Self.sampleInterval)
+
+                XCTAssertNotNil(heading, "\(seed) at \(walk.end)")
+                XCTAssertEqual(stroll.pose(at: arrival.addingTimeInterval(shortestRestInSlot)).facesLeft, heading, "\(seed) at \(walk.end)")
+                XCTAssertNil(stroll.pose(at: settled).facesLeft, "\(seed) at \(walk.end)")
+            }
+        }
+    }
+
     func testSpriteOnlyHopsWhileItWalks() {
         for seed in Self.seeds {
-            let samples = samples(of: idleStroll(seed: seed))
+            let samples = samples(of: runningStroll(seed: seed))
 
             for (previous, current) in zip(samples, samples.dropFirst()) where current.pose.xOffset == previous.pose.xOffset {
                 XCTAssertEqual(current.pose.hop, 0, accuracy: 0.001, "\(seed) at \(current.time)")
@@ -233,23 +310,27 @@ final class GrassSpriteStrollTests: XCTestCase {
         var duration: TimeInterval { end - start }
     }
 
-    private func idleStroll(
+    private func runningStroll(
         seed: String,
         room: ClosedRange<CGFloat> = GrassSpriteStrollTests.fullRoom,
         reduceMotion: Bool = false
     ) -> GrassSpriteStroll {
         GrassSpriteStroll(
             seed: seed,
-            clock: IdleClock(runningSince: Self.idleStart),
+            clock: StrollClock(runningSince: Self.clockStart),
             room: room,
             reduceMotion: reduceMotion
         )
     }
 
+    private func islandStroll(for session: SessionData, reduceMotion: Bool = false) -> GrassSpriteStroll {
+        SpriteLayout.stroll(for: session, among: [session], totalWidth: Self.islandWidth, reduceMotion: reduceMotion)
+    }
+
     private func samples(of stroll: GrassSpriteStroll) -> [Sample] {
-        (0...Int(Self.sampledIdleTime / Self.sampleInterval)).map { index in
+        (0...Int(Self.sampledTime / Self.sampleInterval)).map { index in
             let time = TimeInterval(index) * Self.sampleInterval
-            let date = Self.idleStart.addingTimeInterval(time)
+            let date = Self.clockStart.addingTimeInterval(time)
             return Sample(time: time, date: date, pose: stroll.pose(at: date))
         }
     }

@@ -53,4 +53,20 @@ final class SpriteMirroringTests: XCTestCase {
             )
         }
     }
+
+    func testWorkingSpriteWalkingLeftUsesItsFlippedSheetWhateverTheMirrorPolicySays() {
+        let working = NotchiState(task: .working)
+        let mirroring = SpriteMirroring()
+
+        for seed in [Self.mirroredSeed, Self.unmirroredSeed] {
+            XCTAssertEqual(
+                mirroring.spriteSheetPresentation(state: working, seed: seed, at: Self.anyDate, facesLeft: true),
+                SpriteSheetPresentation(spriteSheetName: "claude_working_neutral_flipped", renderMirrored: false)
+            )
+            XCTAssertEqual(
+                mirroring.spriteSheetPresentation(state: working, seed: seed, at: Self.anyDate, facesLeft: false),
+                SpriteSheetPresentation(spriteSheetName: "claude_working_neutral", renderMirrored: false)
+            )
+        }
+    }
 }

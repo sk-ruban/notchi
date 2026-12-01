@@ -35,7 +35,7 @@ enum SpriteLayout {
         let rightEdge = xOffset(xPosition: positions.upperBound, totalWidth: totalWidth)
         return GrassSpriteStroll(
             seed: session.id,
-            clock: session.idleClock,
+            clock: session.strollClock,
             room: GrassSpriteStroll.room(
                 home: home(session),
                 neighbours: sessions.filter { $0.id != session.id }.map(home),
