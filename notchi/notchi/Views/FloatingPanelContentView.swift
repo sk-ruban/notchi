@@ -24,6 +24,9 @@ struct FloatingPanelContentView: View {
     static let bottomInset: CGFloat = 12
     // Used when no screen geometry is known yet; close to a MacBook notch's height.
     static let fallbackHeaderHeight: CGFloat = 32
+    // Grass on top of the band the notch gives its island, about 60% more of it. This window is where
+    // six or seven sessions end up side by side, and the band alone leaves them a single crowded row.
+    static let extraIslandHeight: CGFloat = 90
     private static let islandBadgeLeadingInset: CGFloat = 30
     private static let islandBadgeBottomInset: CGFloat = 6
     // Far enough in to sit inside the rounded corner.
@@ -39,7 +42,7 @@ struct FloatingPanelContentView: View {
         panelManager.panelScale
     }
 
-    // Keeping the notch's header height puts the island and the list exactly where they sit in the notch.
+    // Keeping the notch's header height keeps the header and the list as they are in the notch.
     private var headerHeight: CGFloat {
         panelManager.notchSize.height > 0 ? panelManager.notchSize.height : Self.fallbackHeaderHeight
     }
@@ -57,7 +60,30 @@ struct FloatingPanelContentView: View {
     }
 
     private var grassHeight: CGFloat {
-        (NotchConstants.expandedContentHeight(notchHeight: headerHeight) * 0.3 + headerHeight) * panelScale
+        Self.islandHeight(headerHeight: headerHeight, panelScale: panelScale)
+    }
+
+    private var extraIslandHeight: CGFloat {
+        Self.extraIslandHeight(mode: panelMode, panelScale: panelScale)
+    }
+
+    /// The island's band: the notch's own, from the top of the header down, and the extra grass under it.
+    static func islandHeight(headerHeight: CGFloat, panelScale: CGFloat) -> CGFloat {
+        (NotchConstants.expandedContentHeight(notchHeight: headerHeight) * 0.3 + headerHeight + extraIslandHeight)
+            * panelScale
+    }
+
+    /// With the island turned off in the settings there is no farm to make room for.
+    static func extraIslandHeight(mode: ExpandedPanelMode, panelScale: CGFloat) -> CGFloat {
+        mode == .compact ? 0 : extraIslandHeight * panelScale
+    }
+
+    /// The content's own height, before the zoom, which is what the window is sized from.
+    static func contentHeight(mode: ExpandedPanelMode, headerHeight: CGFloat, panelScale: CGFloat) -> CGFloat {
+        headerHeight * panelScale
+            + extraIslandHeight(mode: mode, panelScale: panelScale)
+            + NotchContentView.expandedPanelHeight(mode: mode, notchHeight: headerHeight) * panelScale
+            + bottomInset
     }
 
     private var showsGrassIsland: Bool {
@@ -88,7 +114,12 @@ struct FloatingPanelContentView: View {
                 isActivityCollapsed: $isActivityCollapsed,
                 hoveredSessionId: $hoveredSessionId
             )
-            .frame(width: contentWidth, height: contentHeight)
+            // The extra grass goes between the header and the panel, which is laid out as in the notch.
+            // With the settings open there is no island, and the panel takes that room instead,
+            // so the window keeps its size.
+            .frame(width: contentWidth, height: contentHeight + (showsGrassIsland ? 0 : extraIslandHeight))
+            .padding(.top, showsGrassIsland ? extraIslandHeight : 0)
+            .animation(.easeInOut(duration: 0.25), value: showsGrassIsland)
         }
         .padding(.horizontal, Self.horizontalInset)
         .padding(.bottom, Self.bottomInset)

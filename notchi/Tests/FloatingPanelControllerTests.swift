@@ -174,9 +174,10 @@ final class FloatingPanelControllerTests: XCTestCase {
         controller.show()
         let panel = try XCTUnwrap(controller.panel)
 
-        // The same content as the opened notch, plus this window's own side and bottom insets,
-        // so the first layout has nothing left to resize.
+        // The same content as the opened notch with this window's own insets and its taller island,
+        // so the first layout has nothing left to resize. The island follows the app's own setting.
         let scale = NotchPanelManager.shared.panelScale
+        let showsIsland = UserDefaults.standard.object(forKey: AppSettings.showGrassIslandKey) as? Bool ?? true
         XCTAssertEqual(
             panel.frame.width,
             NotchConstants.expandedPanelContentWidth * scale + FloatingPanelContentView.horizontalInset * 2,
@@ -184,7 +185,11 @@ final class FloatingPanelControllerTests: XCTestCase {
         )
         XCTAssertEqual(
             panel.frame.height,
-            NotchConstants.scalablePanelHeight * scale + FloatingPanelContentView.bottomInset,
+            FloatingPanelContentView.contentHeight(
+                mode: NotchContentView.panelMode(showGrassIsland: showsIsland, isActivityCollapsed: false),
+                headerHeight: FloatingPanelContentView.fallbackHeaderHeight,
+                panelScale: scale
+            ),
             accuracy: 0.5
         )
     }

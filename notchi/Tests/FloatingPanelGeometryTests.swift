@@ -303,9 +303,51 @@ final class FloatingPanelGeometryTests: XCTestCase {
         ))
     }
 
+    // MARK: - Island
+
+    // The band the opened notch gives its island, from the top of the header down.
+    private func notchIslandHeight(headerHeight: CGFloat) -> CGFloat {
+        NotchConstants.expandedContentHeight(notchHeight: headerHeight) * 0.3 + headerHeight
+    }
+
+    func testTheFloatingIslandIsAboutSixtyPercentTallerThanTheNotchs() {
+        let notch = notchIslandHeight(headerHeight: 32)
+        let floating = FloatingPanelContentView.islandHeight(headerHeight: 32, panelScale: 1)
+
+        XCTAssertEqual(notch, 150.2, accuracy: 0.001)
+        XCTAssertEqual(floating, 240.2, accuracy: 0.001)
+        XCTAssertEqual(floating / notch, 1.6, accuracy: 0.01)
+    }
+
+    func testTheExtraGrassGrowsWithThePanelSize() {
+        XCTAssertEqual(
+            FloatingPanelContentView.islandHeight(headerHeight: 38, panelScale: 1.25),
+            (notchIslandHeight(headerHeight: 38) + FloatingPanelContentView.extraIslandHeight) * 1.25,
+            accuracy: 0.001
+        )
+    }
+
+    func testTheWindowGrowsByTheExtraGrassInBothIslandModes() {
+        func height(_ mode: ExpandedPanelMode) -> CGFloat {
+            FloatingPanelContentView.contentHeight(mode: mode, headerHeight: 32, panelScale: 1)
+        }
+
+        // Header, extra grass, the panel as the notch lays it out, and the bottom inset.
+        XCTAssertEqual(height(.full), 32 + 90 + 394 + 12)
+        XCTAssertEqual(height(.islandOnly), 32 + 90 + 155 + 12)
+        XCTAssertEqual(height(.compact), 32 + 394 + 12, "no island, so no extra grass")
+    }
+
+    func testCollapsingToTheIslandLeavesTheWholeIslandInSight() {
+        let islandOnly = FloatingPanelContentView.contentHeight(mode: .islandOnly, headerHeight: 32, panelScale: 1)
+
+        XCTAssertGreaterThan(islandOnly, FloatingPanelContentView.islandHeight(headerHeight: 32, panelScale: 1))
+    }
+
     // MARK: - Hover
 
-    private let island = CGSize(width: 440, height: 158)
+    // The floating window's island at the standard size.
+    private let island = CGSize(width: 440, height: 240)
 
     private func sprite(_ id: String, xOffset: CGFloat, yOffset: CGFloat = 0) -> FloatingPanelHover.Target {
         FloatingPanelHover.Target(
@@ -317,14 +359,14 @@ final class FloatingPanelGeometryTests: XCTestCase {
     func testASpriteStandsCentredOnTheIslandsBottomEdge() {
         XCTAssertEqual(
             FloatingPanelHover.spriteFrame(xOffset: 0, yOffset: 0, spriteSize: 64, islandSize: island),
-            CGRect(x: 188, y: 94, width: 64, height: 64)
+            CGRect(x: 188, y: 176, width: 64, height: 64)
         )
     }
 
     func testASpriteMovesWithItsOffsets() {
         XCTAssertEqual(
             FloatingPanelHover.spriteFrame(xOffset: -100, yOffset: -20, spriteSize: 72, islandSize: island),
-            CGRect(x: 84, y: 66, width: 72, height: 72)
+            CGRect(x: 84, y: 148, width: 72, height: 72)
         )
     }
 
@@ -345,55 +387,55 @@ final class FloatingPanelGeometryTests: XCTestCase {
     func testTheCursorHoversTheSpriteItIsOver() {
         let targets = FloatingPanelHover.Targets(sprites: [sprite("left", xOffset: -120), sprite("right", xOffset: 120)])
 
-        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 100, y: 120)), "left")
-        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 340, y: 120)), "right")
-        XCTAssertNil(targets.sessionId(at: CGPoint(x: 220, y: 120)), "the grass between them")
-        XCTAssertNil(targets.sessionId(at: CGPoint(x: 100, y: 60)), "above the sprite")
+        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 100, y: 202)), "left")
+        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 340, y: 202)), "right")
+        XCTAssertNil(targets.sessionId(at: CGPoint(x: 220, y: 202)), "the grass between them")
+        XCTAssertNil(targets.sessionId(at: CGPoint(x: 100, y: 142)), "above the sprite")
     }
 
     func testASpriteThatHasMovedSidewaysIsHoveredWhereItIsNow() {
         let strolled = FloatingPanelHover.Targets(sprites: [sprite("walker", xOffset: -120 + 90)])
 
-        XCTAssertNil(strolled.sessionId(at: CGPoint(x: 80, y: 120)))
-        XCTAssertEqual(strolled.sessionId(at: CGPoint(x: 190, y: 120)), "walker")
+        XCTAssertNil(strolled.sessionId(at: CGPoint(x: 80, y: 202)))
+        XCTAssertEqual(strolled.sessionId(at: CGPoint(x: 190, y: 202)), "walker")
     }
 
     func testOverlappingSpritesHoverTheOneInFront() {
         // Back to front, as the island draws them.
         let targets = FloatingPanelHover.Targets(sprites: [sprite("behind", xOffset: 0, yOffset: -10), sprite("front", xOffset: 20)])
 
-        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 230, y: 120)), "front")
-        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 195, y: 100)), "behind")
+        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 230, y: 202)), "front")
+        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 195, y: 182)), "behind")
     }
 
     func testTheCursorHoversTheSessionRowItIsOver() {
         let targets = FloatingPanelHover.Targets(
             rows: [
-                FloatingPanelHover.Target(sessionId: "first", frame: CGRect(x: 19, y: 200, width: 402, height: 28)),
-                FloatingPanelHover.Target(sessionId: "second", frame: CGRect(x: 19, y: 230, width: 402, height: 28)),
+                FloatingPanelHover.Target(sessionId: "first", frame: CGRect(x: 19, y: 290, width: 402, height: 28)),
+                FloatingPanelHover.Target(sessionId: "second", frame: CGRect(x: 19, y: 320, width: 402, height: 28)),
             ],
-            rowsViewport: CGRect(x: 19, y: 200, width: 402, height: 200)
+            rowsViewport: CGRect(x: 19, y: 290, width: 402, height: 200)
         )
 
-        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 100, y: 210)), "first")
-        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 100, y: 240)), "second")
-        XCTAssertNil(targets.sessionId(at: CGPoint(x: 100, y: 229)), "the gap between two rows")
-        XCTAssertNil(targets.sessionId(at: CGPoint(x: 100, y: 300)), "the empty list below them")
+        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 100, y: 300)), "first")
+        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 100, y: 330)), "second")
+        XCTAssertNil(targets.sessionId(at: CGPoint(x: 100, y: 319)), "the gap between two rows")
+        XCTAssertNil(targets.sessionId(at: CGPoint(x: 100, y: 390)), "the empty list below them")
     }
 
     func testARowScrolledOutOfTheListCannotBeHovered() {
         let targets = FloatingPanelHover.Targets(
             rows: [
-                FloatingPanelHover.Target(sessionId: "scrolled-away", frame: CGRect(x: 19, y: 170, width: 402, height: 28)),
-                FloatingPanelHover.Target(sessionId: "showing", frame: CGRect(x: 19, y: 200, width: 402, height: 28)),
-                FloatingPanelHover.Target(sessionId: "below-the-fold", frame: CGRect(x: 19, y: 410, width: 402, height: 28)),
+                FloatingPanelHover.Target(sessionId: "scrolled-away", frame: CGRect(x: 19, y: 260, width: 402, height: 28)),
+                FloatingPanelHover.Target(sessionId: "showing", frame: CGRect(x: 19, y: 290, width: 402, height: 28)),
+                FloatingPanelHover.Target(sessionId: "below-the-fold", frame: CGRect(x: 19, y: 500, width: 402, height: 28)),
             ],
-            rowsViewport: CGRect(x: 19, y: 200, width: 402, height: 200)
+            rowsViewport: CGRect(x: 19, y: 290, width: 402, height: 200)
         )
 
-        XCTAssertNil(targets.sessionId(at: CGPoint(x: 100, y: 180)))
-        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 100, y: 210)), "showing")
-        XCTAssertNil(targets.sessionId(at: CGPoint(x: 100, y: 420)))
+        XCTAssertNil(targets.sessionId(at: CGPoint(x: 100, y: 270)))
+        XCTAssertEqual(targets.sessionId(at: CGPoint(x: 100, y: 300)), "showing")
+        XCTAssertNil(targets.sessionId(at: CGPoint(x: 100, y: 510)))
     }
 
     func testNothingIsHoveredWithNothingToHover() {
