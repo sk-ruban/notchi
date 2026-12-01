@@ -63,6 +63,78 @@ final class SpritePlaceTests: XCTestCase {
         XCTAssertEqual(SpriteLayout.spread([-10, 0, 5, 10, 20], spacing: 48, within: -80...80), [-80, -40, 0, 40, 80])
     }
 
+    // MARK: - Zooming out
+
+    func testIslandShowsUpToFourSpritesAtFullSize() {
+        for count in 0...4 {
+            XCTAssertEqual(SpriteLayout.crowdScale(count: count), 1, "\(count)")
+        }
+    }
+
+    func testIslandShrinksFiveToSevenSpritesToThreeQuarters() {
+        for count in 5...7 {
+            XCTAssertEqual(SpriteLayout.crowdScale(count: count), 0.75, "\(count)")
+        }
+    }
+
+    func testIslandShrinksEightOrMoreSpritesOnceMoreAndNoFurther() {
+        for count in [8, 9, 12, 40] {
+            XCTAssertEqual(SpriteLayout.crowdScale(count: count), 0.625, "\(count)")
+        }
+    }
+
+    func testCrowdedSpritesLandOnWholePointsOnBothBackingScalesAtBothPanelSizes() {
+        for panelScale in [CGFloat(1), 1.25] {
+            for count in [1, 5, 8] {
+                let size = SpriteLayout.spriteSize(panelScale: panelScale, crowdScale: SpriteLayout.crowdScale(count: count))
+
+                XCTAssertEqual(size.truncatingRemainder(dividingBy: 1), 0, "\(count) at \(panelScale)")
+                XCTAssertEqual((size * 2).truncatingRemainder(dividingBy: 1), 0, "\(count) at \(panelScale)")
+            }
+        }
+    }
+
+    func testSpriteSizeIsTheProductOfItsScales() {
+        XCTAssertEqual(SpriteLayout.spriteSize(panelScale: 1), 64)
+        XCTAssertEqual(SpriteLayout.spriteSize(panelScale: 1.25), 72)
+        XCTAssertEqual(SpriteLayout.spriteSize(panelScale: 1, crowdScale: 0.75), 48)
+        XCTAssertEqual(SpriteLayout.spriteSize(panelScale: 1.25, crowdScale: 0.625), 45)
+    }
+
+    func testEverySpriteAndItsTapTargetGetTheSizeForTheIslandsCrowd() {
+        // Both layers take a sprite's size from its place, so one size per place is one size for both.
+        for panelScale in [CGFloat(1), 1.25] {
+            for count in 1...9 {
+                let places = SpriteLayout.places(for: makeSessions(count), islandSize: Self.notchIsland, panelScale: panelScale, reduceMotion: false)
+                let expected = SpriteLayout.spriteSize(panelScale: panelScale, crowdScale: SpriteLayout.crowdScale(count: count))
+
+                XCTAssertEqual(places.count, count)
+                XCTAssertTrue(places.values.allSatisfy { $0.size == expected }, "\(count) at \(panelScale)")
+            }
+        }
+    }
+
+    func testSmallerSpritesLeaveEachOtherMoreRoom() {
+        let homes = stride(from: CGFloat(-135), through: 135, by: 45).map { CGPoint(x: $0, y: -30) }
+        let grass = SpriteLayout.grass(islandSize: Self.notchIsland, spriteSize: SpriteLayout.size)
+        func widths(spriteSize: CGFloat) -> [CGFloat] {
+            homes.indices.map { index in
+                let room = GrassSpriteStroll.room(
+                    home: homes[index],
+                    neighbours: homes.enumerated().filter { $0.offset != index }.map(\.element),
+                    grass: grass,
+                    separation: SpriteLayout.separation(spriteSize: spriteSize)
+                )
+                return room.x.upperBound - room.x.lowerBound
+            }
+        }
+
+        // Seven sprites 45 pt apart: at full size they are too close to step towards each other.
+        XCTAssertEqual(homes.count, 7)
+        XCTAssertEqual(widths(spriteSize: 64).dropFirst().dropLast(), [0, 0, 0, 0, 0])
+        XCTAssertEqual(widths(spriteSize: 48).dropFirst().dropLast(), [9, 9, 9, 9, 9])
+    }
+
     // MARK: - Keeping apart
 
     func testSevenSpritesWithFixedSpotsTooCloseStillNeverStandCloserThanTheSeparation() {
@@ -81,13 +153,27 @@ final class SpritePlaceTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(closestApproach(of: places), separation - 0.01)
     }
 
-    func testSevenSessionsOnTheIslandNeverStandCloserThanTheSeparation() {
+    func testSevenSessionsOnTheIslandNeverStandCloserThanTheSeparationOfTheirCrowdedSize() {
         let sessions = makeSessions(7)
         let places = SpriteLayout.places(for: sessions, islandSize: Self.notchIsland, panelScale: 1, reduceMotion: false)
-        let separation = SpriteLayout.separation(spriteSize: SpriteLayout.size)
+        let crowdedSize: CGFloat = 48
+        let separation = SpriteLayout.separation(spriteSize: crowdedSize)
 
-        XCTAssertEqual(places.count, 7)
+        XCTAssertEqual(separation, 36)
+        XCTAssertTrue(places.values.allSatisfy { $0.size == crowdedSize })
         XCTAssertGreaterThanOrEqual(closestApproach(of: Array(places.values)), separation - 0.01)
+        // Standing still they keep that distance too.
+        XCTAssertGreaterThanOrEqual(closestHomes(of: Array(places.values)), separation - 0.01)
+    }
+
+    func testSevenCrowdedSpritesStandSideBySideWithoutTheirFramesOverlapping() {
+        // Seven as evenly as SessionData can place them on a 402 pt island: 48.24 pt apart.
+        let spots = (0..<7).map { SpriteLayout.xOffset(xPosition: 0.05 + 0.15 * CGFloat($0), totalWidth: Self.notchIsland.width) }
+        let size = SpriteLayout.spriteSize(panelScale: 1, crowdScale: SpriteLayout.crowdScale(count: 7))
+
+        for (left, right) in zip(spots, spots.dropFirst()) {
+            XCTAssertGreaterThanOrEqual(right - left, size)
+        }
     }
 
     func testSpritesStayOnTheGrassOfATallerIsland() {
@@ -196,6 +282,19 @@ final class SpritePlaceTests: XCTestCase {
 
     private func sampleDates() -> [Date] {
         stride(from: 0, through: Self.sampledTime, by: Self.sampleInterval).map(Self.clockStart.addingTimeInterval)
+    }
+
+    private func closestHomes(of places: [SpritePlace]) -> CGFloat {
+        var closest = CGFloat.greatestFiniteMagnitude
+        for first in places.indices {
+            for second in places.indices where second > first {
+                closest = min(closest, max(
+                    abs(places[first].home.x - places[second].home.x),
+                    abs(places[first].home.y - places[second].home.y)
+                ))
+            }
+        }
+        return closest
     }
 
     /// The least two sprites are ever apart, sideways or in depth, whichever is more.

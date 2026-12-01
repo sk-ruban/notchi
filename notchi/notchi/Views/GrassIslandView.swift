@@ -136,7 +136,7 @@ struct GrassIslandView: View {
                                     )
                                     .opacity(spriteOpacity(for: session.id))
                                     .blur(radius: spriteBlur(for: session.id))
-                                    .animation(reduceMotion ? nil : SpriteLayout.rearrangeAnimation, value: place.home)
+                                    .animation(reduceMotion ? nil : SpriteLayout.rearrangeAnimation, value: place.arrangement)
                                     .zIndex(place.position(at: timeline.date).y)
                                 }
                             }
@@ -235,6 +235,7 @@ struct GrassTapOverlay: View {
                                         onTap: { onSelectSession?(session.id) }
                                     )
                                     .offset(x: position.x, y: position.y)
+                                    .animation(reduceMotion ? nil : SpriteLayout.rearrangeAnimation, value: place.arrangement)
                                     .zIndex(position.y)
                                 }
                             }

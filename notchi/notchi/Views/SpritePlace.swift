@@ -14,13 +14,16 @@ struct SpritePlace: Equatable {
         let pose = stroll.pose(at: date)
         return CGPoint(x: home.x + pose.xOffset, y: home.y + pose.yOffset)
     }
+
+    /// What a session coming or going can change, and so what is worth animating when it does.
+    var arrangement: [CGFloat] { [home.x, home.y, size] }
 }
 
 extension SpriteLayout {
     /// Ten times a second is enough for what follows a strolling sprite without drawing it: its tap
     /// target trails it by about a point, and the draw order by less.
     static let followInterval = 1.0 / 10
-    /// How sprites move over when a session coming or going changes where they stand.
+    /// How sprites move over, and shrink or grow, when a session coming or going rearranges them.
     static let rearrangeAnimation = Animation.easeInOut(duration: 0.3)
     /// Resting sprites stand at least this far apart, as a share of their size: their bodies clear
     /// each other, and at most outstretched arms touch.
@@ -28,6 +31,24 @@ extension SpriteLayout {
 
     static func separation(spriteSize: CGFloat) -> CGFloat {
         spriteSize * separationShare
+    }
+
+    /// How much a crowded island shrinks its sprites, like a camera pulling back. Up to four stand
+    /// at full size. From five, three quarters makes them as wide as the gap `SessionData` leaves
+    /// between fixed spots, so seven stand side by side. Past that they shrink once more and no
+    /// further, to stay readable. Eighths keep both the 64 and the 72 point sprite on whole points.
+    static func crowdScale(count: Int) -> CGFloat {
+        switch count {
+        case ...4: 1
+        case 5...7: 0.75
+        default: 0.625
+        }
+    }
+
+    /// A sprite's drawn size. Whatever scales a sprite belongs here as one more factor, so that
+    /// the sprite, its tap target and the room it keeps from the others all follow.
+    static func spriteSize(panelScale: CGFloat, crowdScale: CGFloat = 1) -> CGFloat {
+        size * spriteScale(panelScale: panelScale) * crowdScale
     }
 
     /// The depths a sprite's feet may stand at, as offsets from the island's bottom edge. It is the
@@ -93,9 +114,10 @@ extension SpriteLayout {
         panelScale: CGFloat,
         reduceMotion: Bool
     ) -> [String: SpritePlace] {
-        let size = Self.size * spriteScale(panelScale: panelScale)
+        let size = spriteSize(panelScale: panelScale, crowdScale: crowdScale(count: sessions.count))
         let separation = Self.separation(spriteSize: size)
-        let grass = Self.grass(islandSize: islandSize, spriteSize: size)
+        // Measured with full-size sprites, so a crowded island keeps to the same band of depths.
+        let grass = Self.grass(islandSize: islandSize, spriteSize: spriteSize(panelScale: panelScale))
         // Sorted, so the same sessions always spread the same way.
         let sessions = sessions.sorted { ($0.spriteXPosition, $0.id) < ($1.spriteXPosition, $1.id) }
         let homes = zip(
