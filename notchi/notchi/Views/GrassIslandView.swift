@@ -19,6 +19,31 @@ enum SpriteLayout {
     static func depthSorted(_ sessions: [SessionData]) -> [SessionData] {
         sessions.sorted { $0.spriteYOffset < $1.spriteYOffset }
     }
+
+    /// The stroll of one of the island's sprites, kept on the grass and clear of the others.
+    static func stroll(
+        for session: SessionData,
+        among sessions: [SessionData],
+        totalWidth: CGFloat,
+        reduceMotion: Bool
+    ) -> GrassSpriteStroll {
+        func home(_ session: SessionData) -> CGFloat {
+            xOffset(xPosition: session.spriteXPosition, totalWidth: totalWidth)
+        }
+        let positions = SessionData.spriteXPositionBounds
+        let leftEdge = xOffset(xPosition: positions.lowerBound, totalWidth: totalWidth)
+        let rightEdge = xOffset(xPosition: positions.upperBound, totalWidth: totalWidth)
+        return GrassSpriteStroll(
+            seed: session.id,
+            clock: session.idleClock,
+            room: GrassSpriteStroll.room(
+                home: home(session),
+                neighbours: sessions.filter { $0.id != session.id }.map(home),
+                bounds: leftEdge...rightEdge
+            ),
+            reduceMotion: reduceMotion
+        )
+    }
 }
 
 struct IslandBackgroundView: View {
@@ -106,6 +131,8 @@ struct GrassIslandView: View {
     var handoffProgress: CGFloat = 1
     var isHandoffCollapsing = false
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
@@ -120,6 +147,12 @@ struct GrassIslandView: View {
                             xPosition: session.spriteXPosition,
                             yOffset: session.spriteYOffset,
                             totalWidth: geometry.size.width,
+                            stroll: SpriteLayout.stroll(
+                                for: session,
+                                among: sessions,
+                                totalWidth: geometry.size.width,
+                                reduceMotion: reduceMotion
+                            ),
                             glowOpacity: glowOpacity(for: session.id)
                         )
                         .opacity(spriteOpacity(for: session.id))
@@ -188,6 +221,8 @@ struct GrassTapOverlay: View {
     var isHandoffCollapsing = false
     var onSelectSession: ((String) -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
@@ -201,6 +236,12 @@ struct GrassTapOverlay: View {
                                 xPosition: session.spriteXPosition,
                                 yOffset: session.spriteYOffset,
                                 totalWidth: geometry.size.width,
+                                stroll: SpriteLayout.stroll(
+                                    for: session,
+                                    among: sessions,
+                                    totalWidth: geometry.size.width,
+                                    reduceMotion: reduceMotion
+                                ),
                                 hoveredSessionId: $hoveredSessionId,
                                 onTap: { onSelectSession?(session.id) }
                             )
@@ -228,15 +269,20 @@ private struct SpriteTapTarget: View {
     let xPosition: CGFloat
     let yOffset: CGFloat
     let totalWidth: CGFloat
+    let stroll: GrassSpriteStroll
     @Binding var hoveredSessionId: String?
     var onTap: (() -> Void)?
 
+    @Environment(\.isAnimationPaused) private var isAnimationPaused
     @Environment(\.panelScale) private var panelScale
     @State private var tapScale: CGFloat = 1.0
 
+    // Following a strolling sprite ten times a second trails it by about a point.
+    private static let strollFollowInterval = 1.0 / 10
+
     var body: some View {
         let spriteSize = SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
-        return Button(action: handleTap) {
+        let target = Button(action: handleTap) {
             Color.clear
                 .frame(width: spriteSize, height: spriteSize)
                 .contentShape(Rectangle())
@@ -250,7 +296,13 @@ private struct SpriteTapTarget: View {
             }
         }
         .scaleEffect(tapScale)
-        .offset(x: SpriteLayout.xOffset(xPosition: xPosition, totalWidth: totalWidth), y: yOffset)
+        return TimelineView(.animation(minimumInterval: Self.strollFollowInterval, paused: isAnimationPaused || !stroll.isActive)) { timeline in
+            target.offset(
+                x: SpriteLayout.xOffset(xPosition: xPosition, totalWidth: totalWidth)
+                    + stroll.pose(at: timeline.date).xOffset,
+                y: yOffset
+            )
+        }
     }
 
     private func handleTap() {
@@ -301,6 +353,7 @@ private struct GrassSpriteView: View {
     let xPosition: CGFloat
     let yOffset: CGFloat
     let totalWidth: CGFloat
+    let stroll: GrassSpriteStroll
     var glowOpacity: Double = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -321,8 +374,14 @@ private struct GrassSpriteView: View {
     var body: some View {
         let motion = GrassSpriteMotion(state: state, reduceMotion: reduceMotion)
         let spriteSize = SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
-        return TimelineView(.animation(minimumInterval: motion.frameInterval, paused: isAnimationPaused || !motion.isAnimating)) { timeline in
-            let presentation = mirroring.spriteSheetPresentation(state: state, seed: sessionId, at: timeline.date)
+        return TimelineView(.animation(minimumInterval: motion.frameInterval, paused: isAnimationPaused || !(motion.isAnimating || stroll.isActive))) { timeline in
+            let pose = stroll.pose(at: timeline.date)
+            let presentation = mirroring.spriteSheetPresentation(
+                state: state,
+                seed: sessionId,
+                at: timeline.date,
+                facesLeft: pose.facesLeft
+            )
             SpriteSheetView(
                 spriteSheet: presentation.spriteSheetName,
                 frameCount: state.frameCount,
@@ -347,8 +406,11 @@ private struct GrassSpriteView: View {
             .rotationEffect(.degrees(swayDegrees(at: timeline.date, amplitude: motion.swayAmplitude)), anchor: .bottom)
             .offset(
                 x: SpriteLayout.xOffset(xPosition: xPosition, totalWidth: totalWidth)
+                    + pose.xOffset
                     + trembleOffset(at: timeline.date, amplitude: motion.trembleAmplitude),
-                y: yOffset + bobOffset(at: timeline.date, duration: motion.bobDuration, amplitude: motion.bobAmplitude)
+                y: yOffset
+                    + bobOffset(at: timeline.date, duration: motion.bobDuration, amplitude: motion.bobAmplitude)
+                    - pose.hop
             )
         }
         .spriteMirroring($mirroring, seed: sessionId, state: state)

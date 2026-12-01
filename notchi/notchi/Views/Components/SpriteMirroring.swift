@@ -16,8 +16,15 @@ struct SpriteMirroring {
         stateMirrored = SpriteMirrorPolicy.initialMirroring(seed: mirrorKey)
     }
 
-    func spriteSheetPresentation(state: NotchiState, seed: String, at date: Date) -> SpriteSheetPresentation {
-        state.spriteSheetPresentation(isMirrored: SpriteMirrorPolicy.isMirrored(
+    /// - Parameter facesLeft: where a sprite on a walk is heading; nil leaves the facing to the mirror policy.
+    func spriteSheetPresentation(
+        state: NotchiState,
+        seed: String,
+        at date: Date,
+        facesLeft: Bool? = nil
+    ) -> SpriteSheetPresentation {
+        // The sprites are drawn facing right, so heading left means mirrored.
+        state.spriteSheetPresentation(isMirrored: facesLeft ?? SpriteMirrorPolicy.isMirrored(
             state: state,
             seed: seed,
             date: date,

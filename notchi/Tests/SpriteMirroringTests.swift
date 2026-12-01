@@ -39,4 +39,18 @@ final class SpriteMirroringTests: XCTestCase {
             SpriteSheetPresentation(spriteSheetName: Self.compactingSheetName, renderMirrored: false)
         )
     }
+
+    func testWalkingSpriteFacesItsHeadingWhateverTheMirrorPolicySays() {
+        let idle = NotchiState(task: .idle)
+        let mirroring = SpriteMirroring()
+
+        for seed in [Self.mirroredSeed, Self.unmirroredSeed] {
+            XCTAssertTrue(
+                mirroring.spriteSheetPresentation(state: idle, seed: seed, at: Self.anyDate, facesLeft: true).renderMirrored
+            )
+            XCTAssertFalse(
+                mirroring.spriteSheetPresentation(state: idle, seed: seed, at: Self.anyDate, facesLeft: false).renderMirrored
+            )
+        }
+    }
 }

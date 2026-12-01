@@ -33,6 +33,8 @@ final class SessionData: Identifiable {
     let isInteractive: Bool
 
     private(set) var task: NotchiTask = .idle
+    /// Runs only while the task is idle; the island times an idle sprite's stroll on it.
+    private(set) var idleClock: IdleClock
     let emotionState = EmotionState()
     var state: NotchiState {
         NotchiState(task: task, emotion: emotionState.currentEmotion, spriteFamily: provider.spriteFamily)
@@ -154,6 +156,8 @@ final class SessionData: Identifiable {
     // Sprite positioning constants (normalized 0..1 range for X, points for Y)
     private static let xPositionMin: CGFloat = 0.05
     private static let xPositionRange: CGFloat = 0.90
+    /// Every sprite's fixed spot lies in this span, and a strolling sprite stays inside it.
+    static let spriteXPositionBounds: ClosedRange<CGFloat> = xPositionMin...(xPositionMin + xPositionRange)
     private static let xMinSeparation: CGFloat = 0.15
     private static let xCollisionRetries = 10
     private static let xNudgeStep: CGFloat = 0.23
@@ -176,6 +180,8 @@ final class SessionData: Identifiable {
         self.isInteractive = isInteractive
         self.sessionStartTime = sessionStartTime
         self.lastActivity = sessionStartTime
+        // A session starts out idle.
+        self.idleClock = IdleClock(runningSince: sessionStartTime)
         self.currentSpinnerVerb = SpinnerVerbs.providerVerb(for: sessionKey.provider)
 
         let hash = UInt(bitPattern: sessionKey.stableId.hashValue)
@@ -253,6 +259,11 @@ final class SessionData: Identifiable {
 
         task = newTask
         lastActivity = Date()
+        let isIdle = newTask == .idle
+        // Most events repeat the current task; only touch the clock, and so its observers, on a real change.
+        if idleClock.isRunning != isIdle {
+            idleClock.setRunning(isIdle, at: lastActivity)
+        }
     }
 
     private var hasActiveCodexCompactionSignal: Bool {
