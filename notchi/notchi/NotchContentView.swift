@@ -47,6 +47,7 @@ struct NotchContentView: View {
         let repeatsAnimation: Bool
         let scale: CGFloat
         let xOffset: CGFloat
+        let hueRotation: Angle?
 
         init(
             state: NotchiState,
@@ -54,7 +55,8 @@ struct NotchContentView: View {
             startedAt: Date = SpriteAnimationPhase.sharedLoopAnchor,
             repeatsAnimation: Bool = true,
             scale: CGFloat = 1,
-            xOffset: CGFloat = 0
+            xOffset: CGFloat = 0,
+            hueRotation: Angle? = nil
         ) {
             self.state = state
             self.mirrorSeed = mirrorSeed
@@ -62,6 +64,7 @@ struct NotchContentView: View {
             self.repeatsAnimation = repeatsAnimation
             self.scale = scale
             self.xOffset = xOffset
+            self.hueRotation = hueRotation
         }
     }
 
@@ -129,7 +132,11 @@ struct NotchContentView: View {
     private func spriteContent(for content: NotchSlotContent, side: NotchSide) -> HeaderSpriteContent? {
         let excluded = (side == .left ? rightContent : leftContent).spriteProvider
         if let session = sessionForSprite(content, excluding: excluded) {
-            return HeaderSpriteContent(state: session.state, mirrorSeed: session.id)
+            return HeaderSpriteContent(
+                state: session.state,
+                mirrorSeed: session.id,
+                hueRotation: SessionColorStore.shared.spriteHueRotation(for: session)
+            )
         }
         if let launchWave,
            contentAcceptsSprite(content, spriteFamily: launchWave.state.spriteFamily, excluding: excluded) {
@@ -796,6 +803,7 @@ struct NotchContentView: View {
                 animationStartDate: content.startedAt,
                 repeatsAnimation: content.repeatsAnimation
             )
+            .modifier(SpriteHueRotation(angle: content.hueRotation))
             .scaleEffect(collapsedHeaderSpriteScale * content.scale, anchor: .bottom)
             .offset(x: content.xOffset)
             .offset(x: spriteOffsetX(side: side), y: collapsedHeaderSpriteOffsetY)

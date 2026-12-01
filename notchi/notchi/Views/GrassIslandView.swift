@@ -98,6 +98,7 @@ private struct AutomaticIslandBackgroundView: View {
 
 struct GrassIslandView: View {
     @AppStorage(AppSettings.islandBackgroundKey) private var backgroundRaw = IslandBackground.grassland.rawValue
+    @Environment(\.panelScale) private var panelScale
 
     let sessions: [SessionData]
     var selectedSessionId: String?
@@ -120,17 +121,32 @@ struct GrassIslandView: View {
                             xPosition: session.spriteXPosition,
                             yOffset: session.spriteYOffset,
                             totalWidth: geometry.size.width,
-                            glowOpacity: glowOpacity(for: session.id)
+                            glowOpacity: glowOpacity(for: session.id),
+                            hueRotation: SessionColorStore.shared.spriteHueRotation(for: session)
                         )
                         .opacity(spriteOpacity(for: session.id))
                         .blur(radius: spriteBlur(for: session.id))
                     }
+                }
+
+                if let hovered = sessions.first(where: { $0.id == hoveredSessionId }) {
+                    SpriteNameLabel(name: Self.hoverLabel(for: hovered))
+                        .offset(
+                            x: SpriteLayout.xOffset(xPosition: hovered.spriteXPosition, totalWidth: geometry.size.width),
+                            y: hovered.spriteYOffset - SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale) - 2
+                        )
+                        .transition(.opacity)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .bottom)
         }
         .clipped()
         .allowsHitTesting(false)
+    }
+
+    /// The name shown above a hovered sprite: its Claude Code session name, else its folder.
+    static func hoverLabel(for session: SessionData) -> String {
+        session.claudeSessionName ?? session.projectName
     }
 
     private func glowOpacity(for sessionId: String) -> Double {
@@ -155,6 +171,22 @@ struct GrassIslandView: View {
         )
     }
 
+}
+
+/// Names the hovered sprite, so a sprite can be matched to its session without opening it.
+private struct SpriteNameLabel: View {
+    let name: String
+
+    var body: some View {
+        Text(name)
+            .panelFont(size: 10, weight: .semibold)
+            .foregroundColor(.white)
+            .lineLimit(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.black.opacity(0.75), in: Capsule())
+            .fixedSize()
+    }
 }
 
 /// The "+N" marker for sessions the island leaves out; it sits in an overlay so its tooltip can receive hover.
@@ -197,7 +229,7 @@ struct GrassTapOverlay: View {
                     ForEach(SpriteLayout.depthSorted(sessions)) { session in
                         if shouldAllowInteraction(for: session.id) {
                             SpriteTapTarget(
-                                sessionId: session.id,
+                                session: session,
                                 xPosition: session.spriteXPosition,
                                 yOffset: session.spriteYOffset,
                                 totalWidth: geometry.size.width,
@@ -224,7 +256,7 @@ struct GrassTapOverlay: View {
 // MARK: - Private views
 
 private struct SpriteTapTarget: View {
-    let sessionId: String
+    let session: SessionData
     let xPosition: CGFloat
     let yOffset: CGFloat
     let totalWidth: CGFloat
@@ -242,10 +274,13 @@ private struct SpriteTapTarget: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(NoHighlightButtonStyle())
+        .contextMenu {
+            SessionColorMenu(session: session)
+        }
         .onHover { hovering in
             if hovering {
-                hoveredSessionId = sessionId
-            } else if hoveredSessionId == sessionId {
+                hoveredSessionId = session.id
+            } else if hoveredSessionId == session.id {
                 hoveredSessionId = nil
             }
         }
@@ -302,6 +337,7 @@ private struct GrassSpriteView: View {
     let yOffset: CGFloat
     let totalWidth: CGFloat
     var glowOpacity: Double = 0
+    var hueRotation: Angle?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isAnimationPaused) private var isAnimationPaused
@@ -331,6 +367,7 @@ private struct GrassSpriteView: View {
                 animationStartDate: SpriteAnimationPhase.variedLoopAnchor(for: sessionId, spriteSheet: state.spriteSheetName),
                 isMirrored: presentation.renderMirrored
             )
+            .modifier(SpriteHueRotation(angle: hueRotation))
             .frame(width: spriteSize, height: spriteSize)
             .background(alignment: .bottom) {
                 if glowOpacity > 0 {
