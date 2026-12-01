@@ -28,6 +28,8 @@ struct FloatingPanelContentView: View {
     private static let islandBadgeBottomInset: CGFloat = 6
     // Far enough in to sit inside the rounded corner.
     private static let resizeGripInset: CGFloat = 6
+    // The content before the zoom, with its origin in the top-left corner.
+    private static let contentSpace = "FloatingPanelContent"
 
     private var sessionStore: SessionStore {
         stateMachine.sessionStore
@@ -136,7 +138,17 @@ struct FloatingPanelContentView: View {
                 .accessibilityLabel(String(localized: "Resize"))
             }
         }
+        .backgroundPreferenceValue(SessionListAnchorsKey.self) { listAnchors in
+            GeometryReader { proxy in
+                ClickThroughHoverTracker(
+                    controller: controller,
+                    targets: hoverTargets(listAnchors: listAnchors, in: proxy),
+                    hoveredSessionId: $hoveredSessionId
+                )
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+        .coordinateSpace(.named(Self.contentSpace))
         .environment(\.panelScale, panelScale)
         // The notch panel's occlusion says nothing about this window: its sprites hold still
         // while the display sleeps or while it steps aside for the open notch.
@@ -166,17 +178,12 @@ struct FloatingPanelContentView: View {
 
     private var header: some View {
         HStack(spacing: 8 * panelScale) {
-            if shouldShowBackButton {
+            // While clicks go through, the lock is the only way back, so nothing takes its place.
+            if shouldShowBackButton, !controller.isClickThrough {
                 backButton
                     .padding(.leading, 7 * panelScale)
             } else {
-                PanelHeaderButton(
-                    sfSymbol: controller.isLocked ? "lock.fill" : "lock.open",
-                    label: controller.isLocked
-                        ? String(localized: "Unlock position")
-                        : String(localized: "Lock position"),
-                    action: toggleLock
-                )
+                lockButton
                 opacityMenu
                 PanelHeaderButton(
                     sfSymbol: isMuted ? "bell.slash" : "bell",
@@ -204,6 +211,50 @@ struct FloatingPanelContentView: View {
         .padding(.top, NotchContentView.expandedHeaderTopPadding * panelScale)
         .contentShape(Rectangle())
         .gesture(WindowDragGesture(), isEnabled: !controller.isLocked)
+    }
+
+    private var lockButton: some View {
+        PanelHeaderButton(
+            sfSymbol: controller.isLocked ? "lock.fill" : "lock.open",
+            label: controller.isLocked
+                ? String(localized: "Unlock position")
+                : String(localized: "Lock position"),
+            action: toggleLock
+        )
+        // The one control that still answers while clicks go through, so it is the one that stands out.
+        .overlay {
+            if controller.isClickThrough {
+                Circle().strokeBorder(Color.white, lineWidth: 1.5)
+            }
+        }
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(Self.contentSpace))
+        } action: { frame in
+            controller.lockButtonFrameDidChange(frame)
+        }
+    }
+
+    /// The same places the island and the session list put their sprites and rows.
+    private func hoverTargets(listAnchors: SessionListAnchors, in proxy: GeometryProxy) -> FloatingPanelHover.Targets {
+        var targets = FloatingPanelHover.Targets()
+        if showsGrassIsland {
+            let islandSize = CGSize(width: proxy.size.width, height: grassHeight)
+            let spriteSize = SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
+            targets.sprites = SpriteLayout.depthSorted(sessionStore.islandSessions).map { session in
+                FloatingPanelHover.Target(
+                    sessionId: session.id,
+                    frame: FloatingPanelHover.spriteFrame(
+                        xOffset: SpriteLayout.xOffset(xPosition: session.spriteXPosition, totalWidth: islandSize.width),
+                        yOffset: session.spriteYOffset,
+                        spriteSize: spriteSize,
+                        islandSize: islandSize
+                    )
+                )
+            }
+        }
+        targets.rows = listAnchors.rows.map { FloatingPanelHover.Target(sessionId: $0.sessionId, frame: proxy[$0.bounds]) }
+        targets.rowsViewport = listAnchors.viewport.map { proxy[$0] } ?? .null
+        return targets
     }
 
     private var opacityMenu: some View {
@@ -313,5 +364,30 @@ struct FloatingPanelContentView: View {
             TerminalJumpService.shared.jump(to: session)
         }
         showingSessionActivity = true
+    }
+}
+
+/// Hovers the session under the cursor while the panel lets clicks through. Its window gets no mouse
+/// events then, so the sprites' and rows' own hover never fires. It is a view of its own so that only
+/// it is redrawn as the cursor moves.
+private struct ClickThroughHoverTracker: View {
+    let controller: FloatingPanelController
+    let targets: FloatingPanelHover.Targets
+    @Binding var hoveredSessionId: String?
+
+    private var sessionUnderCursor: String? {
+        controller.clickThroughCursor.flatMap(targets.sessionId(at:))
+    }
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .onChange(of: sessionUnderCursor) { _, sessionId in
+                hoveredSessionId = sessionId
+            }
+            // Whatever was hovered when the mode changed would otherwise stay lit: its exit never arrives.
+            .onChange(of: controller.isClickThrough) { _, _ in
+                hoveredSessionId = sessionUnderCursor
+            }
     }
 }

@@ -10,6 +10,9 @@ final class FloatingPanelControllerTests: XCTestCase {
     private var notificationCenter: NotificationCenter!
     private var controllers: [FloatingPanelController] = []
     private var isMouseButtonDown = false
+    private var cursor = CGPoint(x: -1000, y: -1000)
+    // Where the content would report its lock button, in its own coordinates.
+    private let lockButtonFrame = CGRect(x: 19, y: 6, width: 32, height: 32)
     // One made-up screen with a menu bar, so snapping never depends on the Mac running the tests.
     private let screen = (
         frame: CGRect(x: 0, y: 0, width: 1600, height: 1000),
@@ -343,6 +346,135 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertEqual(CGPoint(x: panel.frame.minX, y: panel.frame.maxY), topLeft)
     }
 
+    func testThePanelOnlyLetsClicksThroughWhenLockedAndSeeThrough() {
+        let controller = makeController()
+        XCTAssertFalse(controller.isClickThrough)
+
+        controller.setLocked(true)
+        XCTAssertFalse(controller.isClickThrough, "locked at full opacity still takes clicks")
+
+        controller.setOpacity(0.7)
+        XCTAssertTrue(controller.isClickThrough)
+
+        controller.setLocked(false)
+        XCTAssertFalse(controller.isClickThrough, "see-through but unlocked still takes clicks")
+    }
+
+    func testAClickThroughPanelIgnoresTheMouseEverywhereButOverTheLockButton() throws {
+        let controller = makeController()
+        let panel = try showClickThrough(controller)
+
+        moveCursor(toContentPoint: CGPoint(x: 200, y: 200), of: panel, in: controller)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+
+        moveCursor(toContentPoint: CGPoint(x: lockButtonFrame.midX, y: lockButtonFrame.midY), of: panel, in: controller)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+
+        moveCursor(toContentPoint: CGPoint(x: lockButtonFrame.maxX + 20, y: lockButtonFrame.midY), of: panel, in: controller)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+    }
+
+    func testUnlockingOrFullOpacityGivesThePanelItsClicksBack() throws {
+        let controller = makeController()
+        let panel = try showClickThrough(controller)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertTrue(controller.isTrackingCursor)
+
+        controller.setLocked(false)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertFalse(controller.isTrackingCursor)
+
+        controller.setLocked(true)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertTrue(controller.isTrackingCursor)
+
+        controller.setOpacity(1)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertFalse(controller.isTrackingCursor)
+    }
+
+    func testAClickThroughPanelReportsWhereTheCursorIsOverItsContent() throws {
+        let controller = makeController()
+        controller.setZoom(1.25)
+        let panel = try showClickThrough(controller)
+
+        moveCursor(toContentPoint: CGPoint(x: 120, y: 80), of: panel, in: controller)
+        let reported = try XCTUnwrap(controller.clickThroughCursor)
+        XCTAssertEqual(reported.x, 120, accuracy: 0.001)
+        XCTAssertEqual(reported.y, 80, accuracy: 0.001)
+
+        cursor = CGPoint(x: panel.frame.maxX + 50, y: panel.frame.midY)
+        controller.cursorDidMove()
+        XCTAssertNil(controller.clickThroughCursor)
+    }
+
+    func testAPanelThatTakesClicksReportsNoCursor() throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+
+        moveCursor(toContentPoint: CGPoint(x: 120, y: 80), of: panel, in: controller)
+
+        XCTAssertNil(controller.clickThroughCursor)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertFalse(controller.isTrackingCursor)
+    }
+
+    func testAClickThroughPanelKeepsAnsweringUntilItKnowsWhereItsLockButtonIs() throws {
+        let controller = makeController()
+        controller.setLocked(true)
+        controller.setOpacity(0.5)
+        let panel = try showWithoutContent(controller)
+
+        XCTAssertTrue(controller.isClickThrough)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+
+        controller.lockButtonFrameDidChange(lockButtonFrame)
+
+        XCTAssertTrue(panel.ignoresMouseEvents)
+    }
+
+    func testClickThroughSurvivesARelaunch() throws {
+        let controller = makeController()
+        controller.setLocked(true)
+        controller.setOpacity(0.5)
+
+        let relaunched = makeController()
+        let panel = try showWithoutContent(relaunched)
+        relaunched.lockButtonFrameDidChange(lockButtonFrame)
+
+        XCTAssertTrue(relaunched.isClickThrough)
+        XCTAssertTrue(relaunched.isTrackingCursor)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+    }
+
+    func testTheCursorIsNotFollowedWhileThePanelIsOutOfTheWayOfTheNotch() throws {
+        let controller = makeController()
+        let notch = makeNotchManager()
+        let panel = try showClickThrough(controller)
+        moveCursor(toContentPoint: CGPoint(x: 120, y: 80), of: panel, in: controller)
+        XCTAssertNotNil(controller.clickThroughCursor)
+
+        notch.expand()
+        XCTAssertFalse(controller.isTrackingCursor)
+        XCTAssertNil(controller.clickThroughCursor)
+
+        notch.collapse()
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(controller.isTrackingCursor)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+        XCTAssertNotNil(controller.clickThroughCursor)
+    }
+
+    func testClosingAClickThroughPanelStopsFollowingTheCursor() throws {
+        let controller = makeController()
+        let panel = try showClickThrough(controller)
+
+        controller.hide()
+
+        XCTAssertFalse(controller.isTrackingCursor)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+    }
+
     func testOpeningTheNotchMovesThePanelOutOfTheWay() throws {
         let controller = makeController()
         let notch = makeNotchManager()
@@ -511,10 +643,29 @@ final class FloatingPanelControllerTests: XCTestCase {
             notificationCenter: notificationCenter,
             animationDuration: animationDuration,
             isMouseButtonDown: { [unowned self] in self.isMouseButtonDown },
-            screens: { [unowned self] in [self.screen] }
+            screens: { [unowned self] in [self.screen] },
+            mouseLocation: { [unowned self] in self.cursor },
+            monitorsCursor: false
         )
         controllers.append(controller)
         return controller
+    }
+
+    /// Locked at 70%, with the lock button where the content would report it.
+    private func showClickThrough(_ controller: FloatingPanelController) throws -> NSPanel {
+        controller.setLocked(true)
+        controller.setOpacity(0.7)
+        let panel = try showWithoutContent(controller)
+        controller.lockButtonFrameDidChange(lockButtonFrame)
+        return panel
+    }
+
+    private func moveCursor(toContentPoint point: CGPoint, of panel: NSPanel, in controller: FloatingPanelController) {
+        cursor = CGPoint(
+            x: panel.frame.minX + point.x * controller.zoom,
+            y: panel.frame.maxY - point.y * controller.zoom
+        )
+        controller.cursorDidMove()
     }
 
     private func naturalPanelSize() throws -> CGSize {

@@ -34,6 +34,12 @@ final class FloatingPanelController {
     @ObservationIgnored private var fadeGeneration = 0
     @ObservationIgnored private var dragWatch: Task<Void, Never>?
     @ObservationIgnored private var isSnapping = false
+    @ObservationIgnored private let mouseLocation: @MainActor () -> CGPoint
+    @ObservationIgnored private let monitorsCursor: Bool
+    @ObservationIgnored private var cursorMonitor: EventMonitor?
+    @ObservationIgnored private(set) var isTrackingCursor = false
+    // In the content's own coordinates, like everything the content reports.
+    @ObservationIgnored private var lockButtonFrame: CGRect?
     @ObservationIgnored private var isNotchExpanded = false
     @ObservationIgnored private var hasRestored = false
     // The content's own size, before the zoom.
@@ -49,10 +55,17 @@ final class FloatingPanelController {
     private(set) var opacity: Double
     /// Scales the whole panel; 1 is the size the opened notch has.
     private(set) var zoom: Double
+    /// Where the cursor is over the content, in the content's own coordinates, while the panel lets clicks
+    /// through. A window that ignores the mouse gets no hover, so the content works its hover out from this.
+    private(set) var clickThroughCursor: CGPoint?
+
+    /// Locked and see-through, the panel is a ghost: it stays in sight, but every click, scroll and drag goes
+    /// to whatever is behind it. Only the lock button still answers, so it can always be unlocked.
+    var isClickThrough: Bool { isLocked && opacity < 1 }
 
     /// Tests pass a nil autosave name so they never overwrite the position saved in the app's own defaults,
     /// their own notification center so only their `NotchPanelManager` reaches the panel, no animation,
-    /// and a mouse button and screens of their own.
+    /// and a mouse and screens of their own, moving the cursor themselves through `cursorDidMove()`.
     init(
         defaults: UserDefaults = .standard,
         frameAutosaveName: String? = FloatingPanel.frameAutosaveName,
@@ -61,7 +74,9 @@ final class FloatingPanelController {
         isMouseButtonDown: @escaping @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 },
         screens: @escaping @MainActor () -> [(frame: CGRect, visibleFrame: CGRect)] = {
             NSScreen.screens.map { ($0.frame, $0.visibleFrame) }
-        }
+        },
+        mouseLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
+        monitorsCursor: Bool = true
     ) {
         self.defaults = defaults
         self.frameAutosaveName = frameAutosaveName
@@ -69,6 +84,8 @@ final class FloatingPanelController {
         self.animationDuration = animationDuration
         self.isMouseButtonDown = isMouseButtonDown
         self.screens = screens
+        self.mouseLocation = mouseLocation
+        self.monitorsCursor = monitorsCursor
         isLocked = defaults.bool(forKey: AppSettings.floatingPanelLockedKey)
         opacity = Self.clampedOpacity(defaults.object(forKey: AppSettings.floatingPanelOpacityKey) as? Double ?? 1)
         zoom = Self.clampedZoom(defaults.object(forKey: AppSettings.floatingPanelZoomKey) as? Double ?? 1)
@@ -135,12 +152,14 @@ final class FloatingPanelController {
         isLocked = locked
         defaults.set(locked, forKey: AppSettings.floatingPanelLockedKey)
         if let panel { applyLock(to: panel) }
+        updateClickThrough()
     }
 
     func setOpacity(_ value: Double) {
         opacity = Self.clampedOpacity(value)
         defaults.set(opacity, forKey: AppSettings.floatingPanelOpacityKey)
         panel?.alphaValue = opacity
+        updateClickThrough()
     }
 
     func setZoom(_ value: Double) {
@@ -163,6 +182,77 @@ final class FloatingPanelController {
         guard size.width > 0, size.height > 0 else { return }
         naturalSize = size
         fitPanelToContent()
+    }
+
+    /// The content reports where its lock button is, in its own coordinates.
+    func lockButtonFrameDidChange(_ frame: CGRect) {
+        lockButtonFrame = frame
+        cursorDidMove()
+    }
+
+    /// A window can't ignore the mouse everywhere except over one button, so a click-through panel ignores it
+    /// altogether and only stops for as long as the cursor is over the lock button.
+    func cursorDidMove() {
+        guard let panel else { return }
+        guard isTrackingCursor else {
+            setIgnoresMouse(false, on: panel)
+            if clickThroughCursor != nil { clickThroughCursor = nil }
+            return
+        }
+
+        let location = mouseLocation()
+        let cursor = panel.frame.contains(location)
+            ? Self.contentPoint(at: location, panelFrame: panel.frame, zoom: zoom)
+            : nil
+        // Until the lock button has been laid out the panel keeps answering, so there is always a way to unlock it.
+        let answersClicks = lockButtonFrame.map {
+            Self.isOverLockButton(location, lockButtonFrame: $0, panelFrame: panel.frame, zoom: zoom)
+        } ?? true
+        setIgnoresMouse(!answersClicks, on: panel)
+        if clickThroughCursor != cursor { clickThroughCursor = cursor }
+    }
+
+    // Only written when it changes: a window whose flag has never been set also lets clicks through
+    // its fully transparent corners, and a panel that never becomes click-through should keep that.
+    private func setIgnoresMouse(_ ignores: Bool, on panel: NSPanel) {
+        guard panel.ignoresMouseEvents != ignores else { return }
+        panel.ignoresMouseEvents = ignores
+    }
+
+    /// A point on screen in the content's own coordinates: from the panel's top-left corner, downwards, before the zoom.
+    static func contentPoint(at screenPoint: CGPoint, panelFrame: CGRect, zoom: Double) -> CGPoint {
+        CGPoint(x: (screenPoint.x - panelFrame.minX) / zoom, y: (panelFrame.maxY - screenPoint.y) / zoom)
+    }
+
+    static func isOverLockButton(
+        _ screenPoint: CGPoint,
+        lockButtonFrame: CGRect,
+        panelFrame: CGRect,
+        zoom: Double
+    ) -> Bool {
+        panelFrame.contains(screenPoint)
+            && lockButtonFrame.contains(contentPoint(at: screenPoint, panelFrame: panelFrame, zoom: zoom))
+    }
+
+    /// The cursor is only followed while the panel is on screen and letting clicks through; the rest of the time
+    /// the panel takes the mouse as any window does and nothing listens to it moving.
+    private func updateClickThrough() {
+        let tracksCursor = isClickThrough && isVisible && !isSuspended
+        if tracksCursor != isTrackingCursor {
+            isTrackingCursor = tracksCursor
+            if monitorsCursor { tracksCursor ? startCursorMonitor() : cursorMonitor?.stop() }
+        }
+        cursorDidMove()
+    }
+
+    // The panel hears nothing of the mouse while it ignores it, so the moves come from the monitors:
+    // the global one while the cursor is over other apps' windows, the local one over the lock button.
+    private func startCursorMonitor() {
+        let monitor = cursorMonitor ?? EventMonitor(mask: .mouseMoved) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cursorDidMove() }
+        }
+        cursorMonitor = monitor
+        monitor.start()
     }
 
     private func fitPanelToContent() {
@@ -257,6 +347,7 @@ final class FloatingPanelController {
     private func updatePresence(animated: Bool) {
         guard let panel else { return }
         let belongsOnScreen = isVisible && !isSuspended
+        updateClickThrough()
 
         guard animated, animationDuration > 0 else {
             // Off screen it keeps the chosen opacity too, so nothing can ever order in an invisible panel.
