@@ -178,6 +178,7 @@ struct GrassIslandView: View {
     @AppStorage(AppSettings.islandBackgroundKey) private var backgroundRaw = IslandBackground.grassland.rawValue
     @Environment(\.panelScale) private var panelScale
     @Environment(\.islandPlacement) private var islandPlacement
+    @Environment(\.islandNotchHeight) private var islandNotchHeight
 
     let sessions: [SessionData]
     var selectedSessionId: String?
@@ -188,6 +189,12 @@ struct GrassIslandView: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let growthRoom = SpriteGrowthRoom(
+                placement: islandPlacement,
+                islandHeight: geometry.size.height,
+                notchHeight: islandNotchHeight,
+                spriteSize: SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
+            )
             ZStack(alignment: .bottom) {
                 IslandBackgroundView(background: IslandBackground.resolve(backgroundRaw))
                     .frame(width: geometry.size.width, height: geometry.size.height)
@@ -201,7 +208,7 @@ struct GrassIslandView: View {
                             xPosition: session.spriteXPosition,
                             yOffset: session.spriteYOffset,
                             totalWidth: geometry.size.width,
-                            growth: SpriteGrowth.scale(for: session),
+                            growth: growthRoom.scale(for: session),
                             glowOpacity: glowOpacity(for: session.id),
                             hueRotation: appearance.spriteHueRotation(for: session)
                         )
@@ -215,15 +222,11 @@ struct GrassIslandView: View {
                         placement: islandPlacement,
                         spriteX: SpriteLayout.xOffset(xPosition: hovered.spriteXPosition, totalWidth: geometry.size.width),
                         spriteYOffset: hovered.spriteYOffset,
-                        spriteSize: SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale),
+                        spriteSize: growthRoom.spriteSize,
                         labelHeight: SpriteNameLabelPosition.labelHeight(panelScale: panelScale)
                     )
                     SpriteNameLabel(name: Self.hoverLabel(for: hovered), position: position)
-                        .modifier(SpriteGrowthLift(
-                            session: hovered,
-                            side: position.side,
-                            islandHeight: geometry.size.height
-                        ))
+                        .modifier(SpriteGrowthLift(session: hovered, side: position.side, room: growthRoom))
                         .transition(.opacity)
                 }
             }
@@ -313,8 +316,19 @@ struct GrassTapOverlay: View {
     var isHandoffCollapsing = false
     var onSelectSession: ((String) -> Void)?
 
+    @Environment(\.panelScale) private var panelScale
+    @Environment(\.islandPlacement) private var islandPlacement
+    @Environment(\.islandNotchHeight) private var islandNotchHeight
+
     var body: some View {
         GeometryReader { geometry in
+            // The same room the island draws its sprites in, so each target is the size of its sprite.
+            let growthRoom = SpriteGrowthRoom(
+                placement: islandPlacement,
+                islandHeight: geometry.size.height,
+                notchHeight: islandNotchHeight,
+                spriteSize: SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
+            )
             ZStack(alignment: .bottom) {
                 Color.clear
 
@@ -326,6 +340,7 @@ struct GrassTapOverlay: View {
                                 xPosition: session.spriteXPosition,
                                 yOffset: session.spriteYOffset,
                                 totalWidth: geometry.size.width,
+                                growth: growthRoom.scale(for: session),
                                 hoveredSessionId: $hoveredSessionId,
                                 onTap: { onSelectSession?(session.id) }
                             )
@@ -353,6 +368,7 @@ private struct SpriteTapTarget: View {
     let xPosition: CGFloat
     let yOffset: CGFloat
     let totalWidth: CGFloat
+    var growth: CGFloat = 1
     @Binding var hoveredSessionId: String?
     var onTap: (() -> Void)?
 
@@ -360,8 +376,7 @@ private struct SpriteTapTarget: View {
     @State private var tapScale: CGFloat = 1.0
 
     var body: some View {
-        let spriteSize = SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
-            * SpriteGrowth.scale(for: session)
+        let spriteSize = SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale) * growth
         return Button(action: handleTap) {
             Color.clear
                 .frame(width: spriteSize, height: spriteSize)

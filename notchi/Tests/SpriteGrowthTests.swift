@@ -105,6 +105,87 @@ final class SpriteGrowthTests: XCTestCase {
         }
     }
 
+    // MARK: - Under the notch
+
+    /// The standard panel on a 32pt notch: a 150.2pt island whose top 32pt lie behind the notch.
+    private func notchRoom(notchHeight: CGFloat = 32, panelScale: CGFloat = 1) -> SpriteGrowthRoom {
+        let contentHeight = NotchConstants.expandedContentHeight(notchHeight: notchHeight)
+        return SpriteGrowthRoom(
+            placement: .notch,
+            islandHeight: (contentHeight * 0.3 + notchHeight) * panelScale,
+            notchHeight: notchHeight,
+            spriteSize: SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
+        )
+    }
+
+    // Feet 5pt up leave 150.2 - 5 - 32 - 2 = 111.2pt under the notch, and a full sprite is 89.6pt tall.
+    func testSpriteAtTheFrontGrowsAllTheWayUnderTheNotch() {
+        XCTAssertEqual(notchRoom().scale(contextScale: 1.4, spriteYOffset: -5), 1.4)
+    }
+
+    // Feet 40pt up leave 150.2 - 40 - 32 - 2 = 76.2pt for the 64pt sprite.
+    func testSpriteFurtherBackStopsGrowingBeforeTheNotch() {
+        XCTAssertEqual(notchRoom().scale(contextScale: 1.4, spriteYOffset: -40), 76.2 / 64, accuracy: 0.0001)
+    }
+
+    // Feet 55pt up leave 61.2pt, less than the sprite's own 64pt.
+    func testSpriteAtTheBackKeepsItsOwnSize() {
+        XCTAssertEqual(notchRoom().scale(contextScale: 1.4, spriteYOffset: -55), 1)
+        XCTAssertEqual(notchRoom().scale(contextScale: 1, spriteYOffset: -55), 1)
+    }
+
+    func testRoomUnderTheNotchNeverGrowsASpritePastItsContext() {
+        XCTAssertEqual(notchRoom().scale(contextScale: 1.1, spriteYOffset: -5), 1.1)
+    }
+
+    func testTallerNotchLeavesLessRoomToGrow() {
+        let scale = notchRoom(notchHeight: 38).scale(contextScale: 1.4, spriteYOffset: -40)
+
+        XCTAssertEqual(scale, (154.4 - 40 - 38 - 2) / 64, accuracy: 0.0001)
+        XCTAssertLessThan(scale, notchRoom().scale(contextScale: 1.4, spriteYOffset: -40))
+    }
+
+    func testNoGrownSpriteReachesTheNotch() {
+        for notchHeight in [24, 32, 38] as [CGFloat] {
+            for panelScale in [1, 1.25] as [CGFloat] {
+                let room = notchRoom(notchHeight: notchHeight, panelScale: panelScale)
+                for spriteYOffset in stride(from: CGFloat(-55), through: -5, by: 1) {
+                    let scale = room.scale(contextScale: 1.4, spriteYOffset: spriteYOffset)
+                    let top = room.islandHeight + spriteYOffset - room.spriteSize * scale
+                    let place = "notch \(notchHeight), panel \(panelScale), y \(spriteYOffset)"
+
+                    XCTAssertGreaterThanOrEqual(scale, 1, place)
+                    XCTAssertLessThanOrEqual(scale, 1.4, place)
+                    // Only a sprite that has not grown may stand closer: that is where it was placed.
+                    if scale > 1 {
+                        XCTAssertGreaterThanOrEqual(top, notchHeight + SpriteGrowth.notchClearance - 0.0001, place)
+                    }
+                }
+            }
+        }
+    }
+
+    func testFloatingIslandLetsEverySpriteGrowAllTheWay() {
+        let room = SpriteGrowthRoom(placement: .floating, islandHeight: 150.2, notchHeight: 32, spriteSize: 64)
+
+        for spriteYOffset in stride(from: CGFloat(-55), through: -5, by: 1) {
+            XCTAssertEqual(room.scale(contextScale: 1.4, spriteYOffset: spriteYOffset), 1.4)
+        }
+    }
+
+    func testSessionIsCappedWhereItStandsOnTheIsland() {
+        let session = SessionData(sessionId: "half-full", provider: .claude, cwd: "/tmp/project")
+        session.updateContextTokens(100_000)
+        let limit = SpriteGrowth.notchScaleLimit(
+            spriteSize: 64,
+            spriteYOffset: session.spriteYOffset,
+            islandHeight: 150.2,
+            notchHeight: 32
+        )
+
+        XCTAssertEqual(notchRoom().scale(for: session), min(1.2, limit), accuracy: 0.0001)
+    }
+
     func testSessionGrowsAgainstItsOwnWindow() {
         let session = SessionData(sessionId: "growing", provider: .claude, cwd: "/tmp/project")
         XCTAssertEqual(SpriteGrowth.scale(for: session), 1)

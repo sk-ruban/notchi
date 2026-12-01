@@ -460,6 +460,7 @@ struct NotchContentView: View {
                         isHandoffCollapsing: spriteHandoff?.direction == .collapsing
                     )
                     .environment(\.panelScale, panelScale)
+                    .environment(\.islandNotchHeight, notchSize.height)
                     .frame(height: grassHeight, alignment: .bottom)
                     .opacity(shouldShowGrassIsland ? 1 : 0)
                     .animation(grassIslandOpacityAnimation, value: shouldShowGrassIsland)
@@ -479,6 +480,7 @@ struct NotchContentView: View {
                     }
                 )
                 .environment(\.panelScale, panelScale)
+                .environment(\.islandNotchHeight, notchSize.height)
                 .frame(height: grassHeight, alignment: .bottom)
             }
         }
