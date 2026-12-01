@@ -6996,6 +6996,41 @@
         }
       }
     },
+    "Reload usage" : {
+      "comment" : "Tooltip and VoiceOver label for the button that loads Claude usage again from the login Claude Code holds now.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用状況を再読み込み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용량 다시 불러오기"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tải lại mức sử dụng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新加载用量"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新載入用量"
+          }
+        }
+      }
+    },
     "Replace" : {
       "localizations" : {
         "ja" : {

@@ -246,6 +246,15 @@ nonisolated enum KeychainManager {
         credentialReadLock.unlock()
     }
 
+    /// Makes the next read ask Claude Code's item again. After a login switch, the credentials read
+    /// moments ago are the old account's, and a read that failed while logged out would skip the CLI.
+    static func forgetCredentialReads(service: String = claudeCodeService) {
+        credentialReadLock.lock()
+        recentCredentialCacheEntries[service] = nil
+        lastSecurityCLIFailureAt[service] = nil
+        credentialReadLock.unlock()
+    }
+
     private static func currentDate() -> Date {
         #if DEBUG
         if let override = taskNowOverride {

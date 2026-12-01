@@ -17,6 +17,7 @@ struct UsageBarView: View {
     var isEnabled: Bool = AppSettings.isUsageEnabled
     var onConnect: (() -> Void)?
     var onRetry: (() -> Void)?
+    var onReload: (() -> Void)?
     var onOpenDetail: (() -> Void)?
 
     @State private var isPulsing = false
@@ -38,6 +39,7 @@ struct UsageBarView: View {
         isEnabled: Bool = AppSettings.isUsageEnabled,
         onConnect: (() -> Void)? = nil,
         onRetry: (() -> Void)? = nil,
+        onReload: (() -> Void)? = nil,
         onOpenDetail: (() -> Void)? = nil
     ) {
         self.usage = usage
@@ -56,6 +58,7 @@ struct UsageBarView: View {
         self.isEnabled = isEnabled
         self.onConnect = onConnect
         self.onRetry = onRetry
+        self.onReload = onReload
         self.onOpenDetail = onOpenDetail
     }
 
@@ -74,6 +77,12 @@ struct UsageBarView: View {
         case .waitForClaudeCode, .none:
             return false
         }
+    }
+
+    /// Takes the recovery button's place while nothing is wrong: usage that loads fine can still be
+    /// another login's, and only the user knows they switched.
+    var shouldShowReloadButton: Bool {
+        onReload != nil && recoveryAction == .none
     }
 
     var recoveryActionLabel: String {
@@ -227,6 +236,8 @@ struct UsageBarView: View {
                         }
                         if shouldShowRecoveryButton {
                             recoveryButton
+                        } else if shouldShowReloadButton {
+                            reloadButton
                         }
                     }
                     .padding(.bottom, 1)
@@ -255,6 +266,18 @@ struct UsageBarView: View {
         .help(recoveryActionLabel)
         .accessibilityLabel(recoveryActionLabel)
         .onAppear { isPulsing = true }
+    }
+
+    private var reloadButton: some View {
+        Button(action: { onReload?() }) {
+            Image(systemName: "arrow.clockwise")
+                .panelFont(size: 10, weight: .medium)
+                .foregroundColor(TerminalColors.secondaryText)
+                .offset(y: -1)
+        }
+        .buttonStyle(RecoveryButtonStyle())
+        .help(String(localized: "Reload usage"))
+        .accessibilityLabel(String(localized: "Reload usage"))
     }
 
     private var progressBar: some View {

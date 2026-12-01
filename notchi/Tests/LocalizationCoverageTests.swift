@@ -21,7 +21,7 @@ final class LocalizationCoverageTests: XCTestCase {
         "Orange", "Blue", "Green", "Purple", "Pink", "Teal",
         "Pin panel", "Unpin panel", "Mute", "Unmute", "Settings", "Close", "Show activity", "Hide activity",
         "Remove session", "Rename", "Delete", "Save API key", "Use custom model",
-        "Previous question", "Next question", "Submit answer",
+        "Previous question", "Next question", "Submit answer", "Reload usage",
     ]
     private let targetLocales = ["ja", "zh-Hans", "zh-Hant", "ko", "vi"]
 
