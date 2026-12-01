@@ -9,6 +9,12 @@ final class FloatingPanelControllerTests: XCTestCase {
     // The notch manager of each test posts here, so nothing reaches or comes from the app's own panels.
     private var notificationCenter: NotificationCenter!
     private var controllers: [FloatingPanelController] = []
+    private var isMouseButtonDown = false
+    // One made-up screen with a menu bar, so snapping never depends on the Mac running the tests.
+    private let screen = (
+        frame: CGRect(x: 0, y: 0, width: 1600, height: 1000),
+        visibleFrame: CGRect(x: 0, y: 0, width: 1600, height: 970)
+    )
 
     override func setUp() {
         super.setUp()
@@ -254,6 +260,89 @@ final class FloatingPanelControllerTests: XCTestCase {
         )
     }
 
+    func testDroppingThePanelNearACornerSettlesItThere() throws {
+        let controller = makeController()
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        let visible = screen.visibleFrame
+        let margin = FloatingPanelController.screenMargin
+
+        panel.setFrameOrigin(CGPoint(x: visible.maxX - panel.frame.width - 5, y: visible.minY + 20))
+
+        XCTAssertEqual(panel.frame.maxX, visible.maxX - margin)
+        XCTAssertEqual(panel.frame.minY, visible.minY + margin)
+    }
+
+    func testDroppingThePanelAwayFromTheEdgesLeavesItThere() throws {
+        let controller = makeController()
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        let dropped = CGPoint(x: 500, y: 300)
+
+        panel.setFrameOrigin(dropped)
+
+        XCTAssertEqual(panel.frame.origin, dropped)
+    }
+
+    func testThePanelOnlySnapsOnceTheDragIsOver() async throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+        let nearTheLeftEdge = CGPoint(x: screen.visibleFrame.minX + 3, y: 300)
+
+        isMouseButtonDown = true
+        panel.setFrameOrigin(nearTheLeftEdge)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(panel.frame.origin, nearTheLeftEdge, "still being dragged")
+
+        isMouseButtonDown = false
+        await waitUntil { panel.frame.origin != nearTheLeftEdge }
+
+        XCTAssertEqual(panel.frame.minX, screen.visibleFrame.minX + FloatingPanelController.screenMargin)
+        XCTAssertEqual(panel.frame.minY, 300)
+    }
+
+    // The bottom edge, because AppKit itself keeps a window from going under the real menu bar at the top.
+    func testTheSnapSettlesWithAnAnimation() async throws {
+        let controller = makeController(animationDuration: 0.05)
+        let panel = try showWithoutContent(controller)
+        let target = screen.visibleFrame.minY + FloatingPanelController.screenMargin
+
+        panel.setFrameOrigin(CGPoint(x: 500, y: screen.visibleFrame.minY + 2))
+        await waitUntil { panel.frame.minY == target }
+        // Long enough for the settle to finish, and to show it does not start over.
+        try await Task.sleep(for: .milliseconds(120))
+
+        XCTAssertEqual(panel.frame.minY, target)
+        XCTAssertEqual(panel.frame.minX, 500)
+    }
+
+    func testALockedPanelDoesNotSnap() throws {
+        let controller = makeController()
+        controller.setLocked(true)
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        let nearTheCorner = CGPoint(x: screen.visibleFrame.minX + 3, y: screen.visibleFrame.minY + 3)
+
+        panel.setFrameOrigin(nearTheCorner)
+
+        XCTAssertEqual(panel.frame.origin, nearTheCorner)
+    }
+
+    func testResizingNextToAnEdgeDoesNotSnap() throws {
+        let controller = makeController()
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        // Far enough from the bottom at 100% that growing the panel is what brings its edge close.
+        let bottomGap = FloatingPanelController.snapDistance + panel.frame.height * 0.2
+        panel.setFrameOrigin(CGPoint(x: 500, y: screen.visibleFrame.minY + bottomGap))
+        let topLeft = CGPoint(x: panel.frame.minX, y: panel.frame.maxY)
+
+        controller.setZoom(1.2)
+
+        XCTAssertLessThan(panel.frame.minY - screen.visibleFrame.minY, FloatingPanelController.snapDistance)
+        XCTAssertEqual(CGPoint(x: panel.frame.minX, y: panel.frame.maxY), topLeft)
+    }
+
     func testOpeningTheNotchMovesThePanelOutOfTheWay() throws {
         let controller = makeController()
         let notch = makeNotchManager()
@@ -363,7 +452,7 @@ final class FloatingPanelControllerTests: XCTestCase {
     }
 
     func testTheFadeEndsWithThePanelOutAndThenBackAtItsOpacity() async throws {
-        let controller = makeController(fadeDuration: 0.05)
+        let controller = makeController(animationDuration: 0.05)
         let notch = makeNotchManager()
         controller.setOpacity(0.5)
         let panel = try showWithoutContent(controller)
@@ -383,7 +472,7 @@ final class FloatingPanelControllerTests: XCTestCase {
     }
 
     func testClosingTheNotchMidFadeKeepsThePanelOnScreen() async throws {
-        let controller = makeController(fadeDuration: 0.3)
+        let controller = makeController(animationDuration: 0.3)
         let notch = makeNotchManager()
         let panel = try showWithoutContent(controller)
 
@@ -400,7 +489,7 @@ final class FloatingPanelControllerTests: XCTestCase {
     }
 
     func testPoppingOutMidFadeKeepsThePanelOnScreen() async throws {
-        let controller = makeController(fadeDuration: 0.3)
+        let controller = makeController(animationDuration: 0.3)
         let notch = makeNotchManager()
         let panel = try showWithoutContent(controller)
 
@@ -415,12 +504,14 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertEqual(panel.alphaValue, 1, accuracy: 0.001)
     }
 
-    private func makeController(fadeDuration: TimeInterval = 0) -> FloatingPanelController {
+    private func makeController(animationDuration: TimeInterval = 0) -> FloatingPanelController {
         let controller = FloatingPanelController(
             defaults: defaults,
             frameAutosaveName: nil,
             notificationCenter: notificationCenter,
-            fadeDuration: fadeDuration
+            animationDuration: animationDuration,
+            isMouseButtonDown: { [unowned self] in self.isMouseButtonDown },
+            screens: { [unowned self] in [self.screen] }
         )
         controllers.append(controller)
         return controller
@@ -431,7 +522,7 @@ final class FloatingPanelControllerTests: XCTestCase {
             defaults: try XCTUnwrap(UserDefaults(suiteName: "\(suiteName!)-natural")),
             frameAutosaveName: nil,
             notificationCenter: notificationCenter,
-            fadeDuration: 0
+            animationDuration: 0
         )
         controllers.append(controller)
         controller.show()

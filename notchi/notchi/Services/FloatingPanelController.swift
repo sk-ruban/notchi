@@ -14,7 +14,10 @@ final class FloatingPanelController {
     static let zoomRange: ClosedRange<Double> = 0.8...1.4
     // Dragging the grip to within this of the natural size lands exactly on it, where text is sharpest.
     static let naturalZoomSnap = 0.03
-    static let screenMargin: CGFloat = 16
+    // The gap left to the screen's edges, both where the panel first opens and where it snaps to.
+    static let screenMargin: CGFloat = 12
+    // How close to an edge of the screen a dropped panel has to be for that edge to pull it in.
+    static let snapDistance: CGFloat = 24
     // Only used if the content can't be measured before the panel opens; its first layout then replaces it.
     static let placeholderSize = CGSize(width: 440, height: 480)
 
@@ -24,8 +27,13 @@ final class FloatingPanelController {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let frameAutosaveName: String?
     @ObservationIgnored private let notificationCenter: NotificationCenter
-    @ObservationIgnored private let fadeDuration: TimeInterval
+    // How long the fade of the notch swap and the settle of a snap take.
+    @ObservationIgnored private let animationDuration: TimeInterval
+    @ObservationIgnored private let isMouseButtonDown: @MainActor () -> Bool
+    @ObservationIgnored private let screens: @MainActor () -> [(frame: CGRect, visibleFrame: CGRect)]
     @ObservationIgnored private var fadeGeneration = 0
+    @ObservationIgnored private var dragWatch: Task<Void, Never>?
+    @ObservationIgnored private var isSnapping = false
     @ObservationIgnored private var isNotchExpanded = false
     @ObservationIgnored private var hasRestored = false
     // The content's own size, before the zoom.
@@ -43,17 +51,24 @@ final class FloatingPanelController {
     private(set) var zoom: Double
 
     /// Tests pass a nil autosave name so they never overwrite the position saved in the app's own defaults,
-    /// their own notification center so only their `NotchPanelManager` reaches the panel, and no fade.
+    /// their own notification center so only their `NotchPanelManager` reaches the panel, no animation,
+    /// and a mouse button and screens of their own.
     init(
         defaults: UserDefaults = .standard,
         frameAutosaveName: String? = FloatingPanel.frameAutosaveName,
         notificationCenter: NotificationCenter = .default,
-        fadeDuration: TimeInterval = 0.15
+        animationDuration: TimeInterval = 0.15,
+        isMouseButtonDown: @escaping @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 },
+        screens: @escaping @MainActor () -> [(frame: CGRect, visibleFrame: CGRect)] = {
+            NSScreen.screens.map { ($0.frame, $0.visibleFrame) }
+        }
     ) {
         self.defaults = defaults
         self.frameAutosaveName = frameAutosaveName
         self.notificationCenter = notificationCenter
-        self.fadeDuration = fadeDuration
+        self.animationDuration = animationDuration
+        self.isMouseButtonDown = isMouseButtonDown
+        self.screens = screens
         isLocked = defaults.bool(forKey: AppSettings.floatingPanelLockedKey)
         opacity = Self.clampedOpacity(defaults.object(forKey: AppSettings.floatingPanelOpacityKey) as? Double ?? 1)
         zoom = Self.clampedZoom(defaults.object(forKey: AppSettings.floatingPanelZoomKey) as? Double ?? 1)
@@ -183,6 +198,37 @@ final class FloatingPanelController {
         CGRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height)
     }
 
+    /// The usable area of the screen the panel is mostly on.
+    static func visibleFrame(
+        for frame: CGRect,
+        among screens: [(frame: CGRect, visibleFrame: CGRect)]
+    ) -> CGRect? {
+        func overlap(_ screen: CGRect) -> CGFloat {
+            let shared = screen.intersection(frame)
+            return shared.isNull ? 0 : shared.width * shared.height
+        }
+        guard let screen = screens.max(by: { overlap($0.frame) < overlap($1.frame) }),
+              overlap(screen.frame) > 0 else { return nil }
+        return screen.visibleFrame
+    }
+
+    /// Where a panel let go at `frame` settles. Each edge within `snapDistance` of the same edge of the screen
+    /// pulls the panel flush against it, less the margin, so a drop near two edges lands in the corner.
+    static func snappedFrame(_ frame: CGRect, in visibleFrame: CGRect) -> CGRect {
+        var origin = frame.origin
+        if abs(frame.minX - visibleFrame.minX) <= snapDistance {
+            origin.x = visibleFrame.minX + screenMargin
+        } else if abs(frame.maxX - visibleFrame.maxX) <= snapDistance {
+            origin.x = visibleFrame.maxX - screenMargin - frame.width
+        }
+        if abs(frame.maxY - visibleFrame.maxY) <= snapDistance {
+            origin.y = visibleFrame.maxY - screenMargin - frame.height
+        } else if abs(frame.minY - visibleFrame.minY) <= snapDistance {
+            origin.y = visibleFrame.minY + screenMargin
+        }
+        return CGRect(origin: origin, size: frame.size)
+    }
+
     /// The first time it opens, the panel sits in the top-right corner, clear of the menu bar.
     static func defaultFrame(size: CGSize, in visibleFrame: CGRect) -> CGRect {
         CGRect(
@@ -212,7 +258,7 @@ final class FloatingPanelController {
         guard let panel else { return }
         let belongsOnScreen = isVisible && !isSuspended
 
-        guard animated, fadeDuration > 0 else {
+        guard animated, animationDuration > 0 else {
             // Off screen it keeps the chosen opacity too, so nothing can ever order in an invisible panel.
             if belongsOnScreen {
                 panel.alphaValue = opacity
@@ -232,7 +278,7 @@ final class FloatingPanelController {
         fadeGeneration += 1
         let generation = fadeGeneration
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = fadeDuration
+            context.duration = animationDuration
             panel.animator().alphaValue = belongsOnScreen ? opacity : 0
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated {
@@ -241,6 +287,42 @@ final class FloatingPanelController {
                 guard let self, generation == self.fadeGeneration else { return }
                 self.updatePresence(animated: false)
             }
+        }
+    }
+
+    /// AppKit reports a move whenever the top-left corner changes, which a resize never does. During a drag
+    /// the button is still down and nothing announces its end, so the panel waits for the button to come up.
+    private func panelDidMove() {
+        guard dragWatch == nil, !isSnapping else { return }
+        guard isMouseButtonDown() else { return snapToNearbyEdges() }
+        dragWatch = Task { [weak self] in
+            while let self, self.isMouseButtonDown() {
+                try? await Task.sleep(for: .milliseconds(30))
+            }
+            self?.dragWatch = nil
+            self?.snapToNearbyEdges()
+        }
+    }
+
+    private func snapToNearbyEdges() {
+        guard let panel, isVisible, !isSuspended, !isLocked,
+              let visibleFrame = Self.visibleFrame(for: panel.frame, among: screens()) else { return }
+        let snapped = Self.snappedFrame(panel.frame, in: visibleFrame)
+        guard snapped != panel.frame else { return }
+
+        // The settle moves the panel too, and must not be taken for another drop.
+        isSnapping = true
+        guard animationDuration > 0 else {
+            panel.setFrame(snapped, display: true)
+            isSnapping = false
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = animationDuration
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(snapped, display: true)
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated { self?.isSnapping = false }
         }
     }
 
@@ -262,6 +344,13 @@ final class FloatingPanelController {
             panel.setFrameAutosaveName(frameAutosaveName)
         }
         panel.contentView = hostingView
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification,
+            object: panel,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.panelDidMove() }
+        }
 
         self.panel = panel
         return panel
