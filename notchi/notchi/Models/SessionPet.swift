@@ -37,10 +37,24 @@ struct SessionAppearance: Equatable {
     /// One session in this many is a rare creature; the rest keep their provider's mascot.
     static let rareCreatureOdds: UInt64 = 10
 
+    /// Orange, Claude's own color, comes up most: weight 4 against 1 for each other color,
+    /// so about 44% of sessions are orange and about 11% each of the rest.
+    static let colorWeights: [(color: ClaudeAccountColor, weight: UInt64)] =
+        ClaudeAccountColor.allCases.map { ($0, $0 == .orange ? 4 : 1) }
+
+    static func weightedColor(roll: UInt64) -> ClaudeAccountColor {
+        let total = colorWeights.reduce(0) { $0 + $1.weight }
+        var remaining = roll % total
+        for entry in colorWeights {
+            if remaining < entry.weight { return entry.color }
+            remaining -= entry.weight
+        }
+        return .orange
+    }
+
     static func random(forKey key: String) -> SessionAppearance {
         var random = StableRandom(key: key)
-        let colors = ClaudeAccountColor.allCases
-        let color = colors[Int(random.next() % UInt64(colors.count))]
+        let color = weightedColor(roll: random.next())
         let isRare = random.next() % rareCreatureOdds == 0
         let creature = SessionPet.creatures[Int(random.next() % UInt64(SessionPet.creatures.count))]
         return SessionAppearance(pet: isRare ? creature : .own, color: color)

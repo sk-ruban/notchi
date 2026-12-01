@@ -46,10 +46,10 @@ final class SessionAppearanceTests: XCTestCase {
     func testLooksAreTheSameOnEveryLaunch() {
         let expected: [(String, SessionAppearance)] = [
             ("name:billing-fix", SessionAppearance(pet: .own, color: .orange)),
-            ("dir:/tmp/project", SessionAppearance(pet: .own, color: .purple)),
+            ("dir:/tmp/project", SessionAppearance(pet: .own, color: .orange)),
             ("name:café ☕️", SessionAppearance(pet: .own, color: .purple)),
-            ("dir:/Users/someone/projects/project-5", SessionAppearance(pet: .frog, color: .green)),
-            ("dir:/Users/someone/projects/project-27", SessionAppearance(pet: .ghost, color: .blue)),
+            ("dir:/Users/someone/projects/project-5", SessionAppearance(pet: .frog, color: .teal)),
+            ("dir:/Users/someone/projects/project-27", SessionAppearance(pet: .ghost, color: .pink)),
         ]
 
         for (key, look) in expected {
@@ -77,12 +77,12 @@ final class SessionAppearanceTests: XCTestCase {
         }
     }
 
-    func testEveryColorIsPickedAboutAsOften() {
+    func testOrangeComesUpMostAndTheOtherColorsAboutEvenly() {
         let looks = syntheticLooks()
 
         for color in ClaudeAccountColor.allCases {
             let share = Double(looks.filter { $0.color == color }.count) / Double(looks.count)
-            XCTAssertEqual(share, 1.0 / 6, accuracy: 0.04, "\(color)")
+            XCTAssertEqual(share, color == .orange ? 4.0 / 9 : 1.0 / 9, accuracy: 0.04, "\(color)")
         }
     }
 
@@ -106,7 +106,8 @@ final class SessionAppearanceTests: XCTestCase {
         let session = SessionData(sessionId: "pet-only", provider: .claude, cwd: "/tmp/project")
         pets.setPet(.cat, for: session)
 
-        XCTAssertEqual(appearance(of: session), SessionAppearance(pet: .cat, color: .purple))
+        let randomColor = SessionAppearance.random(forKey: SessionColorStore.key(for: session)).color
+        XCTAssertEqual(appearance(of: session), SessionAppearance(pet: .cat, color: randomColor))
     }
 
     func testPickingDefaultReturnsToTheRandomLook() {
