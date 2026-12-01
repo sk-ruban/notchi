@@ -20,8 +20,11 @@ final class FloatingPanelController {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let frameAutosaveName: String?
+    @ObservationIgnored private let notificationCenter: NotificationCenter
     @ObservationIgnored private let fadeDuration: TimeInterval
     @ObservationIgnored private var fadeGeneration = 0
+    @ObservationIgnored private var isNotchExpanded = false
+    @ObservationIgnored private var hasRestored = false
     @ObservationIgnored private(set) var panel: NSPanel?
 
     /// True for as long as the person keeps the floating panel open, including while it steps aside.
@@ -42,6 +45,7 @@ final class FloatingPanelController {
     ) {
         self.defaults = defaults
         self.frameAutosaveName = frameAutosaveName
+        self.notificationCenter = notificationCenter
         self.fadeDuration = fadeDuration
         isLocked = defaults.bool(forKey: AppSettings.floatingPanelLockedKey)
         opacity = Self.clampedOpacity(defaults.object(forKey: AppSettings.floatingPanelOpacityKey) as? Double ?? 1)
@@ -58,18 +62,37 @@ final class FloatingPanelController {
         }
     }
 
-    /// Reopens the floating panel when it was showing at the last quit.
-    func restoreIfNeeded() {
-        guard defaults.bool(forKey: AppSettings.floatingPanelVisibleKey) else { return }
-        show()
+    /// Reopens the panel that was showing at the last quit, once launch preparation has finished.
+    /// Its content checks for installed hooks as it appears, and until then that check probes
+    /// the shell on the main thread, which froze the launch for as long as the probe took.
+    func restoreAfterLaunchPreparation() {
+        notificationCenter.addObserver(
+            forName: .notchiLaunchHookInstallDidFinish,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.restoreIfNeeded() }
+        }
     }
 
+    /// Only the first call can reopen the panel, so one the person has closed since stays closed.
+    func restoreIfNeeded() {
+        guard !hasRestored else { return }
+        hasRestored = true
+        guard defaults.bool(forKey: AppSettings.floatingPanelVisibleKey) else { return }
+        open(steppingAside: isNotchExpanded)
+    }
+
+    /// Asking for the panel wins over the open notch: popping out shows it before the notch has closed.
     func show() {
+        open(steppingAside: false)
+    }
+
+    private func open(steppingAside: Bool) {
         let panel = panel ?? makePanel()
         applyLock(to: panel)
         isVisible = true
-        // Asking for the panel wins over the open notch: popping out shows it before the notch has closed.
-        isSuspended = false
+        isSuspended = steppingAside
         defaults.set(true, forKey: AppSettings.floatingPanelVisibleKey)
         updatePresence(animated: false)
     }
@@ -127,6 +150,7 @@ final class FloatingPanelController {
     /// Opening or closing the notch never changes what is remembered for the next launch;
     /// only show() and hide() do. The panel comes back exactly where and how it was left.
     private func notchExpansionDidChange(isExpanded: Bool) {
+        isNotchExpanded = isExpanded
         guard isVisible, isSuspended != isExpanded else { return }
         isSuspended = isExpanded
         updatePresence(animated: true)

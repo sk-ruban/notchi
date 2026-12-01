@@ -69,6 +69,57 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertNil(controller.panel)
     }
 
+    func testRestoreWaitsForLaunchPreparationToFinish() {
+        defaults.set(true, forKey: AppSettings.floatingPanelVisibleKey)
+        let controller = makeController()
+
+        controller.restoreAfterLaunchPreparation()
+
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertNil(controller.panel)
+
+        notificationCenter.post(name: .notchiLaunchHookInstallDidFinish, object: nil)
+
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.panel?.isVisible, true)
+    }
+
+    func testRestoreOnlyEverReopensThePanelOnce() {
+        defaults.set(true, forKey: AppSettings.floatingPanelVisibleKey)
+        let controller = makeController()
+        controller.restoreAfterLaunchPreparation()
+        notificationCenter.post(name: .notchiLaunchHookInstallDidFinish, object: nil)
+        controller.hide()
+        // Whatever is saved, a panel the person closed is not brought back by a second restore.
+        defaults.set(true, forKey: AppSettings.floatingPanelVisibleKey)
+
+        notificationCenter.post(name: .notchiLaunchHookInstallDidFinish, object: nil)
+        controller.restoreIfNeeded()
+
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertEqual(controller.panel?.isVisible, false)
+    }
+
+    func testRestoringWhileTheNotchIsOpenWaitsForItToClose() throws {
+        defaults.set(true, forKey: AppSettings.floatingPanelVisibleKey)
+        let controller = makeController()
+        let notch = makeNotchManager()
+        controller.restoreAfterLaunchPreparation()
+        notch.expand()
+
+        notificationCenter.post(name: .notchiLaunchHookInstallDidFinish, object: nil)
+
+        let panel = try XCTUnwrap(controller.panel)
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertTrue(controller.isSuspended)
+        XCTAssertFalse(panel.isVisible)
+
+        notch.collapse()
+
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertFalse(controller.isSuspended)
+    }
+
     func testShowingAppliesTheLockAndOpacityAndRemembersItWasOpen() throws {
         let controller = makeController()
         controller.setLocked(true)
