@@ -77,6 +77,34 @@ final class SpriteGrowthTests: XCTestCase {
         XCTAssertEqual(SpriteGrowth.labelLift(scale: 1.4, spriteSize: 64, spriteYOffset: -55, islandHeight: 100), 0)
     }
 
+    private func labelShift(_ side: SpriteNameLabelPosition.Side, scale: CGFloat = 1.4) -> CGSize {
+        SpriteGrowth.labelShift(side: side, scale: scale, spriteSize: 64, spriteYOffset: -5, islandHeight: 150)
+    }
+
+    func testNameAboveAGrownSpriteRisesWithIt() {
+        XCTAssertEqual(labelShift(.above).width, 0)
+        XCTAssertEqual(labelShift(.above).height, -25.6, accuracy: 0.0001)
+    }
+
+    // A sprite grows from its feet, so they stay where the name hangs from.
+    func testNameUnderAGrownSpriteStaysPut() {
+        XCTAssertEqual(labelShift(.below), .zero)
+    }
+
+    // 64pt grown 1.4x is 12.8pt wider on each side.
+    func testNameBesideAGrownSpriteIsPushedOutward() {
+        XCTAssertEqual(labelShift(.left).width, -12.8, accuracy: 0.0001)
+        XCTAssertEqual(labelShift(.left).height, 0)
+        XCTAssertEqual(labelShift(.right).width, 12.8, accuracy: 0.0001)
+        XCTAssertEqual(labelShift(.right).height, 0)
+    }
+
+    func testNameStaysPutAroundASpriteThatHasNotGrown() {
+        for side in [SpriteNameLabelPosition.Side.above, .below, .left, .right] {
+            XCTAssertEqual(labelShift(side, scale: 1), .zero, "\(side)")
+        }
+    }
+
     func testSessionGrowsAgainstItsOwnWindow() {
         let session = SessionData(sessionId: "growing", provider: .claude, cwd: "/tmp/project")
         XCTAssertEqual(SpriteGrowth.scale(for: session), 1)
