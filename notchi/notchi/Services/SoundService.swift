@@ -27,7 +27,10 @@ final class SoundService {
             return
         }
 
-        if TerminalFocusDetector.isTerminalFocused() {
+        if Self.isSilencedByTerminal(
+            quietWhenTerminalFocused: AppSettings.quietWhenTerminalFocused,
+            isTerminalFocused: TerminalFocusDetector.isTerminalFocused
+        ) {
             return
         }
 
@@ -39,6 +42,11 @@ final class SoundService {
 
         lastSoundTimes[sessionKey] = now
         playSound(selection)
+    }
+
+    /// Only asks which app is in front when the setting could silence the sound.
+    static func isSilencedByTerminal(quietWhenTerminalFocused: Bool, isTerminalFocused: () -> Bool) -> Bool {
+        quietWhenTerminalFocused && isTerminalFocused()
     }
 
     func clearCooldown(for sessionKey: ProviderSessionKey) {

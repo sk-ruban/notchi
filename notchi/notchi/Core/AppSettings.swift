@@ -17,6 +17,7 @@ struct AppSettings {
     private static let notificationSoundSelectionKey = "notificationSoundSelection"
     private static let customNotificationSoundsKey = "customNotificationSounds"
     static let isMutedKey = "isMuted"
+    static let quietWhenTerminalFocusedKey = "quietWhenTerminalFocused"
     private static let previousSoundKey = "previousNotificationSound"
     private static let previousSoundSelectionKey = "previousNotificationSoundSelection"
     private static let isUsageEnabledKey = "isUsageEnabled"
@@ -112,7 +113,15 @@ struct AppSettings {
             showSpriteWhenIdleKey: true,
             showGrassIslandKey: true,
             showGitBranchAndPullRequestKey: true,
+            quietWhenTerminalFocusedKey: true,
         ])
+    }
+
+    /// On by default: a finished reply stays silent while a terminal is in front, on the guess that you're
+    /// already looking at it. People with several sessions in one terminal's tabs turn it off to hear every one.
+    static var quietWhenTerminalFocused: Bool {
+        get { UserDefaults.standard.bool(forKey: quietWhenTerminalFocusedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: quietWhenTerminalFocusedKey) }
     }
 
     static func sleepRetirement(fromRaw raw: String?) -> SleepRetirement {
