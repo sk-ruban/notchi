@@ -2,8 +2,8 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Owns the floating panel: whether it's showing, whether it can be dragged, and how see-through it is.
-/// All three survive relaunches, and AppKit remembers where the person last left the window.
+/// Owns the floating panel: whether it's showing, whether it can be dragged, how see-through and how big it is.
+/// All four survive relaunches, and AppKit remembers where the person last left the window.
 /// While the notch is open the panel steps aside, so the sessions only ever show in one place.
 @MainActor
 @Observable
@@ -11,6 +11,9 @@ final class FloatingPanelController {
     static let shared = FloatingPanelController()
     static let opacityOptions: [Double] = [1, 0.85, 0.7, 0.5, 0.3]
     static let minimumOpacity = 0.3
+    static let zoomRange: ClosedRange<Double> = 0.8...1.4
+    // Dragging the grip to within this of the natural size lands exactly on it, where text is sharpest.
+    static let naturalZoomSnap = 0.03
     static let screenMargin: CGFloat = 16
     // Only used if the content can't be measured before the panel opens; its first layout then replaces it.
     static let placeholderSize = CGSize(width: 440, height: 480)
@@ -25,6 +28,8 @@ final class FloatingPanelController {
     @ObservationIgnored private var fadeGeneration = 0
     @ObservationIgnored private var isNotchExpanded = false
     @ObservationIgnored private var hasRestored = false
+    // The content's own size, before the zoom.
+    @ObservationIgnored private var naturalSize: CGSize?
     @ObservationIgnored private(set) var panel: NSPanel?
 
     /// True for as long as the person keeps the floating panel open, including while it steps aside.
@@ -34,6 +39,8 @@ final class FloatingPanelController {
     private(set) var isSuspended = false
     private(set) var isLocked: Bool
     private(set) var opacity: Double
+    /// Scales the whole panel; 1 is the size the opened notch has.
+    private(set) var zoom: Double
 
     /// Tests pass a nil autosave name so they never overwrite the position saved in the app's own defaults,
     /// their own notification center so only their `NotchPanelManager` reaches the panel, and no fade.
@@ -49,6 +56,7 @@ final class FloatingPanelController {
         self.fadeDuration = fadeDuration
         isLocked = defaults.bool(forKey: AppSettings.floatingPanelLockedKey)
         opacity = Self.clampedOpacity(defaults.object(forKey: AppSettings.floatingPanelOpacityKey) as? Double ?? 1)
+        zoom = Self.clampedZoom(defaults.object(forKey: AppSettings.floatingPanelZoomKey) as? Double ?? 1)
 
         notificationCenter.addObserver(
             forName: .notchiPanelExpansionDidChange,
@@ -120,13 +128,55 @@ final class FloatingPanelController {
         panel?.alphaValue = opacity
     }
 
-    /// Fits the panel to its content, keeping the top-left corner where the person left it,
-    /// so switching between the session list and the island-only view doesn't make it jump.
+    func setZoom(_ value: Double) {
+        let clamped = Self.clampedZoom(value)
+        guard clamped != zoom else { return }
+        zoom = clamped
+        defaults.set(zoom, forKey: AppSettings.floatingPanelZoomKey)
+        fitPanelToContent()
+    }
+
+    /// The grip reports the zoom it was pressed at and how far the pointer has travelled since.
+    func resize(from pressZoom: Double, draggedBy offset: CGSize) {
+        guard let naturalSize else { return }
+        setZoom(Self.zoom(from: pressZoom, naturalSize: naturalSize, draggedBy: offset))
+    }
+
+    /// The content reports its own size, before the zoom. The panel is fitted to it keeping the top-left corner
+    /// where the person left it, so switching to the island-only view or resizing doesn't make it jump.
     func contentSizeDidChange(_ size: CGSize) {
-        guard let panel, size.width > 0, size.height > 0 else { return }
+        guard size.width > 0, size.height > 0 else { return }
+        naturalSize = size
+        fitPanelToContent()
+    }
+
+    private func fitPanelToContent() {
+        guard let panel, let naturalSize else { return }
+        let size = Self.panelSize(naturalSize: naturalSize, zoom: zoom)
         let resized = Self.frame(keepingTopLeftOf: panel.frame, size: size)
         guard resized != panel.frame else { return }
         panel.setFrame(resized, display: true)
+    }
+
+    /// Whole points, rounded up so the scaled content is never clipped by a fraction of one.
+    static func panelSize(naturalSize: CGSize, zoom: Double) -> CGSize {
+        CGSize(width: (naturalSize.width * zoom).rounded(.up), height: (naturalSize.height * zoom).rounded(.up))
+    }
+
+    /// The zoom a drag of the bottom-right grip asks for. The corner follows the pointer along the panel's
+    /// diagonal, so the shape never changes; `offset` is positive to the right and downwards.
+    static func zoom(from pressZoom: Double, naturalSize: CGSize, draggedBy offset: CGSize) -> Double {
+        let width = naturalSize.width * pressZoom
+        let height = naturalSize.height * pressZoom
+        guard width > 0, height > 0 else { return clampedZoom(pressZoom) }
+        let stretch = ((width + offset.width) * width + (height + offset.height) * height)
+            / (width * width + height * height)
+        let zoom = clampedZoom(pressZoom * stretch)
+        return abs(zoom - 1) < naturalZoomSnap ? 1 : zoom
+    }
+
+    static func clampedZoom(_ value: Double) -> Double {
+        min(zoomRange.upperBound, max(zoomRange.lowerBound, value))
     }
 
     static func frame(keepingTopLeftOf frame: CGRect, size: CGSize) -> CGRect {
@@ -198,7 +248,9 @@ final class FloatingPanelController {
         let hostingView = NSHostingView(rootView: FloatingPanelContentView(controller: self))
         // Measured before the panel exists, so it opens at its real size instead of resizing on its first layout.
         let fittingSize = hostingView.fittingSize
-        let size = fittingSize.width > 0 && fittingSize.height > 0 ? fittingSize : Self.placeholderSize
+        let contentSize = fittingSize.width > 0 && fittingSize.height > 0 ? fittingSize : Self.placeholderSize
+        naturalSize = contentSize
+        let size = Self.panelSize(naturalSize: contentSize, zoom: zoom)
         // From here on the panel follows the content's size through contentSizeDidChange, not Auto Layout.
         hostingView.sizingOptions = []
 

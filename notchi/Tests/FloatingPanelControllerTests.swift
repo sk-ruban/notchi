@@ -25,6 +25,7 @@ final class FloatingPanelControllerTests: XCTestCase {
         }
         controllers = []
         defaults.removePersistentDomain(forName: suiteName)
+        defaults.removePersistentDomain(forName: "\(suiteName!)-natural")
         defaults = nil
         notificationCenter = nil
         super.tearDown()
@@ -189,6 +190,70 @@ final class FloatingPanelControllerTests: XCTestCase {
         )
     }
 
+    func testZoomStartsAtTheNaturalSizeAndSurvivesARelaunch() {
+        let controller = makeController()
+        XCTAssertEqual(controller.zoom, 1)
+
+        controller.setZoom(1.2)
+
+        XCTAssertEqual(makeController().zoom, 1.2)
+    }
+
+    func testZoomStaysWithinItsRange() {
+        let controller = makeController()
+
+        controller.setZoom(0.1)
+        XCTAssertEqual(controller.zoom, FloatingPanelController.zoomRange.lowerBound)
+
+        controller.setZoom(9)
+        XCTAssertEqual(controller.zoom, FloatingPanelController.zoomRange.upperBound)
+    }
+
+    func testZoomingResizesThePanelAroundItsTopLeftCorner() throws {
+        let controller = makeController()
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        let natural = panel.frame
+
+        controller.setZoom(1.25)
+
+        XCTAssertEqual(panel.frame.minX, natural.minX)
+        XCTAssertEqual(panel.frame.maxY, natural.maxY)
+        XCTAssertEqual(panel.frame.size, FloatingPanelController.panelSize(naturalSize: natural.size, zoom: 1.25))
+
+        controller.setZoom(0.8)
+
+        XCTAssertEqual(panel.frame.minX, natural.minX)
+        XCTAssertEqual(panel.frame.maxY, natural.maxY)
+        XCTAssertEqual(panel.frame.size, FloatingPanelController.panelSize(naturalSize: natural.size, zoom: 0.8))
+    }
+
+    func testDraggingTheGripZoomsThePanel() throws {
+        let controller = makeController()
+        controller.show()
+        let panel = try XCTUnwrap(controller.panel)
+        let natural = panel.frame.size
+
+        // A tenth of the panel's size, along its diagonal.
+        controller.resize(from: 1, draggedBy: CGSize(width: natural.width * 0.1, height: natural.height * 0.1))
+
+        XCTAssertEqual(controller.zoom, 1.1, accuracy: 0.0001)
+        XCTAssertEqual(panel.frame.size, FloatingPanelController.panelSize(naturalSize: natural, zoom: controller.zoom))
+    }
+
+    func testAZoomedPanelReopensAtItsZoomedSize() throws {
+        let natural = try naturalPanelSize()
+        makeController().setZoom(1.3)
+
+        let relaunched = makeController()
+        relaunched.show()
+
+        XCTAssertEqual(
+            relaunched.panel?.frame.size,
+            FloatingPanelController.panelSize(naturalSize: natural, zoom: 1.3)
+        )
+    }
+
     func testOpeningTheNotchMovesThePanelOutOfTheWay() throws {
         let controller = makeController()
         let notch = makeNotchManager()
@@ -206,6 +271,7 @@ final class FloatingPanelControllerTests: XCTestCase {
         let controller = makeController()
         let notch = makeNotchManager()
         controller.setOpacity(0.7)
+        controller.setZoom(1.2)
         controller.show()
         let panel = try XCTUnwrap(controller.panel)
         panel.setFrameOrigin(CGPoint(x: panel.frame.minX - 120, y: panel.frame.minY - 80))
@@ -358,6 +424,18 @@ final class FloatingPanelControllerTests: XCTestCase {
         )
         controllers.append(controller)
         return controller
+    }
+
+    private func naturalPanelSize() throws -> CGSize {
+        let controller = FloatingPanelController(
+            defaults: try XCTUnwrap(UserDefaults(suiteName: "\(suiteName!)-natural")),
+            frameAutosaveName: nil,
+            notificationCenter: notificationCenter,
+            fadeDuration: 0
+        )
+        controllers.append(controller)
+        controller.show()
+        return try XCTUnwrap(controller.panel).frame.size
     }
 
     /// The fade tests let the run loop turn, and the real content would then run its onAppear work,

@@ -15,6 +15,7 @@ struct AppSettings {
     static let floatingPanelVisibleKey = "floatingPanelVisible"
     static let floatingPanelLockedKey = "floatingPanelLocked"
     static let floatingPanelOpacityKey = "floatingPanelOpacity"
+    static let floatingPanelZoomKey = "floatingPanelZoom"
 
     private static let notificationSoundKey = "notificationSound"
     private static let notificationSoundSelectionKey = "notificationSoundSelection"
