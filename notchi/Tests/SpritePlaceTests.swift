@@ -6,40 +6,83 @@ final class SpritePlaceTests: XCTestCase {
     private typealias Area = GrassSpriteStroll.Area
 
     private static let clockStart = Date(timeIntervalSinceReferenceDate: 1_000)
-    /// The island as the notch panel shows it at its standard size.
+    /// The island as the notch panel shows it at its standard size, and how far its header's
+    /// buttons hang over it.
     private static let notchIsland = CGSize(width: 402, height: 150)
+    private static let notchCeiling = NotchContentView.islandCeiling(panelScale: 1)
     private static let sampledTime: TimeInterval = 2 * 3600
     private static let sampleInterval: TimeInterval = 0.25
 
     // MARK: - Depth
 
-    func testUnderTheNotchSpritesKeepToTheBandTheyArePlacedIn() {
-        // As tall as the notch makes the island at either panel size, with the sprite size of each.
-        let islands: [(height: CGFloat, spriteSize: CGFloat)] = [(150.2, 64), (154.4, 64), (187.75, 72), (193, 72)]
+    func testDepthBandRunsFromNearTheBottomEdgeUpToWhereTheFrameMeetsTheCeiling() {
+        XCTAssertEqual(SpriteLayout.depthBand(totalHeight: 150, ceiling: 40, spriteSize: 64), -46...(-5))
+        XCTAssertEqual(SpriteLayout.depthBand(totalHeight: 150, ceiling: 40, spriteSize: 48), -62...(-5))
+    }
+
+    func testIslandWithItsTopToItselfLetsSpritesStandRightUpToIt() {
+        XCTAssertEqual(SpriteLayout.depthBand(totalHeight: 300, ceiling: 0, spriteSize: 64), -236...(-5))
+    }
+
+    func testIslandTooLowForASpriteKeepsItByTheBottomEdge() {
+        XCTAssertEqual(SpriteLayout.depthBand(totalHeight: 90, ceiling: 40, spriteSize: 64), -5...(-5))
+    }
+
+    func testUnderTheNotchWholeFramesFitBelowTheHeaderButtonsAtEveryPanelAndCrowdSize() {
+        // As tall as the notch makes the island, at either panel size.
+        let islands: [(height: CGFloat, panelScale: CGFloat)] = [(150.2, 1), (154.4, 1), (187.75, 1.25), (193, 1.25)]
 
         for island in islands {
-            XCTAssertEqual(
-                SpriteLayout.depthBand(totalHeight: island.height, spriteSize: island.spriteSize),
-                SessionData.spriteYOffsetBounds,
-                "\(island.height)"
-            )
+            let ceiling = NotchContentView.islandCeiling(panelScale: island.panelScale)
+            for count in [1, 5, 8] {
+                let size = SpriteLayout.spriteSize(panelScale: island.panelScale, crowdScale: SpriteLayout.crowdScale(count: count))
+                let band = SpriteLayout.depthBand(totalHeight: island.height, ceiling: ceiling, spriteSize: size)
+                let highestFrameTop = -band.lowerBound + size
+
+                XCTAssertEqual(highestFrameTop, island.height - ceiling, accuracy: 0.001, "\(island.height), \(count) sprites")
+                XCTAssertEqual(band.upperBound, -5, "\(island.height), \(count) sprites")
+            }
         }
     }
 
-    func testTallerIslandLetsSpritesClimbToASpritesHeightFromItsTop() {
-        XCTAssertEqual(SpriteLayout.depthBand(totalHeight: 300, spriteSize: 64), -172...(-5))
+    func testFixedSpotsAreSqueezedOrStretchedOverTheIslandsBand() {
+        let lower: ClosedRange<CGFloat> = -45...(-5)
+        let taller: ClosedRange<CGFloat> = -205...(-5)
+
+        XCTAssertEqual(SpriteLayout.yOffset(yOffset: -5, band: lower), -5, accuracy: 0.001)
+        XCTAssertEqual(SpriteLayout.yOffset(yOffset: -30, band: lower), -25, accuracy: 0.001)
+        XCTAssertEqual(SpriteLayout.yOffset(yOffset: -55, band: lower), -45, accuracy: 0.001)
+        XCTAssertEqual(SpriteLayout.yOffset(yOffset: -30, band: taller), -105, accuracy: 0.001)
+        XCTAssertEqual(SpriteLayout.yOffset(yOffset: -55, band: taller), -205, accuracy: 0.001)
     }
 
-    func testFixedSpotKeepsItsDepthUnderTheNotch() {
-        XCTAssertEqual(SpriteLayout.yOffset(yOffset: -37, band: SessionData.spriteYOffsetBounds), -37)
-    }
+    func testSpritesAndTheirFramesStayBetweenTheCeilingAndTheBottomEdgeUnderTheNotch() {
+        let slack: CGFloat = 0.001
+        let islands: [(size: CGSize, panelScale: CGFloat)] = [
+            (Self.notchIsland, 1),
+            (CGSize(width: 502.5, height: 187.75), 1.25),
+        ]
 
-    func testFixedSpotsSpreadOverTheBandOfATallerIsland() {
-        let band: ClosedRange<CGFloat> = -205...(-5)
+        for island in islands {
+            let ceiling = NotchContentView.islandCeiling(panelScale: island.panelScale)
+            for count in [1, 3, 7] {
+                let places = SpriteLayout.places(
+                    for: makeSessions(count),
+                    islandSize: island.size,
+                    ceiling: ceiling,
+                    panelScale: island.panelScale,
+                    reduceMotion: false
+                )
 
-        XCTAssertEqual(SpriteLayout.yOffset(yOffset: -5, band: band), -5, accuracy: 0.001)
-        XCTAssertEqual(SpriteLayout.yOffset(yOffset: -30, band: band), -105, accuracy: 0.001)
-        XCTAssertEqual(SpriteLayout.yOffset(yOffset: -55, band: band), -205, accuracy: 0.001)
+                for place in places.values {
+                    let depths = sampleDates().map { place.position(at: $0).y } + [place.home.y]
+                    let highestFrameTop = -(depths.min() ?? 0) + place.size
+
+                    XCTAssertLessThanOrEqual(highestFrameTop, island.size.height - ceiling + slack, "\(count) at \(island.panelScale)")
+                    XCTAssertLessThanOrEqual(depths.max() ?? 0, -5 + slack, "\(count) at \(island.panelScale)")
+                }
+            }
+        }
     }
 
     // MARK: - Spreading fixed spots
@@ -116,7 +159,7 @@ final class SpritePlaceTests: XCTestCase {
 
     func testSmallerSpritesLeaveEachOtherMoreRoom() {
         let homes = stride(from: CGFloat(-135), through: 135, by: 45).map { CGPoint(x: $0, y: -30) }
-        let grass = SpriteLayout.grass(islandSize: Self.notchIsland, spriteSize: SpriteLayout.size)
+        let grass = SpriteLayout.grass(islandSize: Self.notchIsland, ceiling: Self.notchCeiling, spriteSize: SpriteLayout.size)
         func widths(spriteSize: CGFloat) -> [CGFloat] {
             homes.indices.map { index in
                 let room = GrassSpriteStroll.room(
@@ -141,10 +184,10 @@ final class SpritePlaceTests: XCTestCase {
         // Two pairs and a trio that SessionData could have placed nearly on top of each other.
         let fixedSpots: [CGPoint] = [
             CGPoint(x: -140, y: -12), CGPoint(x: -131, y: -40), CGPoint(x: -40, y: -5), CGPoint(x: -22, y: -9),
-            CGPoint(x: 70, y: -55), CGPoint(x: 84, y: -30), CGPoint(x: 96, y: -48),
+            CGPoint(x: 70, y: -46), CGPoint(x: 84, y: -30), CGPoint(x: 96, y: -44),
         ]
         let separation = SpriteLayout.separation(spriteSize: SpriteLayout.size)
-        let grass = SpriteLayout.grass(islandSize: Self.notchIsland, spriteSize: SpriteLayout.size)
+        let grass = SpriteLayout.grass(islandSize: Self.notchIsland, ceiling: Self.notchCeiling, spriteSize: SpriteLayout.size)
         let homes = zip(SpriteLayout.spread(fixedSpots.map(\.x), spacing: separation, within: grass.x), fixedSpots)
             .map { CGPoint(x: $0, y: $1.y) }
         let places = makePlaces(homes: homes)
@@ -155,7 +198,13 @@ final class SpritePlaceTests: XCTestCase {
 
     func testSevenSessionsOnTheIslandNeverStandCloserThanTheSeparationOfTheirCrowdedSize() {
         let sessions = makeSessions(7)
-        let places = SpriteLayout.places(for: sessions, islandSize: Self.notchIsland, panelScale: 1, reduceMotion: false)
+        let places = SpriteLayout.places(
+            for: sessions,
+            islandSize: Self.notchIsland,
+            ceiling: Self.notchCeiling,
+            panelScale: 1,
+            reduceMotion: false
+        )
         let crowdedSize: CGFloat = 48
         let separation = SpriteLayout.separation(spriteSize: crowdedSize)
 
@@ -178,10 +227,11 @@ final class SpritePlaceTests: XCTestCase {
 
     func testSpritesStayOnTheGrassOfATallerIsland() {
         let island = CGSize(width: 402, height: 320)
-        let grass = SpriteLayout.grass(islandSize: island, spriteSize: SpriteLayout.size)
+        let crowdedSize: CGFloat = 48
+        let grass = SpriteLayout.grass(islandSize: island, ceiling: 0, spriteSize: crowdedSize)
         let places = SpriteLayout.places(for: makeSessions(7), islandSize: island, panelScale: 1, reduceMotion: false)
 
-        XCTAssertEqual(grass.y, -192...(-5))
+        XCTAssertEqual(grass.y, -272...(-5))
         // A hair of slack for a sprite standing exactly on an edge.
         let slack: CGFloat = 0.001
         for place in places.values {
@@ -260,7 +310,7 @@ final class SpritePlaceTests: XCTestCase {
 
     private func makePlaces(homes: [CGPoint]) -> [SpritePlace] {
         let separation = SpriteLayout.separation(spriteSize: SpriteLayout.size)
-        let grass = SpriteLayout.grass(islandSize: Self.notchIsland, spriteSize: SpriteLayout.size)
+        let grass = SpriteLayout.grass(islandSize: Self.notchIsland, ceiling: Self.notchCeiling, spriteSize: SpriteLayout.size)
         return homes.enumerated().map { index, home in
             SpritePlace(
                 home: home,

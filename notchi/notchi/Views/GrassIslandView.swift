@@ -100,6 +100,9 @@ struct GrassIslandView: View {
     @AppStorage(AppSettings.islandBackgroundKey) private var backgroundRaw = IslandBackground.grassland.rawValue
 
     let sessions: [SessionData]
+    /// How far below its top edge the island's sprites must stay: whatever its host hangs over the
+    /// grass there, like the notch panel's header buttons. An island with its top to itself has none.
+    var ceiling: CGFloat = 0
     var selectedSessionId: String?
     var hoveredSessionId: String?
     var handoffSessionId: String?
@@ -115,6 +118,7 @@ struct GrassIslandView: View {
             let places = SpriteLayout.places(
                 for: sessions,
                 islandSize: geometry.size,
+                ceiling: ceiling,
                 panelScale: panelScale,
                 reduceMotion: reduceMotion
             )
@@ -200,6 +204,7 @@ struct IslandHiddenSessionsBadge: View {
 
 struct GrassTapOverlay: View {
     let sessions: [SessionData]
+    var ceiling: CGFloat = 0
     @Binding var hoveredSessionId: String?
     var handoffSessionId: String?
     var handoffProgress: CGFloat = 1
@@ -215,6 +220,7 @@ struct GrassTapOverlay: View {
             let places = SpriteLayout.places(
                 for: sessions,
                 islandSize: geometry.size,
+                ceiling: ceiling,
                 panelScale: panelScale,
                 reduceMotion: reduceMotion
             )

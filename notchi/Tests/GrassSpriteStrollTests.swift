@@ -249,7 +249,7 @@ final class GrassSpriteStrollTests: XCTestCase {
         let session = SessionData(sessionId: "on-the-grass", cwd: "/tmp", sessionStartTime: Self.clockStart)
         let place = try XCTUnwrap(islandPlace(for: session))
         let still = try XCTUnwrap(islandPlace(for: session, reduceMotion: true))
-        let grass = SpriteLayout.grass(islandSize: Self.islandSize, spriteSize: SpriteLayout.size)
+        let grass = SpriteLayout.grass(islandSize: Self.islandSize, ceiling: 0, spriteSize: SpriteLayout.size)
 
         // A hair of slack for a sprite standing exactly on an edge.
         let slack: CGFloat = 0.001

@@ -51,30 +51,30 @@ extension SpriteLayout {
         size * spriteScale(panelScale: panelScale) * crowdScale
     }
 
-    /// The depths a sprite's feet may stand at, as offsets from the island's bottom edge. It is the
-    /// band `SessionData` places sprites in, which is what fits under the notch; an island taller
-    /// than the notch's lets them climb until their heads are a sprite's height from its top edge.
-    static func depthBand(totalHeight: CGFloat, spriteSize: CGFloat) -> ClosedRange<CGFloat> {
-        let placed = SessionData.spriteYOffsetBounds
-        return min(placed.lowerBound, 2 * spriteSize - totalHeight)...placed.upperBound
+    /// The depths a sprite's feet may stand at, as offsets from the island's bottom edge: from as
+    /// near that edge as `SessionData` places a sprite, up to where its whole frame still fits under
+    /// the ceiling. The whole frame counts because a speech bubble is drawn in it too.
+    /// - Parameter ceiling: how far below the island's top edge sprites must stay.
+    static func depthBand(totalHeight: CGFloat, ceiling: CGFloat, spriteSize: CGFloat) -> ClosedRange<CGFloat> {
+        let nearest = SessionData.spriteYOffsetBounds.upperBound
+        return min(nearest, ceiling + spriteSize - totalHeight)...nearest
     }
 
-    /// A fixed spot's depth on this island: `SessionData` places it in its own band, and a taller
-    /// island stretches that band over its own.
+    /// A fixed spot's depth on this island: `SessionData` places it in a band of its own, which is
+    /// squeezed or stretched over the island's.
     static func yOffset(yOffset: CGFloat, band: ClosedRange<CGFloat>) -> CGFloat {
         let placed = SessionData.spriteYOffsetBounds
-        guard band != placed else { return yOffset }
         let share = (placed.upperBound - yOffset) / (placed.upperBound - placed.lowerBound)
         return band.upperBound - share * (band.upperBound - band.lowerBound)
     }
 
     /// The grass the island's sprites may stand on.
-    static func grass(islandSize: CGSize, spriteSize: CGFloat) -> GrassSpriteStroll.Area {
+    static func grass(islandSize: CGSize, ceiling: CGFloat, spriteSize: CGFloat) -> GrassSpriteStroll.Area {
         let positions = SessionData.spriteXPositionBounds
         return GrassSpriteStroll.Area(
             x: xOffset(xPosition: positions.lowerBound, totalWidth: islandSize.width)
                 ... xOffset(xPosition: positions.upperBound, totalWidth: islandSize.width),
-            y: depthBand(totalHeight: islandSize.height, spriteSize: spriteSize)
+            y: depthBand(totalHeight: islandSize.height, ceiling: ceiling, spriteSize: spriteSize)
         )
     }
 
@@ -108,16 +108,18 @@ extension SpriteLayout {
     }
 
     /// Every session's place on an island of this size, by session id.
+    /// - Parameter ceiling: how far below the island's top edge sprites must stay; 0 lets them
+    ///   stand right up to it.
     static func places(
         for sessions: [SessionData],
         islandSize: CGSize,
+        ceiling: CGFloat = 0,
         panelScale: CGFloat,
         reduceMotion: Bool
     ) -> [String: SpritePlace] {
         let size = spriteSize(panelScale: panelScale, crowdScale: crowdScale(count: sessions.count))
         let separation = Self.separation(spriteSize: size)
-        // Measured with full-size sprites, so a crowded island keeps to the same band of depths.
-        let grass = Self.grass(islandSize: islandSize, spriteSize: spriteSize(panelScale: panelScale))
+        let grass = Self.grass(islandSize: islandSize, ceiling: ceiling, spriteSize: size)
         // Sorted, so the same sessions always spread the same way.
         let sessions = sessions.sorted { ($0.spriteXPosition, $0.id) < ($1.spriteXPosition, $1.id) }
         let homes = zip(
