@@ -4,13 +4,19 @@ import XCTest
 @MainActor
 final class GrassSpriteStrollTests: XCTestCase {
     private typealias Pose = GrassSpriteStroll.Pose
+    private typealias Area = GrassSpriteStroll.Area
 
     private static let clockStart = Date(timeIntervalSinceReferenceDate: 1_000)
-    private static let fullRoom = -GrassSpriteStroll.reach...GrassSpriteStroll.reach
+    private static let fullRoom = Area(
+        x: -GrassSpriteStroll.reach.width...GrassSpriteStroll.reach.width,
+        y: -GrassSpriteStroll.reach.height...GrassSpriteStroll.reach.height
+    )
+    private static let openGrass = Area(x: -180...180, y: -55...(-5))
+    private static let separation: CGFloat = 48
     private static let seeds = ["session-a", "session-b", "claude:3f2c", "codex:17", "devin:9"]
     private static let sampleInterval: TimeInterval = 0.1
     private static let sampledTime: TimeInterval = 4 * 3600
-    private static let islandWidth: CGFloat = 450
+    private static let islandSize = CGSize(width: 402, height: 150)
 
     // MARK: - Which sprites stroll
 
@@ -54,16 +60,16 @@ final class GrassSpriteStrollTests: XCTestCase {
         XCTAssertEqual(session.strollClock, clock)
     }
 
-    func testWorkingSpriteThatStartsWaitingStopsWhereItStands() {
+    func testWorkingSpriteThatStartsWaitingStopsWhereItStands() throws {
         let session = SessionData(sessionId: "needs-you", cwd: "/tmp", sessionStartTime: Self.clockStart)
         session.updateTask(.working)
-        let working = islandStroll(for: session)
+        let working = try islandStroll(for: session)
 
         session.updateTask(.waiting)
         // The task change is the session's latest activity, so this is the moment its clock stopped.
         let stoppedAt = session.lastActivity
-        let waiting = islandStroll(for: session)
-        let whereItStood = Pose(xOffset: working.pose(at: stoppedAt).xOffset)
+        let waiting = try islandStroll(for: session)
+        let whereItStood = standing(where: working.pose(at: stoppedAt))
 
         XCTAssertTrue(working.isActive)
         XCTAssertFalse(waiting.isActive)
@@ -72,16 +78,16 @@ final class GrassSpriteStrollTests: XCTestCase {
         }
     }
 
-    func testIslandStrollsIdleAndWorkingSpritesAndKeepsTheOthersStill() {
+    func testIslandStrollsIdleAndWorkingSpritesAndKeepsTheOthersStill() throws {
         for task in NotchiTask.allCases {
             let session = SessionData(sessionId: "island-\(task.rawValue)", cwd: "/tmp", sessionStartTime: Self.clockStart)
             session.updateTask(task)
 
-            let stroll = islandStroll(for: session)
-            let offsets = Set(samples(of: stroll).map(\.pose.xOffset))
+            let stroll = try islandStroll(for: session)
+            let spots = Set(samples(of: stroll).map { [$0.pose.xOffset, $0.pose.yOffset] })
 
             XCTAssertEqual(stroll.isActive, task.strolls, task.rawValue)
-            XCTAssertEqual(offsets.count > 1, task.strolls, task.rawValue)
+            XCTAssertEqual(spots.count > 1, task.strolls, task.rawValue)
         }
     }
 
@@ -104,9 +110,9 @@ final class GrassSpriteStrollTests: XCTestCase {
         let stopped = GrassSpriteStroll(seed: "session-a", clock: clock, room: Self.fullRoom, reduceMotion: false)
 
         XCTAssertFalse(stopped.isActive)
-        XCTAssertEqual(stopped.pose(at: midWalk.date), Pose(xOffset: midWalk.pose.xOffset))
+        XCTAssertEqual(stopped.pose(at: midWalk.date), standing(where: midWalk.pose))
         for seconds in stride(from: 0.0, through: 3600, by: 7) {
-            XCTAssertEqual(stopped.pose(at: midWalk.date.addingTimeInterval(seconds)), Pose(xOffset: midWalk.pose.xOffset))
+            XCTAssertEqual(stopped.pose(at: midWalk.date.addingTimeInterval(seconds)), standing(where: midWalk.pose))
         }
     }
 
@@ -123,11 +129,10 @@ final class GrassSpriteStrollTests: XCTestCase {
         XCTAssertTrue(resumed.isActive)
         XCTAssertEqual(resumed.pose(at: resumedAt), midWalk.pose)
         for seconds in stride(from: 0.0, through: 600, by: 0.5) {
-            XCTAssertEqual(
-                resumed.pose(at: resumedAt.addingTimeInterval(seconds)).xOffset,
-                walking.pose(at: midWalk.date.addingTimeInterval(seconds)).xOffset,
-                accuracy: 0.001
-            )
+            let carriedOn = resumed.pose(at: resumedAt.addingTimeInterval(seconds))
+            let uninterrupted = walking.pose(at: midWalk.date.addingTimeInterval(seconds))
+            XCTAssertEqual(carriedOn.xOffset, uninterrupted.xOffset, accuracy: 0.001)
+            XCTAssertEqual(carriedOn.yOffset, uninterrupted.yOffset, accuracy: 0.001)
         }
     }
 
@@ -145,66 +150,115 @@ final class GrassSpriteStrollTests: XCTestCase {
     // MARK: - Bounds
 
     func testSpriteStaysInsideItsRoom() {
-        let rooms: [ClosedRange<CGFloat>] = [Self.fullRoom, -20...0, 0...20, -7...13, -2...2]
+        let rooms = [
+            Self.fullRoom,
+            Area(x: -20...0, y: 0...8),
+            Area(x: 0...20, y: -8...0),
+            Area(x: -7...13, y: -3...5),
+            Area(x: -2...2, y: -1...1),
+            Area(x: -20...20, y: 0...0),
+            Area(x: 0...0, y: -8...8),
+        ]
         for room in rooms {
             for seed in Self.seeds {
-                let offsets = samples(of: runningStroll(seed: seed, room: room)).map(\.pose.xOffset)
+                let poses = samples(of: runningStroll(seed: seed, room: room)).map(\.pose)
 
-                XCTAssertTrue(offsets.allSatisfy(room.contains), "\(seed) left \(room)")
-                XCTAssertGreaterThan(Set(offsets).count, 1, "\(seed) never moved in \(room)")
+                XCTAssertTrue(poses.allSatisfy { room.x.contains($0.xOffset) && room.y.contains($0.yOffset) }, "\(seed) left \(room)")
+                XCTAssertGreaterThan(Set(poses.map { [$0.xOffset, $0.yOffset] }).count, 1, "\(seed) never moved in \(room)")
             }
         }
     }
 
+    func testSpriteUsesItsRoomInBothDirections() {
+        for seed in Self.seeds {
+            let poses = samples(of: runningStroll(seed: seed)).map(\.pose)
+
+            XCTAssertLessThan(poses.map(\.xOffset).min() ?? 0, -15, seed)
+            XCTAssertGreaterThan(poses.map(\.xOffset).max() ?? 0, 15, seed)
+            XCTAssertLessThan(poses.map(\.yOffset).min() ?? 0, -6, seed)
+            XCTAssertGreaterThan(poses.map(\.yOffset).max() ?? 0, 6, seed)
+        }
+    }
+
     func testSpriteWithNoRoomNeverMoves() {
-        let stroll = runningStroll(seed: "session-a", room: -1...1)
+        let stroll = runningStroll(seed: "session-a", room: Area(x: -1...1, y: -1...1))
 
         XCTAssertFalse(stroll.isActive)
         XCTAssertTrue(samples(of: stroll).allSatisfy { $0.pose == Pose() })
     }
 
-    func testRoomReachesAFewStepsEitherSideOnOpenGrass() {
-        XCTAssertEqual(GrassSpriteStroll.room(home: 0, neighbours: [], bounds: -180...180), Self.fullRoom)
-        XCTAssertEqual(GrassSpriteStroll.room(home: 0, neighbours: [-200, 150], bounds: -180...180), Self.fullRoom)
+    func testRoomReachesALittleWayAllRoundOnOpenGrass() {
+        let alone = GrassSpriteStroll.room(home: CGPoint(x: 0, y: -30), neighbours: [], grass: Self.openGrass, separation: Self.separation)
+        let withFarNeighbours = GrassSpriteStroll.room(
+            home: CGPoint(x: 0, y: -30),
+            neighbours: [CGPoint(x: -150, y: -30), CGPoint(x: 120, y: -10)],
+            grass: Self.openGrass,
+            separation: Self.separation
+        )
+
+        XCTAssertEqual(alone, Self.fullRoom)
+        XCTAssertEqual(withFarNeighbours, Self.fullRoom)
     }
 
-    func testRoomEndsAtTheEdgeOfTheGrass() {
-        XCTAssertEqual(GrassSpriteStroll.room(home: 180, neighbours: [], bounds: -180...180), -20...0)
-        XCTAssertEqual(GrassSpriteStroll.room(home: -174, neighbours: [], bounds: -180...180), -6...20)
+    func testRoomEndsAtTheEdgesOfTheGrass() {
+        let corner = GrassSpriteStroll.room(home: CGPoint(x: 180, y: -5), neighbours: [], grass: Self.openGrass, separation: Self.separation)
+        let nearCorner = GrassSpriteStroll.room(home: CGPoint(x: -174, y: -52), neighbours: [], grass: Self.openGrass, separation: Self.separation)
+
+        XCTAssertEqual(corner, Area(x: -20...0, y: -8...0))
+        XCTAssertEqual(nearCorner, Area(x: -6...20, y: -3...8))
     }
 
-    func testRoomLeavesHalfTheSpareGapToANeighbour() {
-        let gap = GrassSpriteStroll.minimumGap + 20
+    func testNeighboursSideBySideShareTheSpareGapBetweenThem() {
+        let gap = Self.separation + 20
+        let left = CGPoint(x: 0, y: -30)
+        let right = CGPoint(x: gap, y: -22)
 
-        let left = GrassSpriteStroll.room(home: 0, neighbours: [gap], bounds: -180...180)
-        let right = GrassSpriteStroll.room(home: gap, neighbours: [0], bounds: -180...180)
+        let leftRoom = GrassSpriteStroll.room(home: left, neighbours: [right], grass: Self.openGrass, separation: Self.separation)
+        let rightRoom = GrassSpriteStroll.room(home: right, neighbours: [left], grass: Self.openGrass, separation: Self.separation)
 
-        XCTAssertEqual(left, -20...10)
-        XCTAssertEqual(right, -10...20)
-        XCTAssertEqual((gap + right.lowerBound) - left.upperBound, GrassSpriteStroll.minimumGap)
+        // Each keeps to its own half sideways, which leaves both free in depth.
+        XCTAssertEqual(leftRoom, Area(x: -20...10, y: -8...8))
+        XCTAssertEqual(rightRoom, Area(x: -10...20, y: -8...8))
+        XCTAssertEqual((gap + rightRoom.x.lowerBound) - leftRoom.x.upperBound, Self.separation)
     }
 
-    func testRoomIsClosedTowardsANeighbourThatIsAlreadyTooClose() {
-        let room = GrassSpriteStroll.room(home: 0, neighbours: [GrassSpriteStroll.minimumGap - 5], bounds: -180...180)
+    func testNeighboursOneBehindTheOtherShareTheDepthAndMayPassSideways() {
+        let grass = Area(x: -180...180, y: -200...(-5))
+        let gap = Self.separation + 6
+        let front = CGPoint(x: 0, y: -20)
+        let back = CGPoint(x: 10, y: -20 - gap)
 
-        XCTAssertEqual(room, -20...0)
+        let frontRoom = GrassSpriteStroll.room(home: front, neighbours: [back], grass: grass, separation: Self.separation)
+        let backRoom = GrassSpriteStroll.room(home: back, neighbours: [front], grass: grass, separation: Self.separation)
+
+        XCTAssertEqual(frontRoom, Area(x: -20...20, y: -3...8))
+        XCTAssertEqual(backRoom, Area(x: -20...20, y: -8...3))
+        XCTAssertEqual((front.y + frontRoom.y.lowerBound) - (back.y + backRoom.y.upperBound), Self.separation)
     }
 
-    func testIslandKeepsAStrollingSpriteOnTheGrass() {
-        let totalWidth = Self.islandWidth
+    func testNeighboursAlreadyTooCloseTakeNoStepTowardsEachOther() {
+        let home = CGPoint(x: 0, y: -30)
+        let tooClose = CGPoint(x: Self.separation - 5, y: -40)
+
+        let room = GrassSpriteStroll.room(home: home, neighbours: [tooClose], grass: Self.openGrass, separation: Self.separation)
+
+        XCTAssertEqual(room, Area(x: -20...0, y: 0...8))
+    }
+
+    func testIslandKeepsAStrollingSpriteOnTheGrass() throws {
         let session = SessionData(sessionId: "on-the-grass", cwd: "/tmp", sessionStartTime: Self.clockStart)
-        let home = SpriteLayout.xOffset(xPosition: session.spriteXPosition, totalWidth: totalWidth)
-        // A hair of slack for a sprite standing exactly on the edge.
-        let leftEdge = SpriteLayout.xOffset(xPosition: 0.05, totalWidth: totalWidth) - 0.001
-        let rightEdge = SpriteLayout.xOffset(xPosition: 0.95, totalWidth: totalWidth) + 0.001
-        let grass = leftEdge...rightEdge
+        let place = try XCTUnwrap(islandPlace(for: session))
+        let still = try XCTUnwrap(islandPlace(for: session, reduceMotion: true))
+        let grass = SpriteLayout.grass(islandSize: Self.islandSize, spriteSize: SpriteLayout.size)
 
-        let stroll = islandStroll(for: session)
-        let still = islandStroll(for: session, reduceMotion: true)
+        // A hair of slack for a sprite standing exactly on an edge.
+        let slack: CGFloat = 0.001
+        let positions = samples(of: place.stroll).map { place.position(at: $0.date) }
 
-        XCTAssertTrue(stroll.isActive)
-        XCTAssertTrue(samples(of: stroll).allSatisfy { grass.contains(home + $0.pose.xOffset) })
-        XCTAssertFalse(still.isActive)
+        XCTAssertTrue(place.stroll.isActive)
+        XCTAssertTrue(positions.allSatisfy { $0.x >= grass.x.lowerBound - slack && $0.x <= grass.x.upperBound + slack })
+        XCTAssertTrue(positions.allSatisfy { $0.y >= grass.y.lowerBound - slack && $0.y <= grass.y.upperBound + slack })
+        XCTAssertFalse(still.stroll.isActive)
     }
 
     // MARK: - Determinism
@@ -270,14 +324,14 @@ final class GrassSpriteStrollTests: XCTestCase {
 
     func testWalksVaryInLength() {
         for seed in Self.seeds {
-            let lengths = outings(in: samples(of: runningStroll(seed: seed))).map { abs($0.displacement) }
+            let lengths = outings(in: samples(of: runningStroll(seed: seed))).map(\.distance)
             let shuffles = lengths.filter { $0 < 8 }.count
             let wanders = lengths.filter { $0 >= 20 }.count
 
             XCTAssertGreaterThan(Double(shuffles) / Double(lengths.count), 0.35, seed)
             XCTAssertGreaterThan(Double(wanders) / Double(lengths.count), 0.03, seed)
             XCTAssertLessThan(Double(wanders) / Double(lengths.count), 0.25, seed)
-            XCTAssertLessThanOrEqual(lengths.max() ?? 0, 2 * GrassSpriteStroll.reach, seed)
+            XCTAssertLessThanOrEqual(lengths.max() ?? 0, 2 * hypot(GrassSpriteStroll.reach.width, GrassSpriteStroll.reach.height), seed)
         }
     }
 
@@ -320,8 +374,8 @@ final class GrassSpriteStrollTests: XCTestCase {
             for outing in turning {
                 XCTAssertEqual(outing.turns, 1, "\(seed) at \(outing.start)")
                 // It comes back less far than it went.
-                XCTAssertGreaterThan(outing.path, abs(outing.displacement), "\(seed) at \(outing.start)")
-                XCTAssertLessThan(outing.path - abs(outing.displacement), 2 * GrassSpriteStroll.overshoots.upperBound + 0.001, "\(seed) at \(outing.start)")
+                XCTAssertGreaterThan(outing.path, outing.distance, "\(seed) at \(outing.start)")
+                XCTAssertLessThan(outing.path - outing.distance, 2 * GrassSpriteStroll.overshoots.upperBound + 0.001, "\(seed) at \(outing.start)")
             }
         }
     }
@@ -355,6 +409,31 @@ final class GrassSpriteStrollTests: XCTestCase {
         }
     }
 
+    func testSpriteWalkingStraightUpOrDownKeepsTheFacingItHad() {
+        let noRoomSideways = Area(x: 0...0, y: -8...8)
+        for seed in Self.seeds {
+            let samples = samples(of: runningStroll(seed: seed, room: noRoomSideways))
+            let moves = zip(samples, samples.dropFirst()).filter { $1.pose.yOffset != $0.pose.yOffset }
+
+            XCTAssertGreaterThan(moves.count, 100, seed)
+            XCTAssertTrue(moves.allSatisfy { $1.pose.facesLeft == nil }, seed)
+        }
+    }
+
+    func testWalksSlantButStayMostlySideways() {
+        for seed in Self.seeds {
+            let samples = samples(of: runningStroll(seed: seed))
+            let steps = zip(samples, samples.dropFirst())
+                .map { (sideways: abs($1.pose.xOffset - $0.pose.xOffset), depth: abs($1.pose.yOffset - $0.pose.yOffset)) }
+                .filter { $0.sideways > 0 || $0.depth > 0 }
+            let slanted = steps.filter { $0.depth > 0 }.count
+            let steep = steps.filter { $0.depth > $0.sideways }.count
+
+            XCTAssertGreaterThan(Double(slanted) / Double(steps.count), 0.9, seed)
+            XCTAssertLessThan(Double(steep) / Double(steps.count), 0.2, seed)
+        }
+    }
+
     func testSpriteKeepsItsHeadingBrieflyAfterArrivingThenLeavesItToTheMirrorPolicy() {
         // Every slot leaves more than this between the end of its outing and its own end.
         let shortestRestInSlot = GrassSpriteStroll.slotMargin - 1
@@ -378,7 +457,7 @@ final class GrassSpriteStrollTests: XCTestCase {
             let samples = samples(of: runningStroll(seed: seed))
 
             for (previous, current) in zip(samples, samples.dropFirst())
-            where current.pose.xOffset == previous.pose.xOffset && current.pose.facesLeft == nil {
+            where standing(where: current.pose) == standing(where: previous.pose) && current.pose.facesLeft == nil {
                 XCTAssertEqual(current.pose.hop, 0, accuracy: 0.001, "\(seed) at \(current.time)")
             }
             XCTAssertEqual(samples.map(\.pose.hop).max() ?? 0, GrassSpriteStroll.hopHeight, accuracy: 0.2, seed)
@@ -408,14 +487,16 @@ final class GrassSpriteStrollTests: XCTestCase {
     private struct Outing {
         let start: TimeInterval
         var end: TimeInterval
-        /// Points covered, and where that left the sprite from where it set out.
+        /// Points covered, and how far that left the sprite from where it set out.
         var path: CGFloat = 0
-        var displacement: CGFloat = 0
+        var sideways: CGFloat = 0
+        var depth: CGFloat = 0
         var moving: TimeInterval = 0
         var stops: [TimeInterval] = []
         var turns = 0
 
         var duration: TimeInterval { end - start }
+        var distance: CGFloat { hypot(sideways, depth) }
     }
 
     private struct LookAround {
@@ -425,7 +506,7 @@ final class GrassSpriteStrollTests: XCTestCase {
 
     private func runningStroll(
         seed: String,
-        room: ClosedRange<CGFloat> = GrassSpriteStrollTests.fullRoom,
+        room: GrassSpriteStroll.Area = GrassSpriteStrollTests.fullRoom,
         reduceMotion: Bool = false
     ) -> GrassSpriteStroll {
         GrassSpriteStroll(
@@ -436,8 +517,17 @@ final class GrassSpriteStrollTests: XCTestCase {
         )
     }
 
-    private func islandStroll(for session: SessionData, reduceMotion: Bool = false) -> GrassSpriteStroll {
-        SpriteLayout.stroll(for: session, among: [session], totalWidth: Self.islandWidth, reduceMotion: reduceMotion)
+    private func islandPlace(for session: SessionData, reduceMotion: Bool = false) -> SpritePlace? {
+        SpriteLayout.places(for: [session], islandSize: Self.islandSize, panelScale: 1, reduceMotion: reduceMotion)[session.id]
+    }
+
+    private func islandStroll(for session: SessionData) throws -> GrassSpriteStroll {
+        try XCTUnwrap(islandPlace(for: session)).stroll
+    }
+
+    /// The pose of a sprite standing still where `pose` has it.
+    private func standing(where pose: Pose) -> Pose {
+        Pose(xOffset: pose.xOffset, yOffset: pose.yOffset)
     }
 
     private func samples(of stroll: GrassSpriteStroll) -> [Sample] {
@@ -451,7 +541,7 @@ final class GrassSpriteStrollTests: XCTestCase {
     private func sampleMidWalk(of stroll: GrassSpriteStroll) -> Sample? {
         let samples = samples(of: stroll)
         return zip(samples, samples.dropFirst())
-            .first { $1.pose.hop > 0.5 && $1.pose.xOffset != $0.pose.xOffset }?.1
+            .first { $1.pose.hop > 0.5 && standing(where: $1.pose) != standing(where: $0.pose) }?.1
     }
 
     /// The trips in which the sprite's position changes, joining stretches a short stop apart.
@@ -459,22 +549,27 @@ final class GrassSpriteStrollTests: XCTestCase {
         let longestStop = 1.5
         var outings: [Outing] = []
         var current: Outing?
-        var heading: CGFloat = 0
+        var heading = CGSize.zero
         var stoppedAt: TimeInterval?
 
         for (previous, sample) in zip(samples, samples.dropFirst()) {
-            let step = sample.pose.xOffset - previous.pose.xOffset
-            if step != 0 {
+            let step = CGSize(
+                width: sample.pose.xOffset - previous.pose.xOffset,
+                height: sample.pose.yOffset - previous.pose.yOffset
+            )
+            if step != .zero {
                 var outing = current ?? Outing(start: previous.time, end: sample.time)
-                if current == nil { heading = 0 }
+                if current == nil { heading = .zero }
                 if let stoppedAt {
                     outing.stops.append(previous.time - stoppedAt)
                 }
                 stoppedAt = nil
-                if heading != 0, (step < 0) != (heading < 0) { outing.turns += 1 }
+                // Heading back the way it came.
+                if step.width * heading.width + step.height * heading.height < 0 { outing.turns += 1 }
                 heading = step
-                outing.path += abs(step)
-                outing.displacement += step
+                outing.path += hypot(step.width, step.height)
+                outing.sideways += step.width
+                outing.depth += step.height
                 outing.moving += Self.sampleInterval
                 outing.end = sample.time
                 current = outing
@@ -506,7 +601,7 @@ final class GrassSpriteStrollTests: XCTestCase {
                     moved = false
                 }
                 facings.insert(facesLeft)
-                moved = moved || sample.pose.xOffset != previous.pose.xOffset
+                moved = moved || standing(where: sample.pose) != standing(where: previous.pose)
             } else if let began = start {
                 if !moved, facings.count == 2 {
                     looks.append(LookAround(start: began.time, end: sample.time))

@@ -164,6 +164,8 @@ final class SessionData: Identifiable {
 
     private static let yOffsetBase: CGFloat = -5.0
     private static let yOffsetRange: UInt = 51
+    /// Every sprite's fixed spot lies in this band of offsets from the island's bottom edge.
+    static let spriteYOffsetBounds: ClosedRange<CGFloat> = (yOffsetBase - CGFloat(yOffsetRange - 1))...yOffsetBase
 
     init(
         sessionKey: ProviderSessionKey,
