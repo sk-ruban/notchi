@@ -35,12 +35,17 @@ final class SessionStore {
     private var resolveClaudeSessionName: @Sendable (Int, String, URL?) -> String? = { processId, sessionId, directory in
         ClaudeSessionNameReader.name(forProcessId: processId, sessionId: sessionId, in: directory)
     }
+    private var resolveClaudeSessionNameBySessionId: @Sendable (String, URL?) -> String? = { sessionId, directory in
+        ClaudeSessionNameReader.name(forSessionId: sessionId, in: directory)
+    }
     private var invalidateGitPullRequestCache: @Sendable (String) -> Void = { cwd in
         GitPullRequestResolver.shared.invalidate(repositoryAt: cwd)
     }
     private var gitBranchGenerations: [ProviderSessionKey: Int] = [:]
     private var codexPermissionModeGenerations: [ProviderSessionKey: Int] = [:]
     private var claudeSessionNameGenerations: [ProviderSessionKey: Int] = [:]
+    // Sessions whose name was already looked up by session id; the scan reads every registry, so it runs once.
+    private var claudeSessionNamesLookedUpBySessionId: Set<ProviderSessionKey> = []
     private var noteClaudeAccountSession: @MainActor (URL?, String?) -> Void = { directory, configDir in
         ClaudeAccountStore.shared.noteSession(directory: directory, rawConfigDir: configDir)
     }
@@ -232,6 +237,11 @@ final class SessionStore {
                 processId: processId,
                 after: claudeSessionNameRecheckDelay
             )
+        } else if event.provider == .claude,
+                  session.claudeProcessId == nil,
+                  session.claudeSessionName == nil,
+                  claudeSessionNamesLookedUpBySessionId.insert(event.sessionKey).inserted {
+            refreshClaudeSessionNameBySessionId(for: session, sessionKey: event.sessionKey)
         }
         if let hostProcessId = session.hostProcessId,
            hostProcessId != previousHostProcessId,
@@ -441,16 +451,36 @@ final class SessionStore {
         processId: Int,
         after delay: Duration = .zero
     ) {
-        let generation = (claudeSessionNameGenerations[sessionKey] ?? 0) + 1
-        claudeSessionNameGenerations[sessionKey] = generation
         let resolve = resolveClaudeSessionName
         let sessionId = session.rawSessionId
         let configDirectory = session.claudeConfigDirectory
+        applyClaudeSessionName(for: session, sessionKey: sessionKey, after: delay) {
+            resolve(processId, sessionId, configDirectory)
+        }
+    }
+
+    private func refreshClaudeSessionNameBySessionId(for session: SessionData, sessionKey: ProviderSessionKey) {
+        let resolve = resolveClaudeSessionNameBySessionId
+        let sessionId = session.rawSessionId
+        let configDirectory = session.claudeConfigDirectory
+        applyClaudeSessionName(for: session, sessionKey: sessionKey) {
+            resolve(sessionId, configDirectory)
+        }
+    }
+
+    private func applyClaudeSessionName(
+        for session: SessionData,
+        sessionKey: ProviderSessionKey,
+        after delay: Duration = .zero,
+        lookup: @escaping @Sendable () -> String?
+    ) {
+        let generation = (claudeSessionNameGenerations[sessionKey] ?? 0) + 1
+        claudeSessionNameGenerations[sessionKey] = generation
         Task.detached(priority: .utility) {
             if delay > .zero {
                 try? await Task.sleep(for: delay)
             }
-            let name = resolve(processId, sessionId, configDirectory)
+            let name = lookup()
             await MainActor.run {
                 guard self.sessions[sessionKey] === session,
                       self.claudeSessionNameGenerations[sessionKey] == generation else { return }
@@ -487,6 +517,7 @@ final class SessionStore {
         gitBranchGenerations.removeValue(forKey: sessionKey)
         codexPermissionModeGenerations.removeValue(forKey: sessionKey)
         claudeSessionNameGenerations.removeValue(forKey: sessionKey)
+        claudeSessionNamesLookedUpBySessionId.remove(sessionKey)
         armedPullRequestInvalidations.removeValue(forKey: sessionKey)
         recomputeDisplaySessionNumbers()
         postActiveSessionCountChange()
@@ -840,6 +871,10 @@ final class SessionStore {
         resolveClaudeSessionName = resolver
     }
 
+    func setClaudeSessionNameBySessionIdResolverForTesting(_ resolver: @escaping @Sendable (String, URL?) -> String?) {
+        resolveClaudeSessionNameBySessionId = resolver
+    }
+
     func setHostBundleIdentifierResolverForTesting(_ resolver: @escaping @MainActor (pid_t) -> String?) {
         resolveHostBundleIdentifier = resolver
     }
@@ -881,6 +916,10 @@ final class SessionStore {
         resolveClaudeSessionName = { processId, sessionId, directory in
             ClaudeSessionNameReader.name(forProcessId: processId, sessionId: sessionId, in: directory)
         }
+        resolveClaudeSessionNameBySessionId = { sessionId, directory in
+            ClaudeSessionNameReader.name(forSessionId: sessionId, in: directory)
+        }
+        claudeSessionNamesLookedUpBySessionId = []
         claudeSessionNameRecheckDelay = Self.defaultClaudeSessionNameRecheckDelay
         noteClaudeAccountSession = { directory, configDir in
             ClaudeAccountStore.shared.noteSession(directory: directory, rawConfigDir: configDir)
