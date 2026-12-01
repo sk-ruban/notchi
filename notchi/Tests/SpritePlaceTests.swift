@@ -11,6 +11,7 @@ final class SpritePlaceTests: XCTestCase {
     private static let notchIsland = CGSize(width: 402, height: 150)
     private static let notchCeiling = NotchContentView.islandCeiling(panelScale: 1)
     private static let sampledTime: TimeInterval = 2 * 3600
+    private static let spacing: CGFloat = 48
     private static let sampleInterval: TimeInterval = 0.25
 
     // MARK: - Depth
@@ -88,22 +89,39 @@ final class SpritePlaceTests: XCTestCase {
     // MARK: - Spreading fixed spots
 
     func testSpreadLeavesSpritesWithRoomWhereTheyAre() {
-        XCTAssertEqual(SpriteLayout.spread([-100, -20, 60], spacing: 48, within: -144...144), [-100, -20, 60])
-        XCTAssertEqual(SpriteLayout.spread([12], spacing: 48, within: -144...144), [12])
-        XCTAssertEqual(SpriteLayout.spread([], spacing: 48, within: -144...144), [])
+        XCTAssertEqual(spreadSideBySide([-100, -20, 60]), [-100, -20, 60])
+        XCTAssertEqual(spreadSideBySide([12]), [12])
+        XCTAssertEqual(spreadSideBySide([]), [])
     }
 
     func testSpreadMovesTwoSpritesApartByTheSameAmount() {
-        XCTAssertEqual(SpriteLayout.spread([-10, 10], spacing: 48, within: -144...144), [-24, 24])
+        XCTAssertEqual(spreadSideBySide([-10, 10]), [-24, 24])
     }
 
     func testSpreadKeepsSpritesOnTheGrassAtItsEnds() {
-        XCTAssertEqual(SpriteLayout.spread([120, 130, 140], spacing: 48, within: -144...144), [48, 96, 144])
-        XCTAssertEqual(SpriteLayout.spread([-140, -130, -120], spacing: 48, within: -144...144), [-144, -96, -48])
+        XCTAssertEqual(spreadSideBySide([120, 130, 140]), [48, 96, 144])
+        XCTAssertEqual(spreadSideBySide([-140, -130, -120]), [-144, -96, -48])
     }
 
     func testSpreadSharesTheGrassEvenlyWhenSpritesCannotAllFit() {
-        XCTAssertEqual(SpriteLayout.spread([-10, 0, 5, 10, 20], spacing: 48, within: -80...80), [-80, -40, 0, 40, 80])
+        XCTAssertEqual(spreadSideBySide([-10, 0, 5, 10, 20], within: -80...80), [-80, -40, 0, 40, 80])
+    }
+
+    func testSpreadLeavesASpriteStandingWellBehindAnotherWhereItIs() {
+        let front = CGPoint(x: -10, y: -5)
+        let back = CGPoint(x: 10, y: -5 - Self.spacing)
+
+        XCTAssertEqual(SpriteLayout.spread([front, back], separation: Self.spacing, within: -144...144), [front, back])
+    }
+
+    func testSpreadMovesApartOnlyTheSpritesThatWouldOverlap() {
+        // The middle one stands far behind the other two, which are too close to each other.
+        let spots = [CGPoint(x: -10, y: -5), CGPoint(x: 0, y: -60), CGPoint(x: 10, y: -8)]
+
+        XCTAssertEqual(
+            SpriteLayout.spread(spots, separation: Self.spacing, within: -144...144),
+            [CGPoint(x: -24, y: -5), CGPoint(x: 0, y: -60), CGPoint(x: 24, y: -8)]
+        )
     }
 
     // MARK: - Zooming out
@@ -188,9 +206,7 @@ final class SpritePlaceTests: XCTestCase {
         ]
         let separation = SpriteLayout.separation(spriteSize: SpriteLayout.size)
         let grass = SpriteLayout.grass(islandSize: Self.notchIsland, ceiling: Self.notchCeiling, spriteSize: SpriteLayout.size)
-        let homes = zip(SpriteLayout.spread(fixedSpots.map(\.x), spacing: separation, within: grass.x), fixedSpots)
-            .map { CGPoint(x: $0, y: $1.y) }
-        let places = makePlaces(homes: homes)
+        let places = makePlaces(homes: SpriteLayout.spread(fixedSpots, separation: separation, within: grass.x))
 
         XCTAssertTrue(places.allSatisfy(\.stroll.isActive))
         XCTAssertGreaterThanOrEqual(closestApproach(of: places), separation - 0.01)
@@ -328,6 +344,11 @@ final class SpritePlaceTests: XCTestCase {
                 )
             )
         }
+    }
+
+    /// Spreads sprites that all stand at the same depth, so every two of them could overlap.
+    private func spreadSideBySide(_ xs: [CGFloat], within span: ClosedRange<CGFloat> = -144...144) -> [CGFloat] {
+        SpriteLayout.spread(xs.map { CGPoint(x: $0, y: -30) }, separation: Self.spacing, within: span).map(\.x)
     }
 
     private func sampleDates() -> [Date] {

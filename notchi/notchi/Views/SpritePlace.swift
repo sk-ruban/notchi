@@ -78,33 +78,47 @@ extension SpriteLayout {
         )
     }
 
-    /// Moves positions, sorted left to right, apart just far enough that neighbours stand `spacing`
-    /// apart within `span`. Sprites that can't all fit share the span evenly.
-    static func spread(_ sorted: [CGFloat], spacing: CGFloat, within span: ClosedRange<CGFloat>) -> [CGFloat] {
-        guard sorted.count > 1 else { return sorted }
-        let last = sorted.count - 1
-        let spacing = min(spacing, (span.upperBound - span.lowerBound) / CGFloat(last))
+    /// Moves fixed spots, sorted left to right, apart sideways just far enough that no two stand
+    /// closer than `separation` both sideways and in depth. Two that are that far apart in depth are
+    /// left alone: one stands behind the other, and they can walk past each other.
+    static func spread(_ spots: [CGPoint], separation: CGFloat, within span: ClosedRange<CGFloat>) -> [CGPoint] {
+        guard spots.count > 1 else { return spots }
+        let last = spots.count - 1
+        // Sprites that can't all fit share the span evenly.
+        let spacing = min(separation, (span.upperBound - span.lowerBound) / CGFloat(last))
+        func crowd(_ first: Int, _ second: Int) -> Bool {
+            abs(spots[first].y - spots[second].y) < separation
+        }
 
         // Pushing only rightwards and pushing only leftwards both make the room; halfway between
         // the two, neighbours step aside from each other instead of one giving all the way.
-        var pushedRight = sorted
-        var pushedLeft = sorted
+        var pushedRight = spots.map(\.x)
+        var pushedLeft = pushedRight
         for index in 1...last {
-            pushedRight[index] = max(pushedRight[index], pushedRight[index - 1] + spacing)
-            pushedLeft[last - index] = min(pushedLeft[last - index], pushedLeft[last - index + 1] - spacing)
+            for earlier in 0..<index where crowd(earlier, index) {
+                pushedRight[index] = max(pushedRight[index], pushedRight[earlier] + spacing)
+            }
+            let mirrored = last - index
+            for later in (mirrored + 1)...last where crowd(mirrored, later) {
+                pushedLeft[mirrored] = min(pushedLeft[mirrored], pushedLeft[later] - spacing)
+            }
         }
-        var spread = zip(pushedRight, pushedLeft).map { ($0 + $1) / 2 }
+        var xs = zip(pushedRight, pushedLeft).map { ($0 + $1) / 2 }
 
         // Whatever that left hanging over an end of the span comes back in, and moves its neighbours along.
-        spread[last] = min(spread[last], span.upperBound)
-        for index in 1...last {
-            spread[last - index] = min(spread[last - index], spread[last - index + 1] - spacing)
+        for index in xs.indices.reversed() {
+            xs[index] = min(xs[index], span.upperBound)
+            for later in xs.indices where later > index && crowd(index, later) {
+                xs[index] = min(xs[index], xs[later] - spacing)
+            }
         }
-        spread[0] = max(spread[0], span.lowerBound)
-        for index in 1...last {
-            spread[index] = max(spread[index], spread[index - 1] + spacing)
+        for index in xs.indices {
+            xs[index] = max(xs[index], span.lowerBound)
+            for earlier in 0..<index where crowd(earlier, index) {
+                xs[index] = max(xs[index], xs[earlier] + spacing)
+            }
         }
-        return spread
+        return zip(xs, spots).map { CGPoint(x: $0, y: $1.y) }
     }
 
     /// Every session's place on an island of this size, by session id.
@@ -122,14 +136,16 @@ extension SpriteLayout {
         let grass = Self.grass(islandSize: islandSize, ceiling: ceiling, spriteSize: size)
         // Sorted, so the same sessions always spread the same way.
         let sessions = sessions.sorted { ($0.spriteXPosition, $0.id) < ($1.spriteXPosition, $1.id) }
-        let homes = zip(
-            spread(
-                sessions.map { xOffset(xPosition: $0.spriteXPosition, totalWidth: islandSize.width) },
-                spacing: separation,
-                within: grass.x
-            ),
-            sessions.map { yOffset(yOffset: $0.spriteYOffset, band: grass.y) }
-        ).map { CGPoint(x: $0, y: $1) }
+        let homes = spread(
+            sessions.map {
+                CGPoint(
+                    x: xOffset(xPosition: $0.spriteXPosition, totalWidth: islandSize.width),
+                    y: yOffset(yOffset: $0.spriteYOffset, band: grass.y)
+                )
+            },
+            separation: separation,
+            within: grass.x
+        )
 
         var places: [String: SpritePlace] = [:]
         for (index, session) in sessions.enumerated() {
