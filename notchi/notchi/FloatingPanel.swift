@@ -17,8 +17,11 @@ final class FloatingPanel: NSPanel {
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = true
         level = .floating
+        // Stationary keeps it fixed on screen while a Space slides past underneath, the same as the notch
+        // panel; without it the window rode away with the old desktop and popped back on the new one.
         collectionBehavior = [
             .canJoinAllSpaces,
+            .stationary,
             .fullScreenAuxiliary,
             .ignoresCycle
         ]
