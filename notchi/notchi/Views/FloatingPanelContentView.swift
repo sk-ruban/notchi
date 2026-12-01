@@ -128,9 +128,10 @@ struct FloatingPanelContentView: View {
                 activityToggle
             }
         }
-        .overlay(alignment: .bottomTrailing) {
+        // In the corner across from the one the panel holds on to, so that corner is the one that moves.
+        .overlay(alignment: Self.alignment(of: controller.anchor.opposite)) {
             if !controller.isLocked {
-                ResizeGrip(zoom: controller.zoom) { pressZoom, offset in
+                ResizeGrip(corner: controller.anchor.opposite, zoom: controller.zoom) { pressZoom, offset in
                     controller.resize(from: pressZoom, draggedBy: offset)
                 }
                 .frame(width: ResizeGrip.size, height: ResizeGrip.size)
@@ -164,7 +165,7 @@ struct FloatingPanelContentView: View {
         // The zoom is a scale of the finished layout, because nothing else is uniform: the panel scale only
         // stretches the containers, while text, sprites and buttons step between two sizes and paddings stay put.
         .scaleEffect(controller.zoom, anchor: .topLeading)
-        // The panel resizes around its top-left corner, so the content stays pinned there
+        // The content is laid out and scaled from the top-left corner, so it stays pinned there
         // instead of drifting to the centre while the window catches up with a new size.
         // No minimum, or a panel zoomed below its natural size would be pushed back out to it.
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
@@ -211,6 +212,15 @@ struct FloatingPanelContentView: View {
         .padding(.top, NotchContentView.expandedHeaderTopPadding * panelScale)
         .contentShape(Rectangle())
         .gesture(WindowDragGesture(), isEnabled: !controller.isLocked)
+    }
+
+    private static func alignment(of corner: FloatingPanelCorner) -> Alignment {
+        switch corner {
+        case .topLeft: .topLeading
+        case .topRight: .topTrailing
+        case .bottomLeft: .bottomLeading
+        case .bottomRight: .bottomTrailing
+        }
     }
 
     private var lockButton: some View {

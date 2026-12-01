@@ -157,16 +157,6 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertFalse(defaults.bool(forKey: AppSettings.floatingPanelVisibleKey))
     }
 
-    func testResizingKeepsTheTopLeftCorner() {
-        let frame = CGRect(x: 100, y: 200, width: 440, height: 480)
-
-        let resized = FloatingPanelController.frame(keepingTopLeftOf: frame, size: CGSize(width: 440, height: 200))
-
-        XCTAssertEqual(resized.minX, 100)
-        XCTAssertEqual(resized.maxY, frame.maxY)
-        XCTAssertEqual(resized.height, 200)
-    }
-
     func testDefaultFrameSitsInTheTopRightCornerOfTheVisibleScreen() {
         let visible = CGRect(x: 0, y: 0, width: 1512, height: 944)
         let size = CGSize(width: 440, height: 480)
@@ -218,11 +208,13 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertEqual(controller.zoom, FloatingPanelController.zoomRange.upperBound)
     }
 
-    func testZoomingResizesThePanelAroundItsTopLeftCorner() throws {
+    func testZoomingAPanelAwayFromTheEdgesResizesItAroundItsTopLeftCorner() throws {
         let controller = makeController()
         controller.show()
         let panel = try XCTUnwrap(controller.panel)
+        panel.setFrameOrigin(CGPoint(x: 500, y: 300))
         let natural = panel.frame
+        XCTAssertEqual(controller.anchor, .topLeft)
 
         controller.setZoom(1.25)
 
@@ -475,6 +467,159 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertFalse(panel.ignoresMouseEvents)
     }
 
+    func testAPanelOpeningForTheFirstTimeHoldsOnToTheRightEdgeItStartsAgainst() {
+        let controller = makeController()
+
+        controller.show()
+
+        XCTAssertEqual(controller.anchor, .topRight)
+    }
+
+    func testAPanelDroppedInTheBottomRightCornerGrowsUpAndToTheLeft() throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+        let natural = panel.frame.size
+        dropInBottomRightCorner(panel)
+        let corner = CGPoint(x: panel.frame.maxX, y: panel.frame.minY)
+
+        XCTAssertEqual(controller.anchor, .bottomRight)
+
+        controller.setZoom(1.25)
+        XCTAssertEqual(CGPoint(x: panel.frame.maxX, y: panel.frame.minY), corner)
+        XCTAssertEqual(panel.frame.size, FloatingPanelController.panelSize(naturalSize: natural, zoom: 1.25))
+
+        controller.setZoom(0.8)
+        XCTAssertEqual(CGPoint(x: panel.frame.maxX, y: panel.frame.minY), corner)
+        XCTAssertEqual(panel.frame.size, FloatingPanelController.panelSize(naturalSize: natural, zoom: 0.8))
+    }
+
+    func testCollapsingToTheIslandKeepsThePanelInItsBottomRightCorner() throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+        let natural = panel.frame.size
+        dropInBottomRightCorner(panel)
+        let corner = CGPoint(x: panel.frame.maxX, y: panel.frame.minY)
+
+        controller.contentSizeDidChange(CGSize(width: natural.width, height: 167))
+        XCTAssertEqual(CGPoint(x: panel.frame.maxX, y: panel.frame.minY), corner)
+        XCTAssertEqual(panel.frame.height, 167)
+
+        controller.contentSizeDidChange(natural)
+        XCTAssertEqual(CGPoint(x: panel.frame.maxX, y: panel.frame.minY), corner)
+        XCTAssertEqual(panel.frame.size, natural)
+    }
+
+    func testPullingTheGripOutwardsGrowsAPanelHeldInTheBottomRightCorner() throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+        let natural = panel.frame.size
+        dropInBottomRightCorner(panel)
+        let corner = CGPoint(x: panel.frame.maxX, y: panel.frame.minY)
+
+        // The grip is in the top-left corner now; this is a tenth of the panel's size up and to the left.
+        controller.resize(from: 1, draggedBy: CGSize(width: natural.width * 0.1, height: natural.height * 0.1))
+
+        XCTAssertEqual(controller.zoom, 1.1, accuracy: 0.0001)
+        XCTAssertEqual(CGPoint(x: panel.frame.maxX, y: panel.frame.minY), corner)
+    }
+
+    func testAPanelSnappedToTheRightEdgeKeepsThatEdgeAndItsTop() throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+        panel.setFrameOrigin(CGPoint(x: screen.visibleFrame.maxX - panel.frame.width - 5, y: 300))
+        let topRight = CGPoint(x: panel.frame.maxX, y: panel.frame.maxY)
+
+        XCTAssertEqual(controller.anchor, .topRight)
+
+        controller.setZoom(1.2)
+
+        XCTAssertEqual(CGPoint(x: panel.frame.maxX, y: panel.frame.maxY), topRight)
+    }
+
+    func testAPanelSnappedToTheBottomEdgeKeepsThatEdgeAndItsLeft() throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+        panel.setFrameOrigin(CGPoint(x: 500, y: screen.visibleFrame.minY + 5))
+        let bottomLeft = panel.frame.origin
+
+        XCTAssertEqual(controller.anchor, .bottomLeft)
+
+        controller.setZoom(1.2)
+
+        XCTAssertEqual(panel.frame.origin, bottomLeft)
+    }
+
+    func testDraggingThePanelAwayFromTheEdgesGivesItsTopLeftAnchorBack() throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+        dropInBottomRightCorner(panel)
+        XCTAssertEqual(controller.anchor, .bottomRight)
+
+        panel.setFrameOrigin(CGPoint(x: 500, y: 300))
+        let topLeft = CGPoint(x: panel.frame.minX, y: panel.frame.maxY)
+
+        XCTAssertEqual(controller.anchor, .topLeft)
+
+        controller.setZoom(1.2)
+
+        XCTAssertEqual(CGPoint(x: panel.frame.minX, y: panel.frame.maxY), topLeft)
+    }
+
+    func testTheAnchorSurvivesARelaunchAndTheNotchSwap() throws {
+        let controller = makeController()
+        let notch = makeNotchManager()
+        let panel = try showWithoutContent(controller)
+        dropInBottomRightCorner(panel)
+        let frame = panel.frame
+
+        notch.expand()
+        notch.collapse()
+
+        XCTAssertEqual(controller.anchor, .bottomRight)
+        XCTAssertEqual(panel.frame, frame)
+        XCTAssertEqual(makeController().anchor, .bottomRight)
+    }
+
+    func testALockedPanelKeepsItsAnchor() throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+        dropInBottomRightCorner(panel)
+        let corner = CGPoint(x: panel.frame.maxX, y: panel.frame.minY)
+        controller.setLocked(true)
+
+        controller.contentSizeDidChange(CGSize(width: panel.frame.width, height: 167))
+
+        XCTAssertEqual(controller.anchor, .bottomRight)
+        XCTAssertEqual(CGPoint(x: panel.frame.maxX, y: panel.frame.minY), corner)
+    }
+
+    func testAnAnchoredResizeIsNotTakenForThePanelBeingDropped() throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+        dropInBottomRightCorner(panel)
+        let corner = CGPoint(x: panel.frame.maxX, y: panel.frame.minY)
+
+        // Wide enough to bring the left edge within reach of the screen's left edge, which would pull a dropped panel in.
+        let width = panel.frame.maxX - screen.visibleFrame.minX - 18
+        controller.contentSizeDidChange(CGSize(width: width, height: panel.frame.height))
+
+        XCTAssertEqual(panel.frame.width, width)
+        XCTAssertEqual(CGPoint(x: panel.frame.maxX, y: panel.frame.minY), corner)
+        XCTAssertEqual(controller.anchor, .bottomRight)
+    }
+
+    func testAPanelThatGrowsPastTheScreenIsBroughtBackOntoIt() throws {
+        let controller = makeController()
+        let panel = try showWithoutContent(controller)
+        panel.setFrameOrigin(CGPoint(x: 500, y: screen.visibleFrame.minY + 60))
+        XCTAssertEqual(controller.anchor, .topLeft)
+
+        controller.setZoom(1.4)
+
+        XCTAssertEqual(panel.frame.minY, screen.visibleFrame.minY)
+        XCTAssertEqual(panel.frame.minX, 500)
+    }
+
     func testOpeningTheNotchMovesThePanelOutOfTheWay() throws {
         let controller = makeController()
         let notch = makeNotchManager()
@@ -649,6 +794,14 @@ final class FloatingPanelControllerTests: XCTestCase {
         )
         controllers.append(controller)
         return controller
+    }
+
+    /// Close enough to the corner of the made-up screen for the drop to snap into it.
+    private func dropInBottomRightCorner(_ panel: NSPanel) {
+        panel.setFrameOrigin(CGPoint(
+            x: screen.visibleFrame.maxX - panel.frame.width - 5,
+            y: screen.visibleFrame.minY + 5
+        ))
     }
 
     /// Locked at 70%, with the lock button where the content would report it.

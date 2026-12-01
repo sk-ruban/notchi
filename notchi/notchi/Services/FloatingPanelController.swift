@@ -33,7 +33,8 @@ final class FloatingPanelController {
     @ObservationIgnored private let screens: @MainActor () -> [(frame: CGRect, visibleFrame: CGRect)]
     @ObservationIgnored private var fadeGeneration = 0
     @ObservationIgnored private var dragWatch: Task<Void, Never>?
-    @ObservationIgnored private var isSnapping = false
+    // True while the controller itself is moving the panel, so that is never taken for the person dropping it.
+    @ObservationIgnored private var isMovingPanel = false
     @ObservationIgnored private let mouseLocation: @MainActor () -> CGPoint
     @ObservationIgnored private let monitorsCursor: Bool
     @ObservationIgnored private var cursorMonitor: EventMonitor?
@@ -55,6 +56,9 @@ final class FloatingPanelController {
     private(set) var opacity: Double
     /// Scales the whole panel; 1 is the size the opened notch has.
     private(set) var zoom: Double
+    /// The corner that stays put when the panel changes size. A panel dropped against the right or the bottom
+    /// edge of the screen stays against it; anywhere else it keeps its top-left corner.
+    private(set) var anchor: FloatingPanelCorner
     /// Where the cursor is over the content, in the content's own coordinates, while the panel lets clicks
     /// through. A window that ignores the mouse gets no hover, so the content works its hover out from this.
     private(set) var clickThroughCursor: CGPoint?
@@ -89,6 +93,7 @@ final class FloatingPanelController {
         isLocked = defaults.bool(forKey: AppSettings.floatingPanelLockedKey)
         opacity = Self.clampedOpacity(defaults.object(forKey: AppSettings.floatingPanelOpacityKey) as? Double ?? 1)
         zoom = Self.clampedZoom(defaults.object(forKey: AppSettings.floatingPanelZoomKey) as? Double ?? 1)
+        anchor = Self.storedAnchor(in: defaults) ?? .topLeft
 
         notificationCenter.addObserver(
             forName: .notchiPanelExpansionDidChange,
@@ -170,14 +175,14 @@ final class FloatingPanelController {
         fitPanelToContent()
     }
 
-    /// The grip reports the zoom it was pressed at and how far the pointer has travelled since.
+    /// The grip reports the zoom it was pressed at and how far the pointer has pulled it outwards since.
     func resize(from pressZoom: Double, draggedBy offset: CGSize) {
         guard let naturalSize else { return }
         setZoom(Self.zoom(from: pressZoom, naturalSize: naturalSize, draggedBy: offset))
     }
 
-    /// The content reports its own size, before the zoom. The panel is fitted to it keeping the top-left corner
-    /// where the person left it, so switching to the island-only view or resizing doesn't make it jump.
+    /// The content reports its own size, before the zoom. The panel is fitted to it around its anchor,
+    /// so switching to the island-only view or resizing leaves that corner where the person put it.
     func contentSizeDidChange(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         naturalSize = size
@@ -257,10 +262,18 @@ final class FloatingPanelController {
 
     private func fitPanelToContent() {
         guard let panel, let naturalSize else { return }
-        let size = Self.panelSize(naturalSize: naturalSize, zoom: zoom)
-        let resized = Self.frame(keepingTopLeftOf: panel.frame, size: size)
+        let resized = Self.frame(
+            resizing: panel.frame,
+            to: Self.panelSize(naturalSize: naturalSize, zoom: zoom),
+            anchor: anchor,
+            within: Self.visibleFrame(for: panel.frame, among: screens())
+        )
         guard resized != panel.frame else { return }
+        // Away from the top-left anchor a resize moves the panel too, and that is not the person dropping it.
+        let wasMovingPanel = isMovingPanel
+        isMovingPanel = true
         panel.setFrame(resized, display: true)
+        isMovingPanel = wasMovingPanel
     }
 
     /// Whole points, rounded up so the scaled content is never clipped by a fraction of one.
@@ -268,8 +281,8 @@ final class FloatingPanelController {
         CGSize(width: (naturalSize.width * zoom).rounded(.up), height: (naturalSize.height * zoom).rounded(.up))
     }
 
-    /// The zoom a drag of the bottom-right grip asks for. The corner follows the pointer along the panel's
-    /// diagonal, so the shape never changes; `offset` is positive to the right and downwards.
+    /// The zoom a drag of the grip asks for. The grip's corner follows the pointer along the panel's diagonal,
+    /// so the shape never changes; `offset` is how far the pointer has pulled the corner outwards.
     static func zoom(from pressZoom: Double, naturalSize: CGSize, draggedBy offset: CGSize) -> Double {
         let width = naturalSize.width * pressZoom
         let height = naturalSize.height * pressZoom
@@ -284,8 +297,59 @@ final class FloatingPanelController {
         min(zoomRange.upperBound, max(zoomRange.lowerBound, value))
     }
 
-    static func frame(keepingTopLeftOf frame: CGRect, size: CGSize) -> CGRect {
-        CGRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height)
+    /// The frame after a change of size. The anchored corner stays where it is, and a panel the new size
+    /// would push off the screen is brought back onto it. A panel that keeps its size is left alone,
+    /// wherever it is.
+    static func frame(
+        resizing frame: CGRect,
+        to size: CGSize,
+        anchor: FloatingPanelCorner,
+        within visibleFrame: CGRect?
+    ) -> CGRect {
+        guard size != frame.size else { return frame }
+        let resized = CGRect(
+            x: anchor.isRight ? frame.maxX - size.width : frame.minX,
+            y: anchor.isBottom ? frame.minY : frame.maxY - size.height,
+            width: size.width,
+            height: size.height
+        )
+        guard let visibleFrame else { return resized }
+        return clamped(resized, to: visibleFrame)
+    }
+
+    /// Moved the least it takes to be all on screen. A panel bigger than the screen keeps its top-left
+    /// corner in sight, where its controls are.
+    static func clamped(_ frame: CGRect, to visibleFrame: CGRect) -> CGRect {
+        var origin = frame.origin
+        origin.x = frame.width >= visibleFrame.width
+            ? visibleFrame.minX
+            : min(max(frame.minX, visibleFrame.minX), visibleFrame.maxX - frame.width)
+        origin.y = frame.height >= visibleFrame.height
+            ? visibleFrame.maxY - frame.height
+            : min(max(frame.minY, visibleFrame.minY), visibleFrame.maxY - frame.height)
+        return CGRect(origin: origin, size: frame.size)
+    }
+
+    /// The corner a panel sitting at `frame` holds on to: the right and the bottom edge count when the panel
+    /// sits where a snap to that edge leaves it; otherwise it is the left and the top.
+    static func anchor(for frame: CGRect, in visibleFrame: CGRect) -> FloatingPanelCorner {
+        func isSnapped(_ edge: CGFloat, to snapped: CGFloat) -> Bool { abs(edge - snapped) < 0.5 }
+        let isLeft = isSnapped(frame.minX, to: visibleFrame.minX + screenMargin)
+        let isTop = isSnapped(frame.maxY, to: visibleFrame.maxY - screenMargin)
+        return FloatingPanelCorner(
+            isRight: !isLeft && isSnapped(frame.maxX, to: visibleFrame.maxX - screenMargin),
+            isBottom: !isTop && isSnapped(frame.minY, to: visibleFrame.minY + screenMargin)
+        )
+    }
+
+    private static func storedAnchor(in defaults: UserDefaults) -> FloatingPanelCorner? {
+        defaults.string(forKey: AppSettings.floatingPanelAnchorKey).flatMap(FloatingPanelCorner.init(rawValue:))
+    }
+
+    private func setAnchor(_ corner: FloatingPanelCorner) {
+        defaults.set(corner.rawValue, forKey: AppSettings.floatingPanelAnchorKey)
+        guard corner != anchor else { return }
+        anchor = corner
     }
 
     /// The usable area of the screen the panel is mostly on.
@@ -381,31 +445,33 @@ final class FloatingPanelController {
         }
     }
 
-    /// AppKit reports a move whenever the top-left corner changes, which a resize never does. During a drag
-    /// the button is still down and nothing announces its end, so the panel waits for the button to come up.
+    /// AppKit reports every change of the panel's top-left corner as a move. During a drag the button
+    /// is still down and nothing announces its end, so the panel waits for the button to come up.
     private func panelDidMove() {
-        guard dragWatch == nil, !isSnapping else { return }
-        guard isMouseButtonDown() else { return snapToNearbyEdges() }
+        guard dragWatch == nil, !isMovingPanel else { return }
+        guard isMouseButtonDown() else { return settleAfterDrop() }
         dragWatch = Task { [weak self] in
             while let self, self.isMouseButtonDown() {
                 try? await Task.sleep(for: .milliseconds(30))
             }
             self?.dragWatch = nil
-            self?.snapToNearbyEdges()
+            self?.settleAfterDrop()
         }
     }
 
-    private func snapToNearbyEdges() {
+    /// Where the panel is let go decides both where it settles and which corner it holds on to from then on,
+    /// so dragging it away from the edges gives it its top-left anchor back.
+    private func settleAfterDrop() {
         guard let panel, isVisible, !isSuspended, !isLocked,
               let visibleFrame = Self.visibleFrame(for: panel.frame, among: screens()) else { return }
         let snapped = Self.snappedFrame(panel.frame, in: visibleFrame)
+        setAnchor(Self.anchor(for: snapped, in: visibleFrame))
         guard snapped != panel.frame else { return }
 
-        // The settle moves the panel too, and must not be taken for another drop.
-        isSnapping = true
+        isMovingPanel = true
         guard animationDuration > 0 else {
             panel.setFrame(snapped, display: true)
-            isSnapping = false
+            isMovingPanel = false
             return
         }
         NSAnimationContext.runAnimationGroup { context in
@@ -413,7 +479,7 @@ final class FloatingPanelController {
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().setFrame(snapped, display: true)
         } completionHandler: { [weak self] in
-            MainActor.assumeIsolated { self?.isSnapping = false }
+            MainActor.assumeIsolated { self?.isMovingPanel = false }
         }
     }
 
@@ -429,9 +495,17 @@ final class FloatingPanelController {
 
         let visibleFrame = NSScreen.main?.visibleFrame ?? CGRect(origin: .zero, size: size)
         let panel = FloatingPanel(contentRect: Self.defaultFrame(size: size, in: visibleFrame))
+        // Forced, the frame comes back exactly as it was saved, so the size the content has now can be
+        // fitted around the corner the panel was holding on to and not always around its top-left one.
+        if let frameAutosaveName, panel.setFrameUsingName(frameAutosaveName, force: true) {
+            let saved = panel.frame
+            let screen = Self.visibleFrame(for: saved, among: screens())
+            adoptAnchorIfNeverSet(for: saved, in: screen)
+            panel.setFrame(Self.frame(resizing: saved, to: size, anchor: anchor, within: screen), display: false)
+        } else {
+            adoptAnchorIfNeverSet(for: panel.frame, in: visibleFrame)
+        }
         if let frameAutosaveName {
-            // A panel that can't be resized gets its saved top-left corner back and keeps the size it has now.
-            panel.setFrameUsingName(frameAutosaveName)
             panel.setFrameAutosaveName(frameAutosaveName)
         }
         panel.contentView = hostingView
@@ -445,6 +519,13 @@ final class FloatingPanelController {
 
         self.panel = panel
         return panel
+    }
+
+    /// A panel that has never been dropped has no anchor saved yet: one opening for the first time,
+    /// which starts out against the right edge, or one last moved before anchors existed.
+    private func adoptAnchorIfNeverSet(for frame: CGRect, in visibleFrame: CGRect?) {
+        guard Self.storedAnchor(in: defaults) == nil, let visibleFrame else { return }
+        setAnchor(Self.anchor(for: frame, in: visibleFrame))
     }
 
     private func applyLock(to panel: NSPanel) {

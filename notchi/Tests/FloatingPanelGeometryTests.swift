@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import XCTest
 @testable import notchi
 
@@ -121,6 +121,140 @@ final class FloatingPanelGeometryTests: XCTestCase {
         let settled = FloatingPanelController.snappedFrame(dropped(x: 1512 + 10, y: 300), in: monitor)
 
         XCTAssertEqual(settled, dropped(x: 1512 + margin, y: 300))
+    }
+
+    // MARK: - Anchor
+
+    private func resized(
+        _ frame: CGRect,
+        to size: CGSize,
+        anchor: FloatingPanelCorner,
+        within screen: CGRect? = nil
+    ) -> CGRect {
+        FloatingPanelController.frame(resizing: frame, to: size, anchor: anchor, within: screen)
+    }
+
+    func testAResizeKeepsTheAnchoredCornerWhereItIs() {
+        let frame = CGRect(x: 600, y: 200, width: 440, height: 438)
+        let bigger = CGSize(width: 550, height: 548)
+
+        let topLeft = resized(frame, to: bigger, anchor: .topLeft)
+        XCTAssertEqual(CGPoint(x: topLeft.minX, y: topLeft.maxY), CGPoint(x: frame.minX, y: frame.maxY))
+
+        let topRight = resized(frame, to: bigger, anchor: .topRight)
+        XCTAssertEqual(CGPoint(x: topRight.maxX, y: topRight.maxY), CGPoint(x: frame.maxX, y: frame.maxY))
+
+        let bottomLeft = resized(frame, to: bigger, anchor: .bottomLeft)
+        XCTAssertEqual(CGPoint(x: bottomLeft.minX, y: bottomLeft.minY), CGPoint(x: frame.minX, y: frame.minY))
+
+        let bottomRight = resized(frame, to: bigger, anchor: .bottomRight)
+        XCTAssertEqual(CGPoint(x: bottomRight.maxX, y: bottomRight.minY), CGPoint(x: frame.maxX, y: frame.minY))
+
+        for fitted in [topLeft, topRight, bottomLeft, bottomRight] {
+            XCTAssertEqual(fitted.size, bigger)
+        }
+    }
+
+    func testAPanelInTheBottomRightCornerCollapsesTowardsThatCorner() {
+        let corner = CGRect(x: 1512 - 440 - margin, y: margin, width: 440, height: 438)
+
+        let islandOnly = resized(corner, to: CGSize(width: 440, height: 167), anchor: .bottomRight, within: visible)
+
+        XCTAssertEqual(islandOnly, CGRect(x: 1512 - 440 - margin, y: margin, width: 440, height: 167))
+    }
+
+    func testAResizeThatWouldLeaveTheScreenIsBroughtBackOntoIt() {
+        let nearTheBottomRight = CGRect(x: 1000, y: 40, width: 440, height: 438)
+
+        let grown = resized(nearTheBottomRight, to: CGSize(width: 616, height: 614), anchor: .topLeft, within: visible)
+
+        XCTAssertEqual(grown, CGRect(x: 1512 - 616, y: 0, width: 616, height: 614))
+    }
+
+    func testAPanelBiggerThanTheScreenKeepsItsTopLeftCornerInSight() {
+        let frame = CGRect(x: 600, y: 200, width: 440, height: 438)
+
+        let huge = resized(frame, to: CGSize(width: 1600, height: 1000), anchor: .bottomRight, within: visible)
+
+        XCTAssertEqual(huge.minX, visible.minX)
+        XCTAssertEqual(huge.maxY, visible.maxY)
+    }
+
+    func testAPanelThatKeepsItsSizeIsLeftWhereItIsEvenPartlyOffScreen() {
+        let halfOffTheRightEdge = CGRect(x: 1512 - 220, y: 300, width: 440, height: 438)
+
+        XCTAssertEqual(
+            resized(halfOffTheRightEdge, to: halfOffTheRightEdge.size, anchor: .topLeft, within: visible),
+            halfOffTheRightEdge
+        )
+    }
+
+    func testAPanelOnNoScreenIsResizedWithoutBeingMoved() {
+        let frame = CGRect(x: -5000, y: 300, width: 440, height: 438)
+
+        let fitted = resized(frame, to: CGSize(width: 440, height: 167), anchor: .topLeft, within: nil)
+
+        XCTAssertEqual(fitted, CGRect(x: -5000, y: 571, width: 440, height: 167))
+    }
+
+    func testClampingMovesAPanelTheLeastItTakes() {
+        let inside = dropped()
+        XCTAssertEqual(FloatingPanelController.clamped(inside, to: visible), inside)
+
+        XCTAssertEqual(FloatingPanelController.clamped(dropped(x: -30, y: -20), to: visible), dropped(x: 0, y: 0))
+        XCTAssertEqual(
+            FloatingPanelController.clamped(dropped(x: 1400, y: 800), to: visible),
+            dropped(x: 1512 - 440, y: 944 - 438)
+        )
+    }
+
+    func testThePanelHoldsOnToTheRightAndBottomEdgesItIsSnappedTo() {
+        func anchor(_ frame: CGRect) -> FloatingPanelCorner {
+            FloatingPanelController.anchor(for: frame, in: visible)
+        }
+        let left = margin, right = 1512 - 440 - margin, bottom = margin, top = 944 - 438 - margin
+
+        XCTAssertEqual(anchor(dropped(x: right, y: bottom)), .bottomRight)
+        XCTAssertEqual(anchor(dropped(x: left, y: bottom)), .bottomLeft)
+        XCTAssertEqual(anchor(dropped(x: right, y: top)), .topRight)
+        XCTAssertEqual(anchor(dropped(x: left, y: top)), .topLeft)
+        XCTAssertEqual(anchor(dropped(x: right, y: 300)), .topRight, "the right edge alone")
+        XCTAssertEqual(anchor(dropped(x: 500, y: bottom)), .bottomLeft, "the bottom edge alone")
+        XCTAssertEqual(anchor(dropped()), .topLeft, "away from every edge")
+        XCTAssertEqual(anchor(dropped(x: right - 3, y: bottom + 3)), .topLeft, "near the corner, but not snapped to it")
+    }
+
+    func testWhereAPanelSettlesDecidesItsAnchor() {
+        let nearTheBottomRightCorner = dropped(x: 1512 - 440 - 9, y: 15)
+
+        let settled = snapped(nearTheBottomRightCorner)
+
+        XCTAssertEqual(FloatingPanelController.anchor(for: settled, in: visible), .bottomRight)
+        XCTAssertEqual(FloatingPanelController.anchor(for: snapped(dropped()), in: visible), .topLeft)
+    }
+
+    func testTheGripSitsAcrossFromTheAnchor() {
+        XCTAssertEqual(FloatingPanelCorner.topLeft.opposite, .bottomRight)
+        XCTAssertEqual(FloatingPanelCorner.topRight.opposite, .bottomLeft)
+        XCTAssertEqual(FloatingPanelCorner.bottomLeft.opposite, .topRight)
+        XCTAssertEqual(FloatingPanelCorner.bottomRight.opposite, .topLeft)
+        for corner in FloatingPanelCorner.allCases {
+            XCTAssertEqual(FloatingPanelCorner(isRight: corner.isRight, isBottom: corner.isBottom), corner)
+        }
+    }
+
+    func testPullingAGripAwayFromThePanelCountsAsOutwardsInEveryCorner() {
+        let start = CGPoint(x: 800, y: 500)
+        func pulled(_ corner: FloatingPanelCorner, toX x: CGFloat, y: CGFloat) -> CGSize {
+            ResizeGripView.outwardOffset(from: start, to: CGPoint(x: x, y: y), corner: corner)
+        }
+
+        // On screen y grows upwards: the bottom-right grip is pulled out to the right and down.
+        XCTAssertEqual(pulled(.bottomRight, toX: 830, y: 480), CGSize(width: 30, height: 20))
+        XCTAssertEqual(pulled(.topLeft, toX: 770, y: 520), CGSize(width: 30, height: 20))
+        XCTAssertEqual(pulled(.topRight, toX: 830, y: 520), CGSize(width: 30, height: 20))
+        XCTAssertEqual(pulled(.bottomLeft, toX: 770, y: 480), CGSize(width: 30, height: 20))
+        XCTAssertEqual(pulled(.topLeft, toX: 830, y: 480), CGSize(width: -30, height: -20), "pushed back in")
     }
 
     // MARK: - Click-through
