@@ -411,6 +411,79 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertFalse(session.lastUserPromptHasAttachments)
     }
 
+    func testSubagentStopLeavesTheWorkingParentWorkingAndProcessing() {
+        let sessionId = "subagent-stop-working-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let session = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .userPromptSubmitted,
+            status: "processing",
+            userPrompt: "explore the codebase"
+        ))
+        _ = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .preToolUse,
+            status: "running_tool",
+            tool: "Agent",
+            toolUseId: "agent-1"
+        ))
+
+        _ = store.process(makeEvent(sessionId: sessionId, event: .subagentStop, status: "waiting_for_input"))
+
+        XCTAssertEqual(session.task, .working)
+        XCTAssertTrue(session.isProcessing)
+    }
+
+    func testSubagentStopKeepsTheParentsPendingPermissionRequest() async {
+        let sessionId = "subagent-stop-permission-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let broker = HookInteractionResponseBroker.shared
+        let requestId = HookInteractionRequest.id(
+            provider: .claude,
+            rawSessionId: sessionId,
+            hookEventName: NormalizedAgentEvent.permissionRequest.rawValue,
+            toolUseId: "tool-bash"
+        )
+        let hookWaitTimeout: TimeInterval = 5
+        let session = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .permissionRequest,
+            status: "waiting_for_input",
+            tool: "Bash",
+            toolUseId: "tool-bash",
+            toolInput: ["command": AnyCodable("rm -rf build")],
+            interactionRequestId: requestId
+        ))
+        let responseTask = Task.detached {
+            HookInteractionResponseBroker.shared.waitForResponse(requestId: requestId, timeout: hookWaitTimeout)
+        }
+        let responseWaiterRegistered = await waitUntil(timeout: 1) {
+            broker.isWaitingForResponse(requestId: requestId)
+        }
+        XCTAssertTrue(responseWaiterRegistered, "precondition: the hook is waiting for an answer")
+
+        // A parallel subagent finishing must not dismiss another agent's permission card.
+        _ = store.process(makeEvent(sessionId: sessionId, event: .subagentStop, status: "waiting_for_input"))
+        let stillWaiting = broker.isWaitingForResponse(requestId: requestId)
+        broker.abandonWait(requestId: requestId)
+        _ = await responseTask.value
+
+        XCTAssertEqual(session.task, .waiting)
+        XCTAssertEqual(session.pendingQuestions.count, 1)
+        XCTAssertTrue(stillWaiting)
+    }
+
+    func testSubagentStopWakesASleepingParentToIdle() {
+        let sessionId = "subagent-stop-sleeping-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let session = store.process(makeEvent(sessionId: sessionId, event: .stop, status: "waiting_for_input"))
+        session.updateTask(.sleeping)
+
+        _ = store.process(makeEvent(sessionId: sessionId, event: .subagentStop, status: "waiting_for_input"))
+
+        XCTAssertEqual(session.task, .idle)
+    }
+
     func testHarnessInjectedPromptsKeepThePreviousUserPrompt() {
         let store = SessionStore.shared
         let sessionId = "injected-prompt-\(UUID().uuidString)"
