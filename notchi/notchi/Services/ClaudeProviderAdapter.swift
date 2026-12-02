@@ -54,7 +54,11 @@ struct ClaudeProviderAdapter: AgentProviderAdapter {
             interactive: envelope.interactive,
             claudeProcessId: envelope.claudeProcessId,
             claudeConfigDir: envelope.claudeConfigDir,
-            interactionRequestId: HookInteractionRequest.id(for: envelope)
+            interactionRequestId: HookInteractionRequest.id(for: envelope),
+            agentId: envelope.agentId,
+            agentType: envelope.agentType,
+            spawnedAgentId: envelope.spawnedAgentId,
+            runningSubagents: envelope.runningSubagents
         )
     }
 }

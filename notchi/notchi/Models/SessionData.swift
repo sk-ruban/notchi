@@ -54,6 +54,14 @@ final class SessionData: Identifiable {
     private(set) var gitPullRequest: GitPullRequest?
     private(set) var pendingQuestions: [PendingQuestion] = []
     private(set) var pendingQuestionResponseContext: PendingQuestionResponseContext?
+    /// The subagent whose card is pending; nil when the card is the session's own.
+    private(set) var pendingQuestionAgentId: String?
+    private(set) var subagents: [String: Subagent] = [:]
+    private var pendingSubagentSpawns: [PendingSubagentSpawn] = []
+    /// Descriptions from Agent results that arrived before their subagent's start event.
+    private var subagentDescriptionsById: [String: String] = [:]
+    /// Hooks run as separate processes, so a finished subagent's last tool event can land after its stop.
+    private var finishedSubagentIds: Set<String> = []
     private(set) var currentSpinnerVerb: String
     private(set) var claudeProcessId: Int?
     /// Raw `CLAUDE_CONFIG_DIR` the session ran with; nil for the default Claude account.
@@ -74,6 +82,8 @@ final class SessionData: Identifiable {
     private var sleepTimer: Task<Void, Never>?
 
     private static let maxEvents = 20
+    // Devin's subagent calls never report a start, so only Stop would otherwise drain them.
+    private static let maxPendingSubagentSpawns = 32
     private static let storedPromptMaxLength = 2000
     private static let maxAssistantMessages = 10
     private static let sleepDelay: Duration = .seconds(300)
@@ -275,12 +285,18 @@ final class SessionData: Identifiable {
         lastActivity = Date()
     }
 
+    private nonisolated static let taskNotificationMarker = "<task-notification>"
     private nonisolated static let harnessInjectedPromptMarkers = [
-        "<task-notification>",
+        taskNotificationMarker,
         "<system-reminder>",
         "[SYSTEM NOTIFICATION",
         "<agent-message",
     ]
+
+    /// Claude's wake-up when background work, like a subagent, finishes.
+    nonisolated static func isTaskNotificationPrompt(_ prompt: String?) -> Bool {
+        prompt?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(taskNotificationMarker) == true
+    }
 
     nonisolated static func isHarnessInjectedPrompt(_ prompt: String?) -> Bool {
         guard let trimmed = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
@@ -469,19 +485,32 @@ final class SessionData: Identifiable {
 
     func setPendingQuestions(
         _ questions: [PendingQuestion],
-        responseContext: PendingQuestionResponseContext? = nil
+        responseContext: PendingQuestionResponseContext? = nil,
+        agentId: String? = nil
     ) {
         pendingQuestions = questions
         pendingQuestionResponseContext = responseContext
+        pendingQuestionAgentId = agentId
         lastActivity = Date()
     }
 
     func clearPendingQuestions() {
         pendingQuestions = []
         pendingQuestionResponseContext = nil
+        pendingQuestionAgentId = nil
     }
 
-    func recordPreToolUse(tool: String?, toolInput: [String: Any]?, toolUseId: String?) {
+    /// The subagent whose card is pending, while it's still tracked; a card left by a vanished one counts as the session's own.
+    var pendingQuestionLiveAgentId: String? {
+        pendingQuestionAgentId.flatMap { subagents[$0] == nil ? nil : $0 }
+    }
+
+    /// True while a card is pending that belongs to an agent other than `agentId` (nil: the session's own).
+    func hasPendingQuestion(fromAgentOtherThan agentId: String?) -> Bool {
+        !pendingQuestions.isEmpty && pendingQuestionLiveAgentId != agentId
+    }
+
+    func recordPreToolUse(tool: String?, toolInput: [String: Any]?, toolUseId: String?, agentLabel: String? = nil) {
         let description = SessionEvent.deriveDescription(tool: tool, toolInput: toolInput)
         let event = SessionEvent(
             timestamp: Date(),
@@ -489,7 +518,8 @@ final class SessionData: Identifiable {
             tool: tool,
             status: .running,
             toolUseId: toolUseId,
-            description: description
+            description: description,
+            agentLabel: agentLabel
         )
         recentEvents.append(event)
         trimEvents()
@@ -515,6 +545,88 @@ final class SessionData: Identifiable {
         lastActivity = Date()
     }
 
+    var activeSubagents: [Subagent] {
+        subagents.values.sorted { $0.startedAt < $1.startedAt }
+    }
+
+    func recordSubagentSpawn(toolUseId: String?, type: String?, description: String?) {
+        pendingSubagentSpawns.append(PendingSubagentSpawn(toolUseId: toolUseId, type: type, description: description))
+        if pendingSubagentSpawns.count > Self.maxPendingSubagentSpawns {
+            pendingSubagentSpawns.removeFirst()
+        }
+    }
+
+    /// Links a parent's Agent call to the subagent its result names, fixing a label matched by order.
+    func linkSubagentSpawn(toolUseId: String?, agentId: String, type: String?, description: String?) {
+        if let toolUseId {
+            pendingSubagentSpawns.removeAll { $0.toolUseId == toolUseId }
+        }
+        guard subagents[agentId] != nil else {
+            // The result can beat the start event; a foreground agent's result lands after it ended and is cleared on Stop.
+            subagentDescriptionsById[agentId] = description
+            return
+        }
+        if let description { subagents[agentId]?.description = description }
+        if let type { subagents[agentId]?.type = type }
+    }
+
+    func startSubagent(id: String, type: String?) {
+        guard subagents[id] == nil, !finishedSubagentIds.contains(id) else { return }
+        let description = subagentDescriptionsById.removeValue(forKey: id) ?? takePendingSubagentSpawn(type: type)?.description
+        subagents[id] = Subagent(id: id, type: type, description: description, task: .working, startedAt: Date())
+        lastActivity = Date()
+    }
+
+    func updateSubagentTask(id: String, type: String?, task: NotchiTask) {
+        startSubagent(id: id, type: type)
+        subagents[id]?.task = task
+        lastActivity = Date()
+    }
+
+    func finishSubagent(id: String) {
+        subagents.removeValue(forKey: id)
+        subagentDescriptionsById.removeValue(forKey: id)
+        finishedSubagentIds.insert(id)
+    }
+
+    /// Keeps only the subagents the provider still reports running, adding any notchi never saw start.
+    func reconcileSubagents(running: [RunningSubagent]) {
+        let runningIds = Set(running.map(\.id))
+        subagents = subagents.filter { runningIds.contains($0.key) }
+        finishedSubagentIds.subtract(runningIds)
+        for reported in running {
+            if subagents[reported.id] == nil {
+                subagents[reported.id] = Subagent(
+                    id: reported.id,
+                    type: reported.agentType,
+                    description: reported.description,
+                    task: .working,
+                    startedAt: Date()
+                )
+            } else if subagents[reported.id]?.description == nil {
+                subagents[reported.id]?.description = reported.description
+            }
+        }
+    }
+
+    /// Spawns still unmatched when the parent stops never started a subagent.
+    func clearSubagentSpawns() {
+        pendingSubagentSpawns = []
+        subagentDescriptionsById = [:]
+    }
+
+    func clearSubagents() {
+        subagents = [:]
+        finishedSubagentIds = []
+        clearSubagentSpawns()
+    }
+
+    /// Takes the oldest spawn of the same type; parallel spawns of one type start in call order.
+    private func takePendingSubagentSpawn(type: String?) -> PendingSubagentSpawn? {
+        guard let index = pendingSubagentSpawns.firstIndex(where: { $0.type == type }) else { return nil }
+        return pendingSubagentSpawns.remove(at: index)
+    }
+
     func recordAssistantMessages(_ messages: [AssistantMessage]) {
         recentAssistantMessages.append(contentsOf: messages)
         while recentAssistantMessages.count > Self.maxAssistantMessages {
@@ -537,6 +649,8 @@ final class SessionData: Identifiable {
             try? await Task.sleep(for: Self.sleepDelay)
             guard !Task.isCancelled else { return }
             updateTask(.sleeping)
+            // Five quiet minutes means no subagent is still reporting in either.
+            clearSubagents()
         }
     }
 

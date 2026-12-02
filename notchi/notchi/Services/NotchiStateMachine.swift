@@ -198,7 +198,7 @@ final class NotchiStateMachine {
             stopTrackingSession(event.sessionKey)
             return
 
-        case .subagentStop:
+        case .subagentStarted, .subagentStop:
             // Not a "done" moment: the parent turn carries on, and its own Stop plays the sound.
             break
 
@@ -337,6 +337,8 @@ final class NotchiStateMachine {
         if result.interrupted && session.task == .working {
             session.updateTask(.idle)
             session.updateProcessingState(isProcessing: false)
+            // An interrupt may have stopped them without a SubagentStop; live ones reappear on their next event.
+            session.clearSubagents()
         } else if session.task == .waiting,
                   session.pendingQuestions.isEmpty,
                   Date().timeIntervalSince(session.lastActivity) > Self.waitingClearGuard {
