@@ -508,6 +508,17 @@ final class NotchContentViewTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(NotchContentView.expandedHeaderRowHeight, PanelHeaderButton.baseSize)
     }
 
+    // The buttons' row is 36pt tall and grows with the panel; sprites keep 4pt under it.
+    func testIslandCeilingSitsUnderTheHeaderButtons() {
+        XCTAssertEqual(NotchContentView.islandCeiling(notchHeight: 32, panelScale: 1), 40)
+        XCTAssertEqual(NotchContentView.islandCeiling(notchHeight: 32, panelScale: 1.25), 49)
+        XCTAssertEqual(NotchContentView.islandCeiling(notchHeight: 24, panelScale: 1), 40)
+    }
+
+    func testIslandCeilingSitsUnderANotchTallerThanTheButtons() {
+        XCTAssertEqual(NotchContentView.islandCeiling(notchHeight: 38, panelScale: 1), 42)
+    }
+
     func testPanelSizeAtStandardScaleMatchesLegacyFixedSize() {
         let size = NotchConstants.panelSize(scale: 1)
 

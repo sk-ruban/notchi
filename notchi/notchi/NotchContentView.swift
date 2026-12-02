@@ -47,6 +47,7 @@ struct NotchContentView: View {
         let repeatsAnimation: Bool
         let scale: CGFloat
         let xOffset: CGFloat
+        let hueRotation: Angle?
 
         init(
             state: NotchiState,
@@ -54,7 +55,8 @@ struct NotchContentView: View {
             startedAt: Date = SpriteAnimationPhase.sharedLoopAnchor,
             repeatsAnimation: Bool = true,
             scale: CGFloat = 1,
-            xOffset: CGFloat = 0
+            xOffset: CGFloat = 0,
+            hueRotation: Angle? = nil
         ) {
             self.state = state
             self.mirrorSeed = mirrorSeed
@@ -62,6 +64,7 @@ struct NotchContentView: View {
             self.repeatsAnimation = repeatsAnimation
             self.scale = scale
             self.xOffset = xOffset
+            self.hueRotation = hueRotation
         }
     }
 
@@ -129,7 +132,12 @@ struct NotchContentView: View {
     private func spriteContent(for content: NotchSlotContent, side: NotchSide) -> HeaderSpriteContent? {
         let excluded = (side == .left ? rightContent : leftContent).spriteProvider
         if let session = sessionForSprite(content, excluding: excluded) {
-            return HeaderSpriteContent(state: session.state, mirrorSeed: session.id)
+            let appearance = SessionAppearance(session: session)
+            return HeaderSpriteContent(
+                state: appearance.spriteState(for: session),
+                mirrorSeed: session.id,
+                hueRotation: appearance.spriteHueRotation(for: session)
+            )
         }
         if let launchWave,
            contentAcceptsSprite(content, spriteFamily: launchWave.state.spriteFamily, excluding: excluded) {
@@ -409,6 +417,16 @@ struct NotchContentView: View {
         PanelHeaderButton.baseSize + expandedHeaderTopPadding
     }
 
+    /// The gap sprites keep under the header buttons. It also takes the point and a half that a working
+    /// sprite bobs.
+    static let islandCeilingMargin: CGFloat = 4
+
+    /// How far down from its top edge the island is covered: by the notch, or by the header buttons where
+    /// their row reaches lower than the notch.
+    static func islandCeiling(notchHeight: CGFloat, panelScale: CGFloat) -> CGFloat {
+        max(notchHeight, expandedHeaderRowHeight * panelScale) + islandCeilingMargin
+    }
+
     static func expandedPanelHeight(mode: ExpandedPanelMode, notchHeight: CGFloat) -> CGFloat {
         mode == .islandOnly
             ? islandOnlyPanelHeight
@@ -419,6 +437,10 @@ struct NotchContentView: View {
 
     private var expandedPanelHeight: CGFloat {
         Self.expandedPanelHeight(mode: panelMode, notchHeight: notchSize.height)
+    }
+
+    private var islandCeiling: CGFloat {
+        Self.islandCeiling(notchHeight: notchSize.height, panelScale: panelScale)
     }
 
     private static let islandBadgeLeadingInset: CGFloat = 30
@@ -452,6 +474,7 @@ struct NotchContentView: View {
                         isHandoffCollapsing: spriteHandoff?.direction == .collapsing
                     )
                     .environment(\.panelScale, panelScale)
+                    .environment(\.islandCeiling, islandCeiling)
                     .frame(height: grassHeight, alignment: .bottom)
                     .opacity(shouldShowGrassIsland ? 1 : 0)
                     .animation(grassIslandOpacityAnimation, value: shouldShowGrassIsland)
@@ -471,6 +494,7 @@ struct NotchContentView: View {
                     }
                 )
                 .environment(\.panelScale, panelScale)
+                .environment(\.islandCeiling, islandCeiling)
                 .frame(height: grassHeight, alignment: .bottom)
             }
         }
@@ -796,6 +820,7 @@ struct NotchContentView: View {
                 animationStartDate: content.startedAt,
                 repeatsAnimation: content.repeatsAnimation
             )
+            .modifier(SpriteHueRotation(angle: content.hueRotation))
             .scaleEffect(collapsedHeaderSpriteScale * content.scale, anchor: .bottom)
             .offset(x: content.xOffset)
             .offset(x: spriteOffsetX(side: side), y: collapsedHeaderSpriteOffsetY)
