@@ -19,17 +19,50 @@ final class SessionColorStoreTests: XCTestCase {
         super.tearDown()
     }
 
-    func testNamedSessionIsKeyedByItsClaudeSessionName() {
+    func testPickIsSavedUnderTheConversationAndItsName() {
         let session = SessionData(sessionId: "named", provider: .claude, cwd: "/tmp/project")
         session.updateClaudeSessionName("billing-fix")
+        let unnamed = SessionData(sessionId: "unnamed", provider: .claude, cwd: "/tmp/project")
 
-        XCTAssertEqual(SessionColorStore.key(for: session), "name:billing-fix")
+        XCTAssertEqual(SessionLookKey.picks(for: session), ["id:named", "name:billing-fix"])
+        XCTAssertEqual(SessionLookKey.picks(for: unnamed), ["id:unnamed"])
     }
 
-    func testUnnamedSessionIsKeyedByItsDirectory() {
-        let session = SessionData(sessionId: "unnamed", provider: .claude, cwd: "/tmp/project")
+    // Each conversation in a folder has its own look, so a pick for one must not repaint the others.
+    func testPickedColorStaysWithItsConversation() {
+        let store = SessionColorStore(defaults: defaults)
+        let picked = SessionData(sessionId: "picked", provider: .claude, cwd: "/tmp/project")
+        let neighbor = SessionData(sessionId: "neighbor", provider: .claude, cwd: "/tmp/project")
 
-        XCTAssertEqual(SessionColorStore.key(for: session), "dir:/tmp/project")
+        store.setColor(.teal, for: picked)
+
+        XCTAssertEqual(store.color(for: picked), .teal)
+        XCTAssertNil(store.color(for: neighbor))
+    }
+
+    func testPickedColorSurvivesARename() {
+        let session = SessionData(sessionId: "renamed", provider: .claude, cwd: "/tmp/project")
+        SessionColorStore(defaults: defaults).setColor(.pink, for: session)
+
+        session.updateClaudeSessionName("billing-fix")
+
+        XCTAssertEqual(SessionColorStore(defaults: defaults).color(for: session), .pink)
+    }
+
+    // Picks used to be saved by folder when the session had no name; those still apply until cleared.
+    func testColorPickedForAFolderBeforeStillAppliesToItsUnnamedSessions() {
+        defaults.set(["dir:/tmp/project": "green"], forKey: SessionColorStore.defaultsKey)
+        let store = SessionColorStore(defaults: defaults)
+        let unnamed = SessionData(sessionId: "unnamed", provider: .claude, cwd: "/tmp/project")
+        let named = SessionData(sessionId: "named", provider: .claude, cwd: "/tmp/project")
+        named.updateClaudeSessionName("billing-fix")
+
+        XCTAssertEqual(store.color(for: unnamed), .green)
+        XCTAssertNil(store.color(for: named))
+
+        store.setColor(nil, for: unnamed)
+
+        XCTAssertNil(SessionColorStore(defaults: defaults).color(for: unnamed))
     }
 
     func testSessionHasNoColorUntilOneIsPicked() {
@@ -69,12 +102,17 @@ final class SessionColorStoreTests: XCTestCase {
     }
 
     // The base hues were measured from the sprite sheets, so a color close to a family's own barely moves it.
-    func testPickingAFamilysOwnColorBarelyRotatesIt() {
-        XCTAssertLessThan(abs(ClaudeAccountColor.orange.spriteHueRotation(from: .claude).degrees), 15)
-        XCTAssertLessThan(abs(ClaudeAccountColor.blue.spriteHueRotation(from: .codex).degrees), 15)
+    func testPickingAFamilysOwnColorBarelyRotatesIt() throws {
+        XCTAssertLessThan(abs(try XCTUnwrap(ClaudeAccountColor.orange.spriteHueRotation(from: .claude)).degrees), 15)
+        XCTAssertLessThan(abs(try XCTUnwrap(ClaudeAccountColor.blue.spriteHueRotation(from: .codex)).degrees), 15)
     }
 
-    func testPickingADifferentColorRotatesTheSprite() {
-        XCTAssertGreaterThan(abs(ClaudeAccountColor.blue.spriteHueRotation(from: .claude).degrees), 90)
+    func testPickingADifferentColorRotatesTheSprite() throws {
+        XCTAssertGreaterThan(abs(try XCTUnwrap(ClaudeAccountColor.blue.spriteHueRotation(from: .claude)).degrees), 90)
+    }
+
+    func testWhiteAndBlackCatsAreNeverTinted() {
+        XCTAssertNil(ClaudeAccountColor.blue.spriteHueRotation(from: .catWhite))
+        XCTAssertNil(ClaudeAccountColor.blue.spriteHueRotation(from: .catBlack))
     }
 }

@@ -66,6 +66,9 @@ final class SessionData: Identifiable {
     private(set) var hostBundleIdentifier: String?
     private(set) var codexTitle: String?
     private(set) var claudeSessionName: String?
+    /// Whether `claudeSessionName` has been read from disk yet. It is read just after the session shows up,
+    /// and until then a named conversation can't be told from an unnamed one, see `SessionLookStore`.
+    private(set) var hasReadClaudeSessionName = false
     private(set) var codexTranscriptPath: String?
     private(set) var codexArchived: Bool = false
     private(set) var hasResolvedCodexThread: Bool = false
@@ -411,9 +414,12 @@ final class SessionData: Identifiable {
         hostBundleIdentifier = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 }
     }
 
+    /// Called with what was read from disk, nil when the session has no name.
     func updateClaudeSessionName(_ name: String?) {
         let name = name.map { $0.truncatedForPrompt() }.flatMap { $0.isEmpty ? nil : $0 }
-        guard provider == .claude, name != claudeSessionName else { return }
+        guard provider == .claude else { return }
+        if !hasReadClaudeSessionName { hasReadClaudeSessionName = true }
+        guard name != claudeSessionName else { return }
         claudeSessionName = name
     }
 

@@ -35,6 +35,30 @@ final class SessionPetStoreTests: XCTestCase {
         XCTAssertEqual(SessionPetStore(defaults: defaults).pet(for: restarted), .frog)
     }
 
+    func testPickedPetStaysWithItsConversationThroughARename() {
+        let store = SessionPetStore(defaults: defaults)
+        let picked = SessionData(sessionId: "picked", provider: .claude, cwd: "/tmp/project")
+        let neighbor = SessionData(sessionId: "neighbor", provider: .claude, cwd: "/tmp/project")
+        store.setPet(.ghost, for: picked)
+
+        picked.updateClaudeSessionName("billing-fix")
+
+        XCTAssertEqual(SessionPetStore(defaults: defaults).pet(for: picked), .ghost)
+        XCTAssertNil(store.pet(for: neighbor))
+    }
+
+    func testPetPickedForAFolderBeforeStillAppliesToItsUnnamedSessions() {
+        defaults.set(["dir:/tmp/project": "frog"], forKey: SessionPetStore.defaultsKey)
+        let store = SessionPetStore(defaults: defaults)
+        let unnamed = SessionData(sessionId: "unnamed", provider: .claude, cwd: "/tmp/project")
+
+        XCTAssertEqual(store.pet(for: unnamed), .frog)
+
+        store.setPet(nil, for: unnamed)
+
+        XCTAssertNil(SessionPetStore(defaults: defaults).pet(for: unnamed))
+    }
+
     func testPickingDefaultClearsThePet() {
         let store = SessionPetStore(defaults: defaults)
         let session = SessionData(sessionId: "cleared", provider: .claude, cwd: "/tmp/project")
@@ -59,7 +83,9 @@ final class SessionPetStoreTests: XCTestCase {
         let claude = SessionData(sessionId: "claude", provider: .claude, cwd: "/tmp/project")
         let codex = SessionData(sessionId: "codex", provider: .codex, cwd: "/tmp/project")
         store.setPet(.own, for: claude)
+        store.setPet(.own, for: codex)
 
+        XCTAssertEqual(store.pet(for: claude)?.spriteFamily(for: claude.provider), .claude)
         XCTAssertEqual(store.pet(for: codex)?.spriteFamily(for: codex.provider), .codex)
     }
 

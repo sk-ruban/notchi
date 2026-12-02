@@ -3,9 +3,9 @@ import Observation
 import SwiftUI
 
 /// The color someone picks for a session, so its sprite and row stay recognizable when several run at once.
-/// Colors are keyed by the Claude Code session name when there is one (`/rename`, `claude -n`), so a named
-/// session keeps its color across restarts; unnamed sessions fall back to their working directory.
-/// A session nobody picked a color for gets a random one from that same key, see `SessionAppearance`.
+/// A pick follows the conversation like its random look (see `SessionLookKey`): it stays through a rename and
+/// a restart, and a named conversation reopened under a new id gets it back. A session nobody picked a color
+/// for keeps its random one, see `SessionAppearance`.
 @MainActor
 @Observable
 final class SessionColorStore {
@@ -25,30 +25,29 @@ final class SessionColorStore {
     }
 
     func color(for session: SessionData) -> ClaudeAccountColor? {
-        colors[Self.key(for: session)]
+        SessionLookKey.pickLookup(for: session).lazy.compactMap { self.colors[$0] }.first
     }
 
+    /// Picking "Default" (nil) also clears an older pick the session would still find by folder.
     func setColor(_ color: ClaudeAccountColor?, for session: SessionData) {
-        colors[Self.key(for: session)] = color
-        defaults.set(colors.mapValues(\.rawValue), forKey: Self.defaultsKey)
-    }
-
-    static func key(for session: SessionData) -> String {
-        if let name = session.claudeSessionName {
-            return "name:\(name)"
+        let keys = color == nil ? SessionLookKey.pickLookup(for: session) : SessionLookKey.picks(for: session)
+        for key in keys {
+            colors[key] = color
         }
-        return "dir:\(session.cwd)"
+        defaults.set(colors.mapValues(\.rawValue), forKey: Self.defaultsKey)
     }
 }
 
 extension NotchiSpriteFamily {
-    /// The hue each family's sprite sheets are drawn in, measured from their saturated pixels.
-    var baseHueDegrees: Double {
+    /// The hue each family's sprite sheets are drawn in, measured from their saturated pixels. The cat's white
+    /// and black coats have none: they are drawn in fixed colors and never tinted.
+    var baseHueDegrees: Double? {
         switch self {
         case .claude: 19
         case .codex: 218
         case .devin: 33
         case .cat: 28
+        case .catWhite, .catBlack: nil
         case .frog: 108
         case .ghost: 262
         case .octopus: 344
@@ -62,8 +61,9 @@ extension ClaudeAccountColor {
     }
 
     /// Rotating only the hue keeps the sprite's shading, outline and eyes, which a color multiply would darken.
-    func spriteHueRotation(from family: NotchiSpriteFamily) -> Angle {
-        .degrees(hueDegrees - family.baseHueDegrees)
+    /// Nil for a family drawn in fixed colors, which is never tinted.
+    func spriteHueRotation(from family: NotchiSpriteFamily) -> Angle? {
+        family.baseHueDegrees.map { .degrees(hueDegrees - $0) }
     }
 }
 

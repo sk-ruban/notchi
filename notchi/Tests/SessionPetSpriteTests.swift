@@ -5,7 +5,9 @@ import XCTest
 
 @MainActor
 final class SessionPetSpriteTests: XCTestCase {
-    private let creatures: [NotchiSpriteFamily] = [.cat, .frog, .ghost, .octopus]
+    private let creatures: [NotchiSpriteFamily] = [.cat, .catWhite, .catBlack, .frog, .ghost, .octopus]
+    /// The families a session color tints. The cat's white and black coats are drawn in fixed colors.
+    private let tinted: [NotchiSpriteFamily] = [.cat, .frog, .ghost, .octopus]
     private let drawnTasks: [NotchiTask] = [.idle, .working, .waiting, .sleeping]
 
     override func setUp() {
@@ -75,7 +77,7 @@ final class SessionPetSpriteTests: XCTestCase {
 
     // Tints rotate from `baseHueDegrees`, so it has to stay the hue the sheets are really drawn in.
     func testBaseHueMatchesTheDrawnSheets() throws {
-        for family in creatures {
+        for family in tinted {
             let sheet = try SheetPixels(named: "\(family.rawValue)_idle_neutral")
             var hues: [Double] = []
 
@@ -96,15 +98,37 @@ final class SessionPetSpriteTests: XCTestCase {
             }
 
             let median = try XCTUnwrap(hues.sorted().dropFirst(hues.count / 2).first, "\(family)")
-            XCTAssertEqual(median, family.baseHueDegrees, accuracy: 2, "\(family)")
+            XCTAssertEqual(median, try XCTUnwrap(family.baseHueDegrees, "\(family)"), accuracy: 2, "\(family)")
         }
     }
 
-    func testAColorCloseToACreaturesOwnBarelyRotatesIt() {
-        XCTAssertLessThan(abs(ClaudeAccountColor.orange.spriteHueRotation(from: .cat).degrees), 25)
-        XCTAssertLessThan(abs(ClaudeAccountColor.green.spriteHueRotation(from: .frog).degrees), 25)
-        XCTAssertLessThan(abs(ClaudeAccountColor.purple.spriteHueRotation(from: .ghost).degrees), 25)
-        XCTAssertLessThan(abs(ClaudeAccountColor.pink.spriteHueRotation(from: .octopus).degrees), 25)
+    func testAColorCloseToACreaturesOwnBarelyRotatesIt() throws {
+        XCTAssertLessThan(abs(try XCTUnwrap(ClaudeAccountColor.orange.spriteHueRotation(from: .cat)).degrees), 25)
+        XCTAssertLessThan(abs(try XCTUnwrap(ClaudeAccountColor.green.spriteHueRotation(from: .frog)).degrees), 25)
+        XCTAssertLessThan(abs(try XCTUnwrap(ClaudeAccountColor.purple.spriteHueRotation(from: .ghost)).degrees), 25)
+        XCTAssertLessThan(abs(try XCTUnwrap(ClaudeAccountColor.pink.spriteHueRotation(from: .octopus)).degrees), 25)
+    }
+
+    func testWhiteAndBlackCatsAreNeverTinted() {
+        for color in ClaudeAccountColor.allCases {
+            XCTAssertNil(color.spriteHueRotation(from: .catWhite), "\(color)")
+            XCTAssertNil(color.spriteHueRotation(from: .catBlack), "\(color)")
+        }
+    }
+
+    func testWhiteAndBlackCatsAreTheOrangeCatsShapeInOtherColors() throws {
+        for task in drawnTasks {
+            let orange = try SheetPixels(named: "cat_\(task.rawValue)_neutral")
+            for coat in ["catWhite", "catBlack"] {
+                let sheet = try SheetPixels(named: "\(coat)_\(task.rawValue)_neutral")
+                XCTAssertEqual(sheet.width, orange.width)
+                XCTAssertEqual(sheet.height, orange.height)
+                let sameShape = (0..<orange.width).allSatisfy { x in
+                    (0..<orange.height).allSatisfy { y in (sheet.rgba(x: x, y: y).alpha > 0) == (orange.rgba(x: x, y: y).alpha > 0) }
+                }
+                XCTAssertTrue(sameShape, "\(coat) \(task)")
+            }
+        }
     }
 }
 

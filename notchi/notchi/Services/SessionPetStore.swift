@@ -2,7 +2,7 @@ import Observation
 import SwiftUI
 
 /// The pet someone picks for a session in place of its random one. Picks are keyed like session colors, so
-/// they follow a named session across restarts.
+/// they follow the conversation through a rename, a restart and, when it's named, a new session id.
 @MainActor
 @Observable
 final class SessionPetStore {
@@ -22,16 +22,21 @@ final class SessionPetStore {
     }
 
     func pet(for session: SessionData) -> SessionPet? {
-        pets[SessionColorStore.key(for: session)]
+        SessionLookKey.pickLookup(for: session).lazy.compactMap { self.pets[$0] }.first
     }
 
+    /// Picking "Default" (nil) also clears an older pick the session would still find by folder.
     func setPet(_ pet: SessionPet?, for session: SessionData) {
-        pets[SessionColorStore.key(for: session)] = pet
+        let keys = pet == nil ? SessionLookKey.pickLookup(for: session) : SessionLookKey.picks(for: session)
+        for key in keys {
+            pets[key] = pet
+        }
         defaults.set(pets.mapValues(\.rawValue), forKey: Self.defaultsKey)
     }
 }
 
-/// The "Pet" submenu shown next to "Color" when right-clicking a session's row or sprite.
+/// The "Pet" submenu shown next to "Color" when right-clicking a session's row or sprite. There is one "Cat":
+/// its coat comes from the session's look, see `SessionAppearance.init(session:colors:pets:looks:)`.
 struct SessionPetMenu: View {
     let session: SessionData
     var store: SessionPetStore = .shared

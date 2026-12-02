@@ -97,6 +97,9 @@ enum NotchiSpriteFamily: String {
     case devin
     // Rare session pets. They are only a look: no provider maps to them, see `SessionPet`.
     case cat
+    // The cat's two fixed coats, white with orange patches and black. Never tinted, see `CatCoat`.
+    case catWhite
+    case catBlack
     case frog
     case ghost
     case octopus

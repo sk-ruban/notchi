@@ -4,7 +4,8 @@
     python3 -I scripts/generate-pet-sprites.py                    # rewrite the imagesets
     python3 -I scripts/generate-pet-sprites.py --preview out.png  # also save a contact sheet
 
-Prints each pet's base hue, the value `NotchiSpriteFamily.baseHueDegrees` needs.
+The cat also comes in two fixed coats, white with orange patches and black: the same drawing in other colours,
+never tinted. Prints each tinted pet's base hue, the value `NotchiSpriteFamily.baseHueDegrees` needs.
 """
 import argparse
 import colorsys
@@ -36,14 +37,30 @@ def hsv(hue, saturation, value):
     return tuple(round(c * 255) for c in colorsys.hsv_to_rgb((hue % 360) / 360, saturation, value))
 
 
-class Palette:
+class Coat:
+    """The colours a pet is drawn in. `stripe` paints tabby marks, `ear` the inside of the ears and `lid` closed
+    eyes; a coat that is never tinted may mix hues, and `patch` is a second coat painted over each part's patch
+    region."""
+
+    def __init__(self, base, dark, light, pale, stripe=None, ear=None, outline=OUTLINE, eye=OUTLINE, lid=OUTLINE,
+                 glint=WHITE, nose=OUTLINE, patch=None):
+        self.base, self.dark, self.light, self.pale = base, dark, light, pale
+        self.stripe = stripe or dark
+        self.ear = ear or pale
+        self.outline, self.eye, self.lid, self.glint, self.nose = outline, eye, lid, glint, nose
+        self.patch = patch
+
+
+class Palette(Coat):
     """One body hue in four tones, so a tinted pet stays one colour family."""
 
     def __init__(self, hue, saturation, value):
-        self.base = hsv(hue, saturation, value)
-        self.dark = hsv(hue - 6, min(1, saturation + 0.1), value * 0.74)
-        self.light = hsv(hue + 6, saturation * 0.6, min(1, value * 1.1))
-        self.pale = hsv(hue + 10, saturation * 0.22, 1)
+        super().__init__(
+            base=hsv(hue, saturation, value),
+            dark=hsv(hue - 6, min(1, saturation + 0.1), value * 0.74),
+            light=hsv(hue + 6, saturation * 0.6, min(1, value * 1.1)),
+            pale=hsv(hue + 10, saturation * 0.22, 1),
+        )
 
 
 class Part:
@@ -106,10 +123,25 @@ class Part:
         return part
 
 
+def patchable(inside):
+    """A part drawn in a coat with a patch takes the pixels `inside(x, y)` selects from the same part drawn in
+    the patch colours. The region is in the part's own art pixels, so a patch moves with its part."""
+    def decorate(draw):
+        def drawn(colors, *args, **kwargs):
+            part = draw(colors, *args, **kwargs)
+            if colors.patch is not None:
+                patch = draw(colors.patch, *args, **kwargs)
+                part.pixels.update({point: patch.pixels[point] for point in part.pixels if inside(*point)})
+            return part
+        return drawn
+    return decorate
+
+
 class Frame:
     """One 64px frame. Parts land at image-pixel offsets, so breathing can move half an art pixel."""
 
-    def __init__(self):
+    def __init__(self, outline=OUTLINE):
+        self.outline = outline
         self.pixels = {}
 
     def stamp(self, *placed):
@@ -126,7 +158,7 @@ class Frame:
             for step in range(1, PX + 1):
                 for point in ((x - step, y), (x + step, y), (x, y - step), (x, y + step)):
                     if point not in fill:
-                        self.pixels[point] = OUTLINE
+                        self.pixels[point] = self.outline
         self.pixels.update(fill)
         return self
 
@@ -141,18 +173,18 @@ class Frame:
 
 # MARK: - Shared pieces
 
-def eyes(part, x, y, style):
+def eyes(part, x, y, style, eye=OUTLINE, lid=OUTLINE, glint=WHITE):
     """A pair of 2x3 eyes; `x` is the left eye's left column and the right eye mirrors it."""
     if style == "closed":
-        part.both(OUTLINE, (x - 1, y + 1), (x, y + 1), (x + 1, y + 1))
+        part.both(lid, (x - 1, y + 1), (x, y + 1), (x + 1, y + 1))
     elif style == "asleep":
-        part.both(OUTLINE, (x - 1, y + 1), (x, y + 2), (x + 1, y + 2), (x + 2, y + 1))
+        part.both(lid, (x - 1, y + 1), (x, y + 2), (x + 1, y + 2), (x + 2, y + 1))
     elif style == "busy":
-        part.both(OUTLINE, (x, y + 1), (x + 1, y + 1), (x, y + 2), (x + 1, y + 2))
+        part.both(eye, (x, y + 1), (x + 1, y + 1), (x, y + 2), (x + 1, y + 2))
     else:
         top = y - 1 if style == "wide" else y
-        part.both(OUTLINE, *[(x + i, row) for i in range(2) for row in range(top, y + 3)])
-        part.put(WHITE, (x, top), (ART - 2 - x, top))
+        part.both(eye, *[(x + i, row) for i in range(2) for row in range(top, y + 3)])
+        part.put(glint, (x, top), (ART - 2 - x, top))
 
 
 def thinking_bubble(dots):
@@ -203,6 +235,26 @@ SNORE = [0, 0, -1, -1, 0, 0]
 
 # MARK: - Cat
 
+# The white coat's orange patches, in each part's own art pixels: a cap over the ears and eyes split by a
+# white blaze down the nose, a patch on the left flank, the tail, and a saddle on the sleeping cat's back.
+def in_cap(x, y):
+    blaze = y >= 13 and abs(2 * x - (ART - 1)) <= 2 * (y - 13) + 1
+    return y <= 16 and not blaze
+
+
+def in_flank(x, y):
+    return x <= 11 and 23 <= y <= 27
+
+
+def in_saddle(x, y):
+    return x >= 17 and y <= 25
+
+
+def everywhere(x, y):
+    return True
+
+
+@patchable(in_cap)
 def cat_head(colors, eye_style):
     head = Part()
     head.centred(colors.base, 12, [7, 8, 9, 9, 9, 9, 9, 9, 8, 7])
@@ -210,24 +262,26 @@ def cat_head(colors, eye_style):
               (8, 12))
     head.rim(colors.light, 0, -1, colors.base)
     head.rim(colors.dark, 0, 1, colors.base)
-    head.both(colors.pale, (9, 10), (9, 11), (10, 11))
-    head.put(colors.dark, (15, 12), (16, 12), (15, 13), (16, 13), (12, 12), (12, 13), (19, 12), (19, 13))
+    head.both(colors.ear, (9, 10), (9, 11), (10, 11))
+    head.put(colors.stripe, (15, 12), (16, 12), (15, 13), (16, 13), (12, 12), (12, 13), (19, 12), (19, 13))
     head.rows(colors.pale, 18, [(13, 18), (12, 19), (13, 18)])
-    head.put(OUTLINE, (15, 18), (16, 18))
+    head.put(colors.nose, (15, 18), (16, 18))
     head.put(colors.dark, (14, 19), (17, 19))
-    eyes(head, 10, 15, eye_style)
+    eyes(head, 10, 15, eye_style, colors.eye, colors.lid, colors.glint)
     return head
 
 
+@patchable(everywhere)
 def cat_tail(colors, sway):
     tail = Part()
     tail.rows(colors.base, 23, [(26 + sway, 27 + sway), (26 + sway, 27 + sway), (26, 28), (26, 28), (25, 27),
                                 (25, 27), (22, 26), (22, 26)])
-    tail.put(colors.dark, (26, 26), (27, 26), (28, 26), (25, 28), (26, 28), (27, 28))
+    tail.put(colors.stripe, (26, 26), (27, 26), (28, 26), (25, 28), (26, 28), (27, 28))
     tail.put(colors.pale, (26 + sway, 23), (27 + sway, 23))
     return tail
 
 
+@patchable(in_flank)
 def cat_body(colors):
     body = Part()
     body.centred(colors.base, 21, [6, 7, 7, 7, 7, 7, 8, 8, 8, 8])
@@ -243,7 +297,7 @@ def cat_leg(colors, x, lifted=False):
 
 def cat_sitting(colors, head_dy=0, eye_style="open", sway=0, lifted=None, wave=None):
     """`lifted` is the front leg it kneads with (left or right); `wave` raises the right paw by that offset."""
-    frame = Frame()
+    frame = Frame(colors.outline)
     frame.stamp(cat_tail(colors, sway))
     frame.stamp(cat_body(colors), (cat_head(colors, eye_style), 0, head_dy))
     frame.stamp(cat_leg(colors, 12, lifted == "left"))
@@ -256,15 +310,26 @@ def cat_sitting(colors, head_dy=0, eye_style="open", sway=0, lifted=None, wave=N
     return frame
 
 
-def cat_asleep(colors, breath, zs):
-    frame = Frame()
+@patchable(in_saddle)
+def cat_loaf(colors):
     body = Part().rows(colors.base, 22, [(12, 24), (9, 26), (7, 27), (6, 28), (6, 28), (5, 28), (5, 28), (5, 28),
                                          (5, 28)])
     body.rim(colors.light, 0, -1, colors.base)
-    body.put(colors.dark, (17, 23), (18, 23), (20, 24), (21, 24), (23, 25), (24, 25))
+    body.put(colors.stripe, (17, 23), (18, 23), (20, 24), (21, 24), (23, 25), (24, 25))
+    return body
+
+
+@patchable(everywhere)
+def cat_curled_tail(colors):
     tail = Part().rows(colors.base, 27, [(22, 29), (20, 29), (20, 28), (21, 27)])
-    tail.put(colors.dark, (25, 28), (25, 29), (22, 28), (22, 29))
-    tail.put(colors.pale, (20, 28), (20, 29), (21, 29), (21, 30))
+    tail.put(colors.stripe, (25, 28), (25, 29), (22, 28), (22, 29))
+    return tail.put(colors.pale, (20, 28), (20, 29), (21, 29), (21, 30))
+
+
+def cat_asleep(colors, breath, zs):
+    frame = Frame(colors.outline)
+    body = cat_loaf(colors)
+    tail = cat_curled_tail(colors)
     head = cat_head(colors, "asleep").moved(-5, 9)
     frame.stamp(body.footing(), (body, 0, breath))
     frame.stamp(tail)
@@ -572,12 +637,29 @@ def octopus_sheets(colors):
     }
 
 
+ORANGE_CAT = Palette(28, 0.74, 0.95)
+
+# Fur stays white where a coloured coat has stripes; the patches are the orange cat's own colours.
+WHITE_CAT = Coat(base=(238, 236, 232), dark=(192, 190, 206), light=WHITE, pale=(252, 246, 242),
+                 stripe=(238, 236, 232), patch=ORANGE_CAT)
+
+# A near-black outline keeps the silhouette and the lines between paw and body; grey-violet fur under a cool
+# rim light keeps it from melting into the notch, and amber eyes and a pink nose keep the face.
+BLACK_CAT = Coat(base=(62, 60, 80), dark=(40, 38, 54), light=(112, 110, 142), pale=(86, 84, 108),
+                 stripe=(62, 60, 80), ear=(150, 104, 128), outline=(14, 12, 20), eye=(236, 208, 72),
+                 lid=(150, 148, 176), nose=(226, 140, 160))
+
 PETS = {
-    "cat": lambda: cat_sheets(Palette(28, 0.74, 0.95)),
+    "cat": lambda: cat_sheets(ORANGE_CAT),
+    "catWhite": lambda: cat_sheets(WHITE_CAT),
+    "catBlack": lambda: cat_sheets(BLACK_CAT),
     "frog": lambda: frog_sheets(Palette(108, 0.66, 0.78)),
     "ghost": lambda: ghost_sheets(Palette(262, 0.6, 0.97)),
     "octopus": lambda: octopus_sheets(Palette(344, 0.64, 0.95)),
 }
+
+# Coats drawn in fixed colours. The app never tints them, so they have no base hue.
+UNTINTED = {"catWhite", "catBlack"}
 
 
 # MARK: - Output
@@ -635,16 +717,46 @@ def hue_rotated(image, degrees):
 PREVIEW_TINTS = {"blue": 211.3, "green": 128.6}
 
 
+def backdrops(width):
+    """What an untinted coat is drawn over: the black notch, then the island's grass, ground and water, each
+    at the size the island paints it (the grass shrunk to 80pt tall, the 16px tiles doubled)."""
+    grass = Image.open(ASSETS / "GrassIsland.imageset/grass.png").convert("RGBA").resize((80, 80), Image.LANCZOS)
+    tiles = [grass.crop((0, 8, 80, 8 + FRAME))]
+    for name in ("IslandGround", "IslandWater0"):
+        tile = Image.open(ASSETS / f"{name}.imageset/background.png").convert("RGBA")
+        tiles.append(tile.resize((tile.width * 2, tile.height * 2), Image.NEAREST))
+    rows = [Image.new("RGBA", (width, FRAME), (0, 0, 0, 255))]
+    for tile in tiles:
+        row = Image.new("RGBA", (width, FRAME))
+        for x in range(0, width, tile.width):
+            for y in range(0, FRAME, tile.height):
+                row.paste(tile, (x, y))
+        rows.append(row)
+    return rows
+
+
 def preview(sheets_by_pet, hues, scale=3):
-    """Every sheet on a dark background, then each pet's idle sheet in two session colours."""
+    """Every sheet on a dark background, then each pet's idle sheet in two session colours, or for a coat that
+    is never tinted, over each background it can stand on."""
     rows = []
     for pet, sheets in sheets_by_pet.items():
         rows += list(sheets.values())
-        rows += [hue_rotated(sheets["idle"], tint - hues[pet]) for tint in PREVIEW_TINTS.values()]
+        if pet in UNTINTED:
+            for backdrop in backdrops(sheets["idle"].width):
+                backdrop.alpha_composite(sheets["idle"])
+                rows.append(backdrop)
+        else:
+            rows += [hue_rotated(sheets["idle"], tint - hues[pet]) for tint in PREVIEW_TINTS.values()]
     canvas = Image.new("RGBA", (max(row.width for row in rows), FRAME * len(rows)), (22, 22, 28, 255))
     for index, row in enumerate(rows):
         canvas.alpha_composite(row, (0, index * FRAME))
     return canvas.resize((canvas.width * scale, canvas.height * scale), Image.NEAREST)
+
+
+def same_outline(sheets, reference):
+    """A coat recolours the cat; any pixel it adds or drops would make it a different drawing."""
+    return all(sheets[task].getchannel("A").tobytes() == reference[task].getchannel("A").tobytes()
+               for task in reference)
 
 
 if __name__ == "__main__":
@@ -657,8 +769,13 @@ if __name__ == "__main__":
         sheets_by_pet[pet] = {task: sheet(frames) for task, frames in draw().items()}
         for task, image in sheets_by_pet[pet].items():
             save_sheet(f"{pet}_{task}_neutral", image)
-        hues[pet] = base_hue(sheets_by_pet[pet].values())
-        print(f"{pet}: base hue {hues[pet]:.0f}")
+        if pet in UNTINTED:
+            if not same_outline(sheets_by_pet[pet], sheets_by_pet["cat"]):
+                raise SystemExit(f"{pet} is not drawn pixel for pixel like the cat")
+            print(f"{pet}: fixed colours, never tinted")
+        else:
+            hues[pet] = base_hue(sheets_by_pet[pet].values())
+            print(f"{pet}: base hue {hues[pet]:.0f}")
 
     if arguments.preview:
         preview(sheets_by_pet, hues).save(arguments.preview)
