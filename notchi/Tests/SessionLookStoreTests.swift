@@ -4,12 +4,12 @@ import XCTest
 @MainActor
 final class SessionLookStoreTests: XCTestCase {
     // Session ids whose looks were worked out with a separate Python copy of the draw, see SessionAppearanceTests.
-    private let blackCatId = "65b13336-f724-4429-a066-352ec570dc40"
+    private let blackCatId = "00000000-0168-07e7-f3f9-5538ac912ae6"
     private let blueFrogId = "864f56af-b4f0-4e97-90e3-a39567c0cb3a"
-    private let orangeClaudeId = "46f5432d-6d1c-4107-a7ef-14bc558622a8"
+    private let orangeClaudeId = "0fd630f1-f29d-4da9-953f-48f1a09f76b5"
     private let whiteCatId = "0fb702bb-a4e4-4002-b57e-70565a34ade2"
     private let blackCat = SessionAppearance(pet: .cat, color: .orange, coat: .black)
-    private let blueFrog = SessionAppearance(pet: .frog, color: .blue, coat: .colored)
+    private let blueFrog = SessionAppearance(pet: .frog, color: .blue, coat: .black)
     private let day: TimeInterval = 24 * 60 * 60
 
     private var defaults: UserDefaults!

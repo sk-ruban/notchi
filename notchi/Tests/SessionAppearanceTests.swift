@@ -48,8 +48,8 @@ final class SessionAppearanceTests: XCTestCase {
 
     func testTheSameKeyAlwaysGetsTheSameLook() {
         XCTAssertEqual(
-            SessionAppearance.random(forKey: "65b13336-f724-4429-a066-352ec570dc40"),
-            SessionAppearance.random(forKey: "65b13336-f724-4429-a066-352ec570dc40")
+            SessionAppearance.random(forKey: "00000000-0168-07e7-f3f9-5538ac912ae6"),
+            SessionAppearance.random(forKey: "00000000-0168-07e7-f3f9-5538ac912ae6")
         )
     }
 
@@ -57,15 +57,15 @@ final class SessionAppearanceTests: XCTestCase {
     // can't pass.
     func testLooksAreTheSameOnEveryLaunch() {
         let expected: [(String, SessionAppearance)] = [
-            ("46f5432d-6d1c-4107-a7ef-14bc558622a8", SessionAppearance(pet: .own, color: .orange, coat: .colored)),
-            ("6cb621d9-f18c-4076-8e98-df43777f3b33", SessionAppearance(pet: .own, color: .blue, coat: .black)),
+            ("46f5432d-6d1c-4107-a7ef-14bc558622a8", SessionAppearance(pet: .ghost, color: .pink, coat: .colored)),
+            ("6cb621d9-f18c-4076-8e98-df43777f3b33", SessionAppearance(pet: .own, color: .blue, coat: .colored)),
             ("0fb702bb-a4e4-4002-b57e-70565a34ade2", SessionAppearance(pet: .cat, color: .orange, coat: .whiteOrange)),
-            ("65b13336-f724-4429-a066-352ec570dc40", SessionAppearance(pet: .cat, color: .orange, coat: .black)),
+            ("00000000-0168-07e7-f3f9-5538ac912ae6", SessionAppearance(pet: .cat, color: .orange, coat: .black)),
             ("ae48341d-86a8-4253-ab08-f5ef434c094b", SessionAppearance(pet: .cat, color: .teal, coat: .colored)),
-            ("864f56af-b4f0-4e97-90e3-a39567c0cb3a", SessionAppearance(pet: .frog, color: .blue, coat: .colored)),
+            ("864f56af-b4f0-4e97-90e3-a39567c0cb3a", SessionAppearance(pet: .frog, color: .blue, coat: .black)),
             ("44793a96-2b5c-4f62-b8af-133f2f3366d1", SessionAppearance(pet: .ghost, color: .green, coat: .whiteOrange)),
-            ("164b87dd-4ca3-4882-9523-c6ba5f92f5cb", SessionAppearance(pet: .octopus, color: .purple, coat: .black)),
-            ("café ☕️", SessionAppearance(pet: .own, color: .orange, coat: .black)),
+            ("164b87dd-4ca3-4882-9523-c6ba5f92f5cb", SessionAppearance(pet: .octopus, color: .purple, coat: .whiteOrange)),
+            ("café ☕️", SessionAppearance(pet: .own, color: .orange, coat: .whiteOrange)),
         ]
 
         for (key, look) in expected {
@@ -80,11 +80,11 @@ final class SessionAppearanceTests: XCTestCase {
         XCTAssertEqual(shown.count, 28)
     }
 
-    func testAboutThreeSessionsInTenAreACreature() {
+    func testAboutHalfTheSessionsAreACreature() {
         let looks = syntheticLooks()
         let creatures = looks.filter { $0.pet != .own }
 
-        XCTAssertEqual(Double(creatures.count) / Double(looks.count), 0.3, accuracy: 0.03)
+        XCTAssertEqual(Double(creatures.count) / Double(looks.count), 0.5, accuracy: 0.03)
     }
 
     func testCreaturesHaveEqualOdds() {
@@ -96,9 +96,9 @@ final class SessionAppearanceTests: XCTestCase {
         }
     }
 
-    func testCatsAreTwoInFiveWhiteTwoInFiveBlackAndOneInFiveColored() {
+    func testCatsAreMostlyWhiteOrBlackAndOneInTenColored() {
         let cats = syntheticLooks().filter { $0.pet == .cat }
-        let expected: [CatCoat: Double] = [.whiteOrange: 0.4, .black: 0.4, .colored: 0.2]
+        let expected: [CatCoat: Double] = [.whiteOrange: 0.45, .black: 0.45, .colored: 0.1]
 
         for (coat, odds) in expected {
             let share = Double(cats.filter { $0.coat == coat }.count) / Double(cats.count)
@@ -167,7 +167,7 @@ final class SessionAppearanceTests: XCTestCase {
     }
 
     func testPickingOnlyAPetKeepsTheRandomColor() {
-        let session = unnamedSession("6cb621d9-f18c-4076-8e98-df43777f3b33")
+        let session = unnamedSession("b6246771-c845-4070-a377-1407e8e72789")
         pets.setPet(.frog, for: session)
 
         XCTAssertEqual(appearance(of: session), SessionAppearance(pet: .frog, color: .blue, coat: .black))
@@ -186,7 +186,7 @@ final class SessionAppearanceTests: XCTestCase {
 
     // The Pet menu has one "Cat"; the coat comes from the look the session already has.
     func testPickedCatWearsTheCoatOfTheSessionsLook() {
-        let blackCoat = unnamedSession("6cb621d9-f18c-4076-8e98-df43777f3b33")
+        let blackCoat = unnamedSession("b6246771-c845-4070-a377-1407e8e72789")
         let coloredCoat = unnamedSession("46f5432d-6d1c-4107-a7ef-14bc558622a8")
         pets.setPet(.cat, for: blackCoat)
         pets.setPet(.cat, for: coloredCoat)
@@ -198,7 +198,7 @@ final class SessionAppearanceTests: XCTestCase {
 
     // A white or black cat can't show a color, so picking one turns it into the colored cat.
     func testPickedColorTurnsAWhiteOrBlackCatIntoTheColoredOne() {
-        let session = unnamedSession("65b13336-f724-4429-a066-352ec570dc40")
+        let session = unnamedSession("00000000-0168-07e7-f3f9-5538ac912ae6")
         XCTAssertEqual(appearance(of: session).spriteFamily(for: .claude), .catBlack)
 
         colors.setColor(.green, for: session)

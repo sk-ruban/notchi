@@ -45,8 +45,8 @@ enum SessionPet: String, CaseIterable {
 enum CatCoat: String, CaseIterable {
     case whiteOrange, black, colored
 
-    /// Out of five cats, two are white with orange patches, two black and one colored.
-    static let weights: [(coat: CatCoat, weight: UInt64)] = [(.whiteOrange, 2), (.black, 2), (.colored, 1)]
+    /// Out of twenty cats, nine are white with orange patches, nine black and two colored.
+    static let weights: [(coat: CatCoat, weight: UInt64)] = [(.whiteOrange, 9), (.black, 9), (.colored, 2)]
 
     static func coat(roll: UInt64) -> CatCoat {
         weighted(weights.map { ($0.coat, $0.weight) }, roll: roll) ?? .colored
@@ -76,9 +76,9 @@ struct SessionAppearance: Equatable {
         self.coat = coat
     }
 
-    /// Three sessions in ten are a creature, each of the four as likely as the others (7.5% each). The rest,
-    /// 70%, keep their provider's mascot.
-    static let creaturesPerTen: UInt64 = 3
+    /// Half the sessions are a creature, each of the four as likely as the others (12.5% each). The other
+    /// half keep their provider's mascot.
+    static let creaturesPerTen: UInt64 = 5
 
     /// A session that keeps its own mascot is mostly orange, Claude's own color: weight 35 against 3 for
     /// each other color, so 70% of them are orange and 6% each of the rest.
