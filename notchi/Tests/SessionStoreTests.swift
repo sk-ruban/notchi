@@ -925,6 +925,31 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(session.subagents["agent-1"]?.description, expectedDescription)
     }
 
+    func testSubagentDroppedByStopStaysGoneAfterALateToolEvent() {
+        let sessionId = "subagent-dropped-late-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let session = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(makeEvent(sessionId: sessionId, event: .stop, status: "waiting_for_input", runningSubagents: []))
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .postToolUse, agentId: "agent-1", tool: "Bash", toolUseId: "t1"))
+
+        XCTAssertTrue(session.subagents.isEmpty)
+    }
+
+    func testCorrectedDescriptionRelabelsTheSubagentsPermissionCard() {
+        let sessionId = "subagent-relabel-card-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedHeader = "Explore · Count md files"
+        let session = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-1", type: "Explore", description: "Count txt files"))
+        _ = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-2", type: "Explore", description: "Count md files"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-2"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .permissionRequest, agentId: "agent-2", tool: "Bash"))
+
+        _ = store.process(agentCall(sessionId: sessionId, event: .postToolUse, toolUseId: "tu-2", type: "Explore", description: "Count md files", spawnedAgentId: "agent-2"))
+
+        XCTAssertEqual(session.pendingQuestions.first?.header, expectedHeader)
+    }
+
     func testSubagentSeenOnlyThroughItsToolUseStillAppears() {
         let sessionId = "subagent-mid-run-\(UUID().uuidString)"
         let store = SessionStore.shared

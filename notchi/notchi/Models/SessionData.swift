@@ -580,7 +580,7 @@ final class SessionData: Identifiable {
         if let toolUseId {
             pendingSubagentSpawns.removeAll { $0.toolUseId == toolUseId }
         }
-        guard subagents[agentId] != nil else {
+        guard let previousLabel = subagents[agentId]?.label else {
             // The result can beat the start event; a foreground agent's result lands after it ended and is cleared on Stop.
             subagentDescriptionsById[agentId] = description
             return
@@ -588,6 +588,7 @@ final class SessionData: Identifiable {
         if let description { subagents[agentId]?.description = description }
         if let type { subagents[agentId]?.type = type }
         relabelFeedRows(ofSubagent: agentId)
+        relabelPendingQuestion(ofSubagent: agentId, previousLabel: previousLabel)
     }
 
     /// A start event is authoritative, so it also tracks an agent continued under an id that finished before.
@@ -610,6 +611,9 @@ final class SessionData: Identifiable {
     /// Keeps only the subagents the provider still reports running, adding any notchi never saw start.
     func reconcileSubagents(running: [RunningSubagent]) {
         let runningIds = Set(running.map(\.id))
+        for (id, subagent) in subagents where !runningIds.contains(id) {
+            finishedSubagentLabels[id] = subagent.feedLabel
+        }
         subagents = subagents.filter { runningIds.contains($0.key) }
         // The running list can be a moment behind a SubagentStop notchi already handled.
         for reported in running where finishedSubagentLabels[reported.id] == nil {
@@ -667,6 +671,15 @@ final class SessionData: Identifiable {
     private func feedLabel(ofSubagent agentId: String?) -> String? {
         guard let agentId else { return nil }
         return subagents[agentId]?.feedLabel ?? finishedSubagentLabels[agentId]
+    }
+
+    /// A subagent's permission card is headed by its label, so a corrected label moves onto the card too.
+    private func relabelPendingQuestion(ofSubagent agentId: String, previousLabel: String) {
+        guard pendingQuestionAgentId == agentId, let label = subagents[agentId]?.label else { return }
+        pendingQuestions = pendingQuestions.map { question in
+            guard question.header == previousLabel else { return question }
+            return PendingQuestion(question: question.question, header: label, options: question.options)
+        }
     }
 
     private func relabelFeedRows(ofSubagent agentId: String) {

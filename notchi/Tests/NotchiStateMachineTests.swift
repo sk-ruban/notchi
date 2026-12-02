@@ -73,6 +73,22 @@ final class NotchiStateMachineTests: XCTestCase {
         XCTAssertTrue(session.subagents.isEmpty)
     }
 
+    func testInterruptClearsSubagentsWhileTheParentWaitsOnACard() {
+        let stateMachine = NotchiStateMachine.shared
+        let sessionId = "interrupt-waiting-\(UUID().uuidString)"
+        let session = makeInteractiveSession(sessionId: sessionId)
+        session.startSubagent(id: "agent-1", type: "general-purpose")
+        session.updateTask(.waiting)
+
+        stateMachine.reconcileFileSyncResult(
+            ParseResult(messages: [], interrupted: true),
+            for: session.sessionKey,
+            hasActiveWatcher: true
+        )
+
+        XCTAssertTrue(session.subagents.isEmpty)
+    }
+
     func testPendingPermissionRequestSurvivesFileSyncReconcile() async throws {
         let stateMachine = NotchiStateMachine.shared
         let sessionId = "permission-wait-\(UUID().uuidString)"
