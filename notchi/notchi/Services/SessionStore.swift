@@ -50,8 +50,6 @@ final class SessionStore {
     private var claudeSessionNameRecheckDelay = SessionStore.defaultClaudeSessionNameRecheckDelay
     private var armedPullRequestInvalidations: [ProviderSessionKey: Set<String>] = [:]
     private static let anyToolUseArm = ""
-    // Claude Code renamed its subagent tool from Task to Agent; Devin's run_subagent arrives as Task.
-    private static let subagentSpawnTools: Set<String> = ["Agent", "Task"]
     private var gitRefreshTask: Task<Void, Never>?
     private var gitRefreshInterval: Duration = .seconds(30)
     private static let gitRefreshActivityWindow: TimeInterval = 900
@@ -297,19 +295,14 @@ final class SessionStore {
             let isQuestion = event.tool == "AskUserQuestion"
             if let agentId {
                 session.updateSubagentTask(id: agentId, type: event.agentType, task: isQuestion ? .waiting : .working)
-            } else if let tool = event.tool, Self.subagentSpawnTools.contains(tool) {
+            } else if let tool = event.tool, SessionEvent.subagentSpawnTools.contains(tool) {
                 session.recordSubagentSpawn(
                     toolUseId: event.toolUseId,
                     type: toolInput?["subagent_type"] as? String,
                     description: toolInput?["description"] as? String
                 )
             }
-            session.recordPreToolUse(
-                tool: event.tool,
-                toolInput: toolInput,
-                toolUseId: event.toolUseId,
-                agentLabel: agentId.flatMap { session.subagents[$0]?.feedLabel }
-            )
+            session.recordPreToolUse(tool: event.tool, toolInput: toolInput, toolUseId: event.toolUseId, agentId: agentId)
             if isQuestion {
                 session.updateTask(.waiting)
                 session.setPendingQuestions(
@@ -349,10 +342,10 @@ final class SessionStore {
 
         case .postToolUse:
             let success = event.status != "error"
-            session.recordPostToolUse(tool: event.tool, toolUseId: event.toolUseId, success: success)
+            session.recordPostToolUse(tool: event.tool, toolUseId: event.toolUseId, success: success, agentId: agentId)
             if let agentId {
                 session.updateSubagentTask(id: agentId, type: event.agentType, task: .working)
-            } else if let tool = event.tool, Self.subagentSpawnTools.contains(tool), let spawnedAgentId = event.spawnedAgentId {
+            } else if let tool = event.tool, SessionEvent.subagentSpawnTools.contains(tool), let spawnedAgentId = event.spawnedAgentId {
                 let toolInput = event.toolInput?.mapValues { $0.value }
                 session.linkSubagentSpawn(
                     toolUseId: event.toolUseId,
@@ -406,7 +399,7 @@ final class SessionStore {
     /// A tool event means its agent moved past any card it raised. The parent keeps waiting while
     /// another agent's card is open; otherwise its own events mean it's working.
     private static func settlePendingQuestion(in session: SessionData, afterToolEventFrom agentId: String?) {
-        let settledOwnCard = !session.hasPendingQuestion(fromAgentOtherThan: agentId) && !session.pendingQuestions.isEmpty
+        let settledOwnCard = session.isPendingQuestion(ownedBy: agentId)
         if settledOwnCard {
             session.clearPendingQuestions()
         }
@@ -767,13 +760,11 @@ final class SessionStore {
             responseData,
             for: context.requestId
         ) else {
-            session.clearPendingQuestions()
-            session.updateTask(.idle)
+            session.resolvePendingQuestion(relayed: false)
             return false
         }
 
-        session.clearPendingQuestions()
-        session.updateTask(.working)
+        session.resolvePendingQuestion(relayed: true)
         return true
     }
 
@@ -800,13 +791,11 @@ final class SessionStore {
             responseData,
             for: context.requestId
         ) else {
-            session.clearPendingQuestions()
-            session.updateTask(.idle)
+            session.resolvePendingQuestion(relayed: false)
             return false
         }
 
-        session.clearPendingQuestions()
-        session.updateTask(.working)
+        session.resolvePendingQuestion(relayed: true)
         return true
     }
 
@@ -817,8 +806,8 @@ final class SessionStore {
             return false
         }
 
-        // .working only when the broker actually relays the deny back to the hook;
-        // otherwise Claude isn't waiting on us, so drop to .idle.
+        // Working only when the broker actually relays the deny back to the hook;
+        // otherwise Claude isn't waiting on us, so drop to idle.
         let denySubmitted: Bool
         if let context = session.pendingQuestionResponseContext,
            let responseData = Self.cancellationResponse(for: context) {
@@ -830,8 +819,7 @@ final class SessionStore {
             denySubmitted = false
         }
 
-        session.clearPendingQuestions()
-        session.updateTask(denySubmitted ? .working : .idle)
+        session.resolvePendingQuestion(relayed: denySubmitted)
         return true
     }
 

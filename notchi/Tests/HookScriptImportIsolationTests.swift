@@ -344,6 +344,19 @@ final class HookScriptImportIsolationTests: XCTestCase {
         XCTAssertEqual(envelope.runningSubagents, expectedRunning)
     }
 
+    func testClaudeHookSkipsMalformedBackgroundTasksAndKeepsTheValidSubagent() async throws {
+        try skipUnlessStdlibPythonRuns()
+        let expectedRunning = [RunningSubagent(id: "adff7a3ac860c1eb8", agentType: nil, description: "Count md files")]
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-stop-malformed",
+            payload: #"{"hook_event_name":"Stop","session_id":"claude-stop-malformed","background_tasks":["junk",{"type":"subagent"},{"type":"subagent","id":7},{"id":"adff7a3ac860c1eb8","type":"subagent","description":"Count md files","agent_type":42}]}"#
+        )
+
+        XCTAssertEqual(envelope.runningSubagents, expectedRunning)
+    }
+
     func testClaudeHookKeepsTheStartOfLongToolInputTextAndFieldsNotchiReadsWhole() async throws {
         try skipUnlessStdlibPythonRuns()
         let filePath = "/tmp/project/notes.md"

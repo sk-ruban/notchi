@@ -496,9 +496,53 @@ final class SessionStoreTests: XCTestCase {
             userPrompt: Self.taskNotificationPrompt
         ))
 
+        XCTAssertEqual(session.task, .waiting)
         XCTAssertEqual(session.recentEvents.count, expectedFeedCount)
         XCTAssertEqual(session.pendingQuestions.count, expectedQuestionCount)
-        XCTAssertEqual(session.task, .waiting)
+    }
+
+    func testTaskNotificationPromptKeepsARunningSubagentsHookWaiting() async {
+        let sessionId = "task-notification-wait-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let broker = HookInteractionResponseBroker.shared
+        let requestId = HookInteractionRequest.id(
+            provider: .claude,
+            rawSessionId: sessionId,
+            hookEventName: NormalizedAgentEvent.permissionRequest.rawValue,
+            toolUseId: "tool-bash"
+        )
+        let hookWaitTimeout: TimeInterval = 5
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .permissionRequest,
+            status: "waiting_for_input",
+            tool: "Bash",
+            toolUseId: "tool-bash",
+            toolInput: ["command": AnyCodable("touch marker.txt")],
+            interactionRequestId: requestId,
+            agentId: "agent-1",
+            agentType: "Explore"
+        ))
+        let responseTask = Task.detached {
+            HookInteractionResponseBroker.shared.waitForResponse(requestId: requestId, timeout: hookWaitTimeout)
+        }
+        let responseWaiterRegistered = await waitUntil(timeout: 1) {
+            broker.isWaitingForResponse(requestId: requestId)
+        }
+        XCTAssertTrue(responseWaiterRegistered, "precondition: the hook is waiting for an answer")
+
+        _ = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .userPromptSubmitted,
+            status: "processing",
+            userPrompt: Self.taskNotificationPrompt
+        ))
+        let stillWaiting = broker.isWaitingForResponse(requestId: requestId)
+        broker.abandonWait(requestId: requestId)
+        _ = await responseTask.value
+
+        XCTAssertTrue(stillWaiting)
     }
 
     func testTaskNotificationPromptClearsTheParentsOwnLeftoverCard() {
@@ -689,9 +733,9 @@ final class SessionStoreTests: XCTestCase {
 
         _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
 
+        XCTAssertEqual(session.task, .working)
         XCTAssertTrue(session.subagents.isEmpty)
         XCTAssertTrue(session.pendingQuestions.isEmpty)
-        XCTAssertEqual(session.task, .working)
     }
 
     func testLateToolEventAfterSubagentStopDoesNotBringTheSubagentBack() {
@@ -719,6 +763,166 @@ final class SessionStoreTests: XCTestCase {
 
         XCTAssertTrue(session.pendingQuestions.isEmpty)
         XCTAssertEqual(session.task, .working)
+    }
+
+    func testDenyingABackgroundSubagentsCardInNotchiLeavesTheIdleParentIdle() async {
+        let sessionId = "subagent-notchi-deny-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let requestId = HookInteractionRequest.id(
+            provider: .claude,
+            rawSessionId: sessionId,
+            hookEventName: NormalizedAgentEvent.permissionRequest.rawValue,
+            toolUseId: "tool-bash"
+        )
+        let hookWaitTimeout: TimeInterval = 5
+        let session = store.process(makeEvent(sessionId: sessionId, event: .stop, status: "waiting_for_input"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .permissionRequest,
+            status: "waiting_for_input",
+            tool: "Bash",
+            toolUseId: "tool-bash",
+            toolInput: ["command": AnyCodable("touch marker.txt")],
+            interactionRequestId: requestId,
+            agentId: "agent-1",
+            agentType: "Explore"
+        ))
+        let responseTask = Task.detached {
+            HookInteractionResponseBroker.shared.waitForResponse(requestId: requestId, timeout: hookWaitTimeout)
+        }
+        let responseWaiterRegistered = await waitUntil(timeout: 1) {
+            HookInteractionResponseBroker.shared.isWaitingForResponse(requestId: requestId)
+        }
+        XCTAssertTrue(responseWaiterRegistered, "precondition: the hook is waiting for an answer")
+
+        store.cancelPendingQuestion(in: session.sessionKey)
+        _ = await responseTask.value
+
+        XCTAssertEqual(session.task, .idle)
+    }
+
+    func testSubagentEventLeavesTheParentsPermissionModeAlone() {
+        let sessionId = "subagent-permission-mode-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedMode = "plan"
+        let session = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .userPromptSubmitted,
+            status: "processing",
+            userPrompt: "go",
+            permissionMode: "plan"
+        ))
+
+        _ = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .subagentStarted,
+            status: "running_tool",
+            permissionMode: "default",
+            agentId: "agent-1",
+            agentType: "Explore"
+        ))
+
+        XCTAssertEqual(session.permissionMode, expectedMode)
+    }
+
+    func testSubagentStopLeavesAnotherSubagentsCard() {
+        let sessionId = "subagent-stop-other-card-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedQuestionCount = 1
+        let session = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-2"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .permissionRequest, agentId: "agent-2", tool: "Bash"))
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
+
+        XCTAssertEqual(session.pendingQuestions.count, expectedQuestionCount)
+    }
+
+    func testSubagentContinuedUnderAFinishedIdIsTrackedAgainOnItsStart() {
+        let sessionId = "subagent-resumed-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedType = "Explore"
+        let session = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+
+        XCTAssertEqual(session.subagents["agent-1"]?.type, expectedType)
+    }
+
+    func testStopStillListingAJustStoppedSubagentDoesNotBringItBack() {
+        let sessionId = "subagent-stale-stop-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let session = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
+
+        _ = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .stop,
+            status: "waiting_for_input",
+            runningSubagents: [RunningSubagent(id: "agent-1", agentType: "Explore", description: nil)]
+        ))
+
+        XCTAssertTrue(session.subagents.isEmpty)
+    }
+
+    func testAgentCallWithoutATypeLabelsTheSubagentThatStartsWithTheDefaultType() {
+        let sessionId = "subagent-untyped-spawn-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedDescription = "Make marker file"
+        let session = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .preToolUse,
+            status: "running_tool",
+            tool: "Agent",
+            toolUseId: "tu-1",
+            toolInput: ["description": AnyCodable("Make marker file"), "prompt": AnyCodable("Do it")]
+        ))
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1", agentType: "general-purpose"))
+
+        XCTAssertEqual(session.subagents["agent-1"]?.description, expectedDescription)
+    }
+
+    func testCorrectedDescriptionRelabelsTheSubagentsEarlierFeedRows() {
+        let sessionId = "subagent-relabel-rows-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedFeedLabel = "Count md files"
+        let session = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-1", type: "Explore", description: "Count txt files"))
+        _ = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-2", type: "Explore", description: "Count md files"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-2"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .preToolUse, agentId: "agent-2", tool: "Bash", toolUseId: "t1"))
+
+        _ = store.process(agentCall(sessionId: sessionId, event: .postToolUse, toolUseId: "tu-2", type: "Explore", description: "Count md files", spawnedAgentId: "agent-2"))
+
+        XCTAssertEqual(session.recentEvents.last?.agentLabel, expectedFeedLabel)
+    }
+
+    func testLateToolEventFromAFinishedSubagentKeepsItsFeedTag() {
+        let sessionId = "subagent-late-tag-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedFeedLabel = "Count txt files"
+        let session = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-1", type: "Explore", description: "Count txt files"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .preToolUse, agentId: "agent-1", tool: "Bash", toolUseId: "t9"))
+
+        XCTAssertEqual(session.recentEvents.last?.agentLabel, expectedFeedLabel)
+    }
+
+    func testSubagentStillRunningAfterTheParentSleepsGetsItsLabelBack() {
+        let sessionId = "subagent-sleep-label-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedDescription = "Run the full test suite"
+        let session = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-1", type: "general-purpose", description: "Run the full test suite"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1", agentType: "general-purpose"))
+        session.fallAsleep()
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .postToolUse, agentId: "agent-1", agentType: "general-purpose", tool: "Bash", toolUseId: "t1"))
+
+        XCTAssertEqual(session.subagents["agent-1"]?.description, expectedDescription)
     }
 
     func testSubagentSeenOnlyThroughItsToolUseStillAppears() {

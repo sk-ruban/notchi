@@ -31,11 +31,15 @@ nonisolated struct SessionEvent: Identifiable {
     var status: ToolStatus
     let toolUseId: String?
     let description: String?
-    /// Names the subagent that ran the tool; nil for the session's own agent.
+    /// The subagent that ran the tool; nil for the session's own agent.
+    var agentId: String? = nil
     var agentLabel: String? = nil
 }
 
 extension SessionEvent {
+    // Claude Code renamed its subagent tool from Task to Agent; Devin's run_subagent arrives as Task.
+    static let subagentSpawnTools: Set<String> = ["Agent", "Task"]
+
     static func deriveDescription(tool: String?, toolInput: [String: Any]?) -> String? {
         guard let tool, let input = toolInput else { return nil }
 
@@ -58,8 +62,7 @@ extension SessionEvent {
             if let pattern = input["pattern"] as? String {
                 return String(localized: "Finding: \(pattern)", comment: "Tool activity finding files by name; the argument is a glob pattern.")
             }
-        // Claude Code renamed its subagent tool from Task to Agent.
-        case "Task", "Agent":
+        case _ where subagentSpawnTools.contains(tool):
             if let desc = input["description"] as? String {
                 return desc
             }

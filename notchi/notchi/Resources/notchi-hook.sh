@@ -178,26 +178,34 @@ if tool_input:
 
 # Subagent events share the parent's session_id; agent_id is what tells them apart. agent_type
 # alone also appears when the main session runs as an --agent, so it only travels with an id.
-agent_id = input_data.get('agent_id')
+def text_or_none(value):
+    return value if isinstance(value, str) and value else None
+
+agent_id = text_or_none(input_data.get('agent_id'))
 if agent_id:
     output['agent_id'] = agent_id
-    agent_type = input_data.get('agent_type')
+    agent_type = text_or_none(input_data.get('agent_type'))
     if agent_type:
         output['agent_type'] = agent_type
 
 SUBAGENT_SPAWN_TOOLS = ('Agent', 'Task')
 if hook_event == 'PostToolUse' and tool in SUBAGENT_SPAWN_TOOLS:
     tool_response = input_data.get('tool_response')
-    if isinstance(tool_response, dict) and tool_response.get('agentId'):
-        output['spawned_agent_id'] = tool_response['agentId']
+    spawned_agent_id = text_or_none(tool_response.get('agentId')) if isinstance(tool_response, dict) else None
+    if spawned_agent_id:
+        output['spawned_agent_id'] = spawned_agent_id
 
 # Stop lists the subagents still running, so notchi can drop any whose SubagentStop it missed.
 background_tasks = input_data.get('background_tasks')
 if hook_event == 'Stop' and isinstance(background_tasks, list):
     output['running_subagents'] = [
-        {'id': task['id'], 'agent_type': task.get('agent_type'), 'description': task.get('description')}
+        {
+            'id': task['id'],
+            'agent_type': text_or_none(task.get('agent_type')),
+            'description': text_or_none(task.get('description')),
+        }
         for task in background_tasks
-        if isinstance(task, dict) and task.get('type') == 'subagent' and task.get('id')
+        if isinstance(task, dict) and task.get('type') == 'subagent' and text_or_none(task.get('id'))
     ]
 
 permission_suggestions = input_data.get('permission_suggestions', [])

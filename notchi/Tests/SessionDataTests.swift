@@ -111,7 +111,7 @@ final class SessionDataTests: XCTestCase {
     }
 
     func testSubagentSpawnsBeyondTheCapDropTheOldestUnmatchedCall() {
-        let spawnCount = 33
+        let spawnCount = SessionData.maxPendingSubagentSpawns + 1
         let expectedDescription = "spawn-1"
         let session = SessionData(sessionId: "session-1", cwd: "/tmp/project")
         for index in 0..<spawnCount {
