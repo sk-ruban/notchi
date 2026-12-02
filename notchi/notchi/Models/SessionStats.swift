@@ -56,7 +56,8 @@ extension SessionEvent {
             if let pattern = input["pattern"] as? String {
                 return String(localized: "Finding: \(pattern)", comment: "Tool activity finding files by name; the argument is a glob pattern.")
             }
-        case "Task":
+        // Claude Code renamed its subagent tool from Task to Agent.
+        case "Task", "Agent":
             if let desc = input["description"] as? String {
                 return desc
             }

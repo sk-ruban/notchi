@@ -89,6 +89,27 @@ final class SessionDataTests: XCTestCase {
         XCTAssertTrue(SpinnerVerbs.all.contains(session.currentSpinnerVerb))
     }
 
+    func testAgentToolActivityDescriptionIsTheSubagentDescription() {
+        let expectedDescription = "Find auth handlers"
+        let session = SessionData(sessionId: "session-1", cwd: "/tmp/project")
+
+        session.recordPreToolUse(
+            tool: "Agent",
+            toolInput: [
+                "description": expectedDescription,
+                "prompt": "Search the codebase for every place that validates a session token and report back.",
+                "subagent_type": "Explore",
+                "model": "haiku",
+                "name": "auth-scout",
+                "mode": "plan",
+                "isolation": "worktree",
+            ],
+            toolUseId: "agent-1"
+        )
+
+        XCTAssertEqual(session.recentEvents.last?.description, expectedDescription)
+    }
+
     func testSessionStartsWithProviderSpecificSpinnerVerb() {
         let claude = SessionData(sessionId: "claude-session", provider: .claude, cwd: "/tmp/project")
         let codex = SessionData(sessionId: "codex-session", provider: .codex, cwd: "/tmp/project")

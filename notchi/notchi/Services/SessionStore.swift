@@ -183,7 +183,10 @@ final class SessionStore {
             sessionStartTime: sessionStartTimeOverride
         )
         let isProcessing = Self.isProcessingStatus(event.status)
-        session.updateProcessingState(isProcessing: isProcessing)
+        // A subagent finishing says nothing about whether its parent is still working.
+        if event.event != .subagentStop {
+            session.updateProcessingState(isProcessing: isProcessing)
+        }
 
         if event.provider == .codex {
             refreshCodexPermissionMode(
@@ -314,9 +317,15 @@ final class SessionStore {
             session.clearPendingQuestions()
             session.updateTask(.working)
 
-        case .stop, .subagentStop:
+        case .stop:
             session.clearPendingQuestions()
             session.updateTask(.idle)
+
+        case .subagentStop:
+            // Only wake a sleeping parent: it may still be working, or waiting on another agent's permission card.
+            if session.task == .sleeping {
+                session.updateTask(.idle)
+            }
 
         case .sessionEnded:
             session.endSession()

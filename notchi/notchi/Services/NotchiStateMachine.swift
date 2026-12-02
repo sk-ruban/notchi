@@ -198,6 +198,10 @@ final class NotchiStateMachine {
             stopTrackingSession(event.sessionKey)
             return
 
+        case .subagentStop:
+            // Not a "done" moment: the parent turn carries on, and its own Stop plays the sound.
+            break
+
         default:
             if isDone && session.task != .idle {
                 SoundService.shared.playNotificationSound(sessionKey: event.sessionKey, isInteractive: session.isInteractive)
