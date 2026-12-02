@@ -110,6 +110,19 @@ final class SessionDataTests: XCTestCase {
         XCTAssertEqual(session.recentEvents.last?.description, expectedDescription)
     }
 
+    func testSubagentSpawnsBeyondTheCapDropTheOldestUnmatchedCall() {
+        let spawnCount = SessionData.maxPendingSubagentSpawns + 1
+        let expectedDescription = "spawn-1"
+        let session = SessionData(sessionId: "session-1", cwd: "/tmp/project")
+        for index in 0..<spawnCount {
+            session.recordSubagentSpawn(toolUseId: "tu-\(index)", type: "Explore", description: "spawn-\(index)")
+        }
+
+        session.startSubagent(id: "agent-1", type: "Explore")
+
+        XCTAssertEqual(session.subagents["agent-1"]?.description, expectedDescription)
+    }
+
     func testSessionStartsWithProviderSpecificSpinnerVerb() {
         let claude = SessionData(sessionId: "claude-session", provider: .claude, cwd: "/tmp/project")
         let codex = SessionData(sessionId: "codex-session", provider: .codex, cwd: "/tmp/project")

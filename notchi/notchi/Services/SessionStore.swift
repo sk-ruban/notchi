@@ -183,8 +183,9 @@ final class SessionStore {
             sessionStartTime: sessionStartTimeOverride
         )
         let isProcessing = Self.isProcessingStatus(event.status)
-        // A subagent finishing says nothing about whether its parent is still working.
-        if event.event != .subagentStop {
+        let agentId = event.agentId
+        // A subagent's events say nothing about whether its parent is still working.
+        if agentId == nil, event.event != .subagentStop {
             session.updateProcessingState(isProcessing: isProcessing)
         }
 
@@ -194,7 +195,7 @@ final class SessionStore {
                 sessionKey: event.sessionKey,
                 transcriptPath: event.transcriptPath ?? session.codexTranscriptPath
             )
-        } else if let mode = event.permissionMode {
+        } else if agentId == nil, let mode = event.permissionMode {
             session.updatePermissionMode(mode)
         }
         let eventCommandChangesPullRequests = (event.toolInput?["command"]?.value as? String)
@@ -259,14 +260,21 @@ final class SessionStore {
                     hasOtherAttachments: event.userPromptHasOtherAttachments
                 )
             }
-            session.clearRecentEvents()
-            session.clearAssistantMessages()
-            session.clearPendingQuestions()
+            // A finished subagent's notification continues the conversation: its feed stays, and so
+            // does a card a still-running subagent is waiting on.
+            let isTaskNotification = SessionData.isTaskNotificationPrompt(event.userPrompt)
+            if !isTaskNotification {
+                session.clearRecentEvents()
+                session.clearAssistantMessages()
+            }
+            if !isTaskNotification || session.pendingQuestionLiveAgentId == nil {
+                session.clearPendingQuestions()
+            }
             if Self.isLocalSlashCommand(event.userPrompt) {
                 session.updateTask(.idle)
             } else {
                 session.advanceSpinnerVerbForReply()
-                session.updateTask(.working)
+                session.updateTask(session.pendingQuestions.isEmpty ? .working : .waiting)
             }
 
         case .preCompact:
@@ -277,51 +285,98 @@ final class SessionStore {
                 session.updateTask(.working)
             }
 
+        case .subagentStarted:
+            if let agentId {
+                session.startSubagent(id: agentId, type: event.agentType)
+            }
+
         case .preToolUse:
             let toolInput = event.toolInput?.mapValues { $0.value }
-            session.recordPreToolUse(tool: event.tool, toolInput: toolInput, toolUseId: event.toolUseId)
-            if event.tool == "AskUserQuestion" {
+            let isQuestion = event.tool == "AskUserQuestion"
+            if let agentId {
+                session.updateSubagentTask(id: agentId, type: event.agentType, task: isQuestion ? .waiting : .working)
+            } else if let tool = event.tool, SessionEvent.subagentSpawnTools.contains(tool) {
+                session.recordSubagentSpawn(
+                    toolUseId: event.toolUseId,
+                    type: toolInput?["subagent_type"] as? String,
+                    description: toolInput?["description"] as? String
+                )
+            }
+            session.recordPreToolUse(tool: event.tool, toolInput: toolInput, toolUseId: event.toolUseId, agentId: agentId)
+            if isQuestion {
                 session.updateTask(.waiting)
                 session.setPendingQuestions(
                     Self.parseQuestions(from: event.toolInput),
-                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .askUserQuestion)
+                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .askUserQuestion),
+                    agentId: agentId
                 )
             } else {
-                session.clearPendingQuestions()
-                session.updateTask(.working)
+                Self.settlePendingQuestion(in: session, afterToolEventFrom: agentId)
             }
 
         case .permissionRequest:
+            if let agentId {
+                session.updateSubagentTask(id: agentId, type: event.agentType, task: .waiting)
+            }
             session.updateTask(.waiting)
             if event.tool == "AskUserQuestion" {
                 session.setPendingQuestions(
                     Self.parseQuestions(from: event.toolInput),
-                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .askUserQuestion)
+                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .askUserQuestion),
+                    agentId: agentId
                 )
             } else {
                 let question = Self.buildPermissionQuestion(
                     provider: event.provider,
                     tool: event.tool,
                     toolInput: event.toolInput,
-                    permissionSuggestions: event.permissionSuggestions
+                    permissionSuggestions: event.permissionSuggestions,
+                    header: agentId.flatMap { session.subagents[$0]?.label }
                 )
                 session.setPendingQuestions(
                     [question],
-                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .permissionRequest)
+                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .permissionRequest),
+                    agentId: agentId
                 )
             }
 
         case .postToolUse:
             let success = event.status != "error"
-            session.recordPostToolUse(tool: event.tool, toolUseId: event.toolUseId, success: success)
-            session.clearPendingQuestions()
-            session.updateTask(.working)
+            session.recordPostToolUse(tool: event.tool, toolUseId: event.toolUseId, success: success, agentId: agentId)
+            if let agentId {
+                session.updateSubagentTask(id: agentId, type: event.agentType, task: .working)
+            } else if let tool = event.tool, SessionEvent.subagentSpawnTools.contains(tool), let spawnedAgentId = event.spawnedAgentId {
+                let toolInput = event.toolInput?.mapValues { $0.value }
+                session.linkSubagentSpawn(
+                    toolUseId: event.toolUseId,
+                    agentId: spawnedAgentId,
+                    type: toolInput?["subagent_type"] as? String,
+                    description: toolInput?["description"] as? String
+                )
+            }
+            Self.settlePendingQuestion(in: session, afterToolEventFrom: agentId)
 
         case .stop:
-            session.clearPendingQuestions()
-            session.updateTask(.idle)
+            if let runningSubagents = event.runningSubagents {
+                session.reconcileSubagents(running: runningSubagents)
+            }
+            session.clearSubagentSpawns()
+            // A background subagent can still be waiting on its card after the parent's turn ends.
+            if session.pendingQuestionLiveAgentId != nil, !session.pendingQuestions.isEmpty {
+                session.updateTask(.waiting)
+            } else {
+                session.clearPendingQuestions()
+                session.updateTask(.idle)
+            }
 
         case .subagentStop:
+            if let agentId {
+                session.finishSubagent(id: agentId)
+                if session.pendingQuestionAgentId == agentId, !session.pendingQuestions.isEmpty {
+                    session.clearPendingQuestions()
+                    session.updateTask(session.isProcessing ? .working : .idle)
+                }
+            }
             // Only wake a sleeping parent: it may still be working, or waiting on another agent's permission card.
             if session.task == .sleeping {
                 session.updateTask(.idle)
@@ -339,6 +394,20 @@ final class SessionStore {
         }
 
         return session
+    }
+
+    /// A tool event means its agent moved past any card it raised. The parent keeps waiting while
+    /// another agent's card is open; otherwise its own events mean it's working.
+    private static func settlePendingQuestion(in session: SessionData, afterToolEventFrom agentId: String?) {
+        let settledOwnCard = session.isPendingQuestion(ownedBy: agentId)
+        if settledOwnCard {
+            session.clearPendingQuestions()
+        }
+        if agentId == nil {
+            session.updateTask(session.pendingQuestions.isEmpty ? .working : .waiting)
+        } else if settledOwnCard {
+            session.updateTask(session.isProcessing ? .working : .idle)
+        }
     }
 
     func displaySessionNumber(for session: SessionData) -> Int {
@@ -691,13 +760,11 @@ final class SessionStore {
             responseData,
             for: context.requestId
         ) else {
-            session.clearPendingQuestions()
-            session.updateTask(.idle)
+            session.resolvePendingQuestion(relayed: false)
             return false
         }
 
-        session.clearPendingQuestions()
-        session.updateTask(.working)
+        session.resolvePendingQuestion(relayed: true)
         return true
     }
 
@@ -724,13 +791,11 @@ final class SessionStore {
             responseData,
             for: context.requestId
         ) else {
-            session.clearPendingQuestions()
-            session.updateTask(.idle)
+            session.resolvePendingQuestion(relayed: false)
             return false
         }
 
-        session.clearPendingQuestions()
-        session.updateTask(.working)
+        session.resolvePendingQuestion(relayed: true)
         return true
     }
 
@@ -741,8 +806,8 @@ final class SessionStore {
             return false
         }
 
-        // .working only when the broker actually relays the deny back to the hook;
-        // otherwise Claude isn't waiting on us, so drop to .idle.
+        // Working only when the broker actually relays the deny back to the hook;
+        // otherwise Claude isn't waiting on us, so drop to idle.
         let denySubmitted: Bool
         if let context = session.pendingQuestionResponseContext,
            let responseData = Self.cancellationResponse(for: context) {
@@ -754,8 +819,7 @@ final class SessionStore {
             denySubmitted = false
         }
 
-        session.clearPendingQuestions()
-        session.updateTask(denySubmitted ? .working : .idle)
+        session.resolvePendingQuestion(relayed: denySubmitted)
         return true
     }
 
@@ -993,7 +1057,8 @@ final class SessionStore {
         provider: AgentProvider,
         tool: String?,
         toolInput: [String: AnyCodable]?,
-        permissionSuggestions: [AnyCodable]?
+        permissionSuggestions: [AnyCodable]?,
+        header: String? = nil
     ) -> PendingQuestion {
         let toolName = tool ?? String(localized: "Tool", comment: "Stands in for the tool's name in a permission request that doesn't give one.")
         let input = toolInput?.mapValues { $0.value }
@@ -1008,7 +1073,7 @@ final class SessionStore {
 
         return PendingQuestion(
             question: description ?? String(localized: "\(toolName) wants to proceed", comment: "A permission request for a tool call; the argument is the tool's name."),
-            header: String(localized: "Permission Request"),
+            header: header ?? String(localized: "Permission Request"),
             options: options
         )
     }

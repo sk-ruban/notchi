@@ -105,6 +105,29 @@ final class AgentProviderAdapterTests: XCTestCase {
         XCTAssertEqual(event?.claudeProcessId, 12345)
     }
 
+    func testClaudeAdapterCarriesSubagentFieldsIntoTheHookEvent() throws {
+        let expectedRunning = [RunningSubagent(id: "agent-2", agentType: "Explore", description: "Count md files")]
+        let data = try JSONSerialization.data(withJSONObject: [
+            "session_id": "claude-session",
+            "cwd": "/tmp",
+            "event": "SubagentStart",
+            "status": "running_tool",
+            "agent_id": "agent-1",
+            "agent_type": "Explore",
+            "spawned_agent_id": "agent-3",
+            "running_subagents": [["id": "agent-2", "agent_type": "Explore", "description": "Count md files"]],
+        ])
+        let envelope = try JSONDecoder().decode(AgentHookEnvelope.self, from: data)
+
+        let event = ClaudeProviderAdapter().normalize(envelope)
+
+        XCTAssertEqual(event?.event, .subagentStarted)
+        XCTAssertEqual(event?.agentId, "agent-1")
+        XCTAssertEqual(event?.agentType, "Explore")
+        XCTAssertEqual(event?.spawnedAgentId, "agent-3")
+        XCTAssertEqual(event?.runningSubagents, expectedRunning)
+    }
+
     func testClaudeAdapterLeavesCodexStylePreambleIntact() throws {
         let prompt = """
         # Files mentioned by the user:
