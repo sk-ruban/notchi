@@ -58,6 +58,70 @@ final class NotchiStateMachineTests: XCTestCase {
         XCTAssertFalse(session.isProcessing)
     }
 
+    func testCodexSubagentShowsItsOwnCommandsUntilItsTranscriptSaysItFinished() async throws {
+        let expectedLabel = "Count txt"
+        let expectedCommands: [String?] = ["ls *.txt"]
+        let threadId = codexThreadId(createdAt: Date())
+        let sessionsFolder = FileManager.default.temporaryDirectory.appendingPathComponent("codex-sessions-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: sessionsFolder) }
+        let dayFolder = sessionsFolder.appendingPathComponent(Date().formatted(.verbatim(
+            "\(year: .defaultDigits)/\(month: .twoDigits)/\(day: .twoDigits)",
+            timeZone: .current,
+            calendar: Calendar(identifier: .gregorian)
+        )))
+        try FileManager.default.createDirectory(at: dayFolder, withIntermediateDirectories: true)
+        let parentTranscript = dayFolder.appendingPathComponent("rollout-parent.jsonl")
+        let subagentTranscript = dayFolder.appendingPathComponent("rollout-\(threadId).jsonl")
+        try "{}\n".write(to: parentTranscript, atomically: true, encoding: .utf8)
+        let sessionId = "codex-subagent-\(UUID().uuidString)"
+        let sessionKey = ProviderSessionKey(provider: .codex, rawSessionId: sessionId)
+        NotchiStateMachine.shared.handleEvent(makeEvent(
+            sessionId: sessionId,
+            provider: .codex,
+            transcriptPath: parentTranscript.path,
+            event: .userPromptSubmitted,
+            status: "processing",
+            userPrompt: "count files"
+        ))
+        try await Task.sleep(for: .milliseconds(200))
+
+        // The transcript opens with a copy of the parent's history, which isn't the subagent's own work.
+        try """
+        {"type":"session_meta","ordinal":0,"payload":{"subagent_history_start_ordinal":2}}
+        {"type":"response_item","ordinal":1,"payload":{"type":"custom_tool_call","name":"exec","call_id":"parent-call","input":"tools.exec_command({cmd:\\"pwd\\"})"}}
+        {"type":"event_msg","ordinal":2,"payload":{"type":"task_started","turn_id":"turn-1"}}
+        {"type":"response_item","ordinal":3,"payload":{"type":"custom_tool_call","name":"exec","call_id":"own-call","input":"tools.exec_command({cmd:\\"ls *.txt\\"})"}}
+
+        """.write(to: subagentTranscript, atomically: true, encoding: .utf8)
+        try append(
+            #"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","kind":"started","agent_thread_id":"\#(threadId)","agent_path":"/root/count_txt"}}}"#,
+            to: parentTranscript
+        )
+        let session = try XCTUnwrap(SessionStore.shared.session(for: sessionKey))
+        let appeared = await waitUntil(timeout: 3) { session.subagents[threadId]?.events.isEmpty == false }
+        XCTAssertTrue(appeared)
+        XCTAssertEqual(session.subagents[threadId]?.label, expectedLabel)
+        XCTAssertEqual(session.subagents[threadId]?.events.map(\.description), expectedCommands)
+
+        try append(#"{"type":"event_msg","ordinal":4,"payload":{"type":"task_complete","turn_id":"turn-1"}}"#, to: subagentTranscript)
+        let finished = await waitUntil(timeout: 3) { session.subagents.isEmpty }
+
+        XCTAssertTrue(finished)
+    }
+
+    /// Codex thread ids are UUIDv7s, which start with their creation time in milliseconds.
+    private func codexThreadId(createdAt date: Date) -> String {
+        let time = String(format: "%012llx", UInt64(date.timeIntervalSince1970 * 1000))
+        return "\(time.prefix(8))-\(time.suffix(4))-7000-8000-\(UUID().uuidString.suffix(12).lowercased())"
+    }
+
+    private func append(_ line: String, to file: URL) throws {
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data((line + "\n").utf8))
+    }
+
     func testInterruptClearsTheSessionsSubagents() {
         let stateMachine = NotchiStateMachine.shared
         let sessionId = "interrupt-subagents-\(UUID().uuidString)"

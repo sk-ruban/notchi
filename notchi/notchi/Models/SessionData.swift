@@ -650,13 +650,18 @@ final class SessionData: Identifiable {
     }
 
     func finishSubagent(id: String) {
-        finishedSubagentSpawns[id] = SubagentSpawn(
-            toolUseId: subagents[id]?.spawnToolUseId,
-            type: subagents[id]?.type,
-            description: subagents[id]?.description
-        )
         linkedSubagentSpawns.removeValue(forKey: id)
-        guard var subagent = subagents.removeValue(forKey: id) else { return }
+        guard var subagent = subagents.removeValue(forKey: id) else {
+            // A repeated stop, or the first notchi hears of it.
+            finishedSubagentSpawns[id] = finishedSubagentSpawns[id]
+                ?? SubagentSpawn(toolUseId: nil, type: nil, description: nil)
+            return
+        }
+        finishedSubagentSpawns[id] = SubagentSpawn(
+            toolUseId: subagent.spawnToolUseId,
+            type: subagent.type,
+            description: subagent.description
+        )
         subagent.finishedAt = Date()
         finishedSubagents[id] = subagent
         if finishedSubagents.count > Self.maxFinishedSubagents,

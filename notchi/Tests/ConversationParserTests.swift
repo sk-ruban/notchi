@@ -300,6 +300,30 @@ final class ConversationParserTests: XCTestCase {
         return result.events
     }
 
+    func testParseIncrementalReportsCodexSubagentsThatStartedOrWereContinued() async throws {
+        let expectedSubagents = [
+            CodexSubagent(threadId: "thread-1", name: "Count txt"),
+            CodexSubagent(threadId: "thread-2", name: "Count md"),
+        ]
+        let sessionKey = ProviderSessionKey(provider: .codex, rawSessionId: "codex-\(UUID().uuidString)")
+        let transcript = tempDirectoryURL.appendingPathComponent("\(UUID().uuidString).jsonl")
+        let activities = [
+            ("started", "thread-1", "/root/count_txt"),
+            ("completed", "thread-1", "/root/count_txt"),
+            ("interacted", "thread-2", "/root/count_md"),
+            ("interrupted", "thread-2", "/root/count_md"),
+        ]
+        let lines = activities.map { kind, threadId, path in
+            #"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","kind":"\#(kind)","agent_thread_id":"\#(threadId)","agent_path":"\#(path)"}}}"# + "\n"
+        }
+        try lines.joined().write(to: transcript, atomically: true, encoding: .utf8)
+
+        let result = await ConversationParser.shared.parseIncremental(sessionKey: sessionKey, transcriptPath: transcript.path)
+        await ConversationParser.shared.resetState(for: sessionKey)
+
+        XCTAssertEqual(result.subagents, expectedSubagents)
+    }
+
     func testParseIncrementalMarksCodexTurnAbortedAsInterrupted() async throws {
         let sessionKey = ProviderSessionKey(provider: .codex, rawSessionId: "codex-\(UUID().uuidString)")
         let transcriptPath = tempDirectoryURL
