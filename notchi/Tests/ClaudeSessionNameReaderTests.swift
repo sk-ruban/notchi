@@ -49,6 +49,26 @@ final class ClaudeSessionNameReaderTests: XCTestCase {
         XCTAssertNil(ClaudeSessionNameReader.name(forProcessId: 101, sessionId: "s-1", in: root))
     }
 
+    func testFindsNameBySessionIdWithoutTheProcessId() throws {
+        try writeRegistry(processId: 101, #"{"sessionId":"s-1","name":"tally-domain-audit","nameSource":"user"}"#)
+        try writeRegistry(processId: 102, #"{"sessionId":"s-2","name":"billing-fix","nameSource":"user"}"#)
+
+        XCTAssertEqual(ClaudeSessionNameReader.name(forSessionId: "s-2", in: root), "billing-fix")
+    }
+
+    func testSessionIdLookupIgnoresGeneratedNames() throws {
+        try writeRegistry(processId: 101, #"{"sessionId":"s-1","name":"notchi-66","nameSource":"derived"}"#)
+
+        XCTAssertNil(ClaudeSessionNameReader.name(forSessionId: "s-1", in: root))
+    }
+
+    func testSessionIdLookupReturnsNilWhenNoRegistryMatchesOrTheFolderIsMissing() throws {
+        try writeRegistry(processId: 101, #"{"sessionId":"s-1","name":"tally-domain-audit","nameSource":"user"}"#)
+
+        XCTAssertNil(ClaudeSessionNameReader.name(forSessionId: "other", in: root))
+        XCTAssertNil(ClaudeSessionNameReader.name(forSessionId: "s-1", in: root.appendingPathComponent("missing")))
+    }
+
     private func writeRegistry(processId: Int, _ json: String) throws {
         try json.write(
             to: root.appendingPathComponent("sessions/\(processId).json"),
