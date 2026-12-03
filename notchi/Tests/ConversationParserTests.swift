@@ -241,6 +241,23 @@ final class ConversationParserTests: XCTestCase {
         XCTAssertEqual(events.first?.toolInput?["command"]?.value as? String, expectedCommand)
     }
 
+    func testParseIncrementalUnescapesABacktickQuotedCommandFromACodexScript() async throws {
+        let expectedCommand = "echo `date` \\d\nls"
+        let events = try await parseCodexEvents([
+            codexScriptCall(id: "call-1", #"await tools.exec_command({cmd: `echo \`date\` \\d\nls`});"#),
+        ])
+
+        XCTAssertEqual(events.first?.toolInput?["command"]?.value as? String, expectedCommand)
+    }
+
+    func testParseIncrementalIgnoresApprovalSettingsInsideACodexCommandsText() async throws {
+        let events = try await parseCodexEvents([
+            codexScriptCall(id: "call-1", #"await tools.exec_command({"cmd": `echo 'sandbox_permissions:"require_escalated"'`});"#),
+        ])
+
+        XCTAssertEqual(events.map(\.event), [.preToolUse])
+    }
+
     func testParseIncrementalMarksAFailedCodexScriptAsAnError() async throws {
         let events = try await parseCodexEvents([
             codexScriptCall(id: "call-1", #"await tools.exec_command({cmd:"false"});"#),

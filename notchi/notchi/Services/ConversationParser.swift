@@ -486,17 +486,13 @@ actor ConversationParser {
         // Newer Codex versions run commands from a short script: `tools.exec_command({cmd:"ls"})`.
         case "exec":
             guard let script = payload["input"] as? String, script.contains("tools.exec_command") else { return nil }
-            var input: [String: AnyCodable] = [:]
-            if let command = codexScriptArgument("cmd", in: script) {
-                input["command"] = AnyCodable(command)
-            }
-            if let justification = codexScriptArgument("justification", in: script) {
-                input["justification"] = AnyCodable(justification)
-            }
+            let arguments = codexScriptArguments(in: script)
+            let input = ["command": arguments["cmd"], "justification": arguments["justification"]]
+                .compactMapValues { $0.map { AnyCodable($0) } }
             return CodexToolCall(
                 tool: "Bash",
                 input: input.isEmpty ? nil : input,
-                requiresApproval: codexScriptArgument("sandbox_permissions", in: script) == "require_escalated"
+                requiresApproval: arguments["sandbox_permissions"] == "require_escalated"
             )
 
         default:
@@ -504,17 +500,37 @@ actor ConversationParser {
         }
     }
 
-    /// The first string literal passed as `name` in a Codex script.
-    private static func codexScriptArgument(_ name: String, in script: String) -> String? {
-        let quoted = #""(?:[^"\\]|\\.)*""#
-        let backticked = #"`(?:[^`\\]|\\.)*`"#
-        guard let regex = try? Regex(#"\b\#(name)["']?\s*:\s*(\#(quoted)|\#(backticked))"#),
-              let literal = script.firstMatch(of: regex)?.output[1].substring else {
-            return nil
+    /// The string arguments in a Codex script, keeping the first of each name. Matching every string whole
+    /// keeps text inside a command from being read as an argument.
+    private static func codexScriptArguments(in script: String) -> [String: String] {
+        let string = #/
+            (?: ["']? (?<name> \w+ ) ["']? \s* : \s* )?
+            (?<literal>
+                "  [^"\\\n]* (?: \\. [^"\\\n]* )* "
+              | '  [^'\\\n]* (?: \\. [^'\\\n]* )* '
+              | `  [^`\\]*   (?: \\. [^`\\]*   )* `
+            )
+        /#.dotMatchesNewlines()
+
+        return script.matches(of: string).reduce(into: [:]) { arguments, match in
+            guard let name = match.output.name.map(String.init), arguments[name] == nil else { return }
+            arguments[name] = unescapedScriptString(match.output.literal)
+        }
+    }
+
+    private static func unescapedScriptString(_ literal: Substring) -> String {
+        if let decoded = try? JSONSerialization.jsonObject(with: Data(literal.utf8), options: .fragmentsAllowed) as? String {
+            return decoded
         }
 
-        let decoded = try? JSONSerialization.jsonObject(with: Data(literal.utf8), options: .fragmentsAllowed)
-        return decoded as? String ?? String(literal.dropFirst().dropLast())
+        // Only double-quoted strings can be JSON.
+        return String(literal.dropFirst().dropLast()).replacing(#/\\(.)/#.dotMatchesNewlines()) { match in
+            switch match.output.1 {
+            case "n": "\n"
+            case "t": "\t"
+            default: String(match.output.1)
+            }
+        }
     }
 
     /// Function calls output plain text; scripts output a list of text parts.
