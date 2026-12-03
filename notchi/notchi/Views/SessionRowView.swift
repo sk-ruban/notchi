@@ -63,6 +63,9 @@ struct SessionRowView: View {
             .cornerRadius(6)
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            SessionColorMenu(session: session)
+        }
         .onHover(perform: onHover)
     }
 
@@ -80,8 +83,9 @@ struct SessionRowView: View {
         providerAccentColor
     }
 
+    /// The session's picked color when it has one, so the row matches its sprite.
     private var providerAccentColor: Color {
-        session.provider.accentColor
+        SessionColorStore.shared.color(for: session)?.color ?? session.provider.accentColor
     }
 
     private var badgeAccount: ClaudeAccount? {
