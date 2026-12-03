@@ -119,6 +119,25 @@ final class ClaudeUsageService {
     }
 
     func connectAndStartPolling() {
+        connect(keepsRetryingWithoutLogin: false)
+    }
+
+    /// Forgets the login used so far and connects with the one Claude Code holds now. After `/login`
+    /// with another account the old token keeps answering, so polling alone never notices the switch.
+    func reloadAccount() {
+        guard !isLoading else { return }
+        // Loading from here, not from the connect's task, so a second press can't slip in before it.
+        isLoading = true
+        cachedToken = nil
+        consecutiveRateLimits = 0
+        dependencies.clearCachedOAuthToken()
+        dependencies.forgetCredentialReads()
+        clearUsage()
+        // Usage was on until this press, so a login that can't be read is retried, not switched off.
+        connect(keepsRetryingWithoutLogin: true)
+    }
+
+    private func connect(keepsRetryingWithoutLogin: Bool) {
         dependencies.setUsageEnabled(true)
         clearTransientState()
         clearOAuthBackoffState()
@@ -141,7 +160,7 @@ final class ClaudeUsageService {
             guard externalStopGeneration == stop else { return }
             guard let resolution else {
                 presentReconnectRequired(message: String(localized: "Claude authentication needs attention."))
-                if currentUsage != nil {
+                if currentUsage != nil || keepsRetryingWithoutLogin {
                     scheduleSelfHealRetry()
                 } else {
                     dependencies.setUsageEnabled(false)
@@ -1059,6 +1078,19 @@ final class ClaudeUsageService {
         statusMessage = nil
         isUsageStale = false
         recoveryAction = .none
+    }
+
+    /// Another login's numbers must not stay on screen, or come back from saved state, while its own load.
+    private func clearUsage() {
+        currentUsage = nil
+        currentWeeklyUsage = nil
+        currentModelUsage = nil
+        currentModelUsageName = nil
+        currentExtraUsage = nil
+        isUsingExtraUsage = false
+        lastObservedExtraUsageCredits = nil
+        extraUsageResetMarker = nil
+        dependencies.saveExtraUsageObservation(nil)
     }
 
     private func reconcileExtraUsageState(
