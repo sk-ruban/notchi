@@ -76,6 +76,9 @@ struct EmotionAnalysisSettingsView: View {
         .onAppear {
             savedApiKeyInput = apiKeyInput
             hasClaudeCodeFallback = EmotionAnalysisCredentials.shared.claudeSettingsConfig() != nil
+            if hasApiKey {
+                testEmotionAnalysis()
+            }
         }
         .onDisappear {
             saveApiKey(for: provider)
