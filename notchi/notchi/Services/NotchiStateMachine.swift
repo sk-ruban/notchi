@@ -53,10 +53,11 @@ final class NotchiStateMachine {
 
     private struct FollowedDevinSession {
         let startedAt = Date()
-        var checksLeft = 0
+        /// Checks in a row that found nothing new.
+        var quietChecks = 0
         var finishedIds: Set<String> = []
-        /// A dismissed session comes back without its subagents' names.
-        var descriptionsById: [String: String] = [:]
+        /// Names the session itself can lose: on Stop, or by being dismissed.
+        var spawnsById: [String: SubagentSpawn] = [:]
         var task: Task<Void, Never>?
     }
 
@@ -68,7 +69,9 @@ final class NotchiStateMachine {
     private static let syncDebounce: Duration = .milliseconds(100)
     private static let defaultDevinSubagentCheckInterval: Duration = .seconds(1)
     /// A subagent takes a moment to reach Devin's database after it's asked for.
-    private static let devinSubagentChecksWhenNoneRun = 5
+    private static let maxQuietDevinChecksWithNoneRunning = 5
+    /// A subagent's next tool call or its end comes with a hook event, which starts the checks again.
+    private static let maxQuietDevinChecksWhileRunning = 60
     private static let codexSubagentLookupAttempts = 10
     private static let codexSubagentLookupInterval: Duration = .milliseconds(250)
     private static let waitingClearGuard: TimeInterval = 2.0
@@ -135,9 +138,9 @@ final class NotchiStateMachine {
         }
         if isNewSession {
             resumeFollowingCodexSubagents(of: event.sessionKey)
-            if followedDevinSessions[event.sessionKey] != nil {
-                followDevinSubagents(of: event.sessionKey)
-            }
+        }
+        if let followed = followedDevinSessions[event.sessionKey], followed.task == nil {
+            followDevinSubagents(of: event.sessionKey)
         }
         refreshProcessMonitoring()
         refreshCodexThreadMetadataMonitoring()
@@ -196,12 +199,13 @@ final class NotchiStateMachine {
             }
 
         case .postToolUse:
-            // Started here rather than on the next check, which can come after its parent's Stop forgets its name.
-            if event.provider == .devin,
-               event.toolInput?["is_background"]?.value as? Bool == true,
-               let agentId = event.spawnedAgentId,
-               followedDevinSessions[event.sessionKey]?.finishedIds.contains(agentId) == false {
-                applyDevinSubagentEvent(.subagentStarted, agentId: agentId, to: event.sessionKey)
+            if event.provider == .devin, let agentId = event.spawnedAgentId {
+                followDevinSubagents(of: event.sessionKey)
+                followedDevinSessions[event.sessionKey]?.spawnsById[agentId] = SubagentSpawn(
+                    toolUseId: event.toolUseId,
+                    type: nil,
+                    description: event.toolInput?["description"]?.value as? String
+                )
             }
             if let transcriptPath {
                 scheduleFileSync(sessionKey: event.sessionKey, transcriptPath: transcriptPath)
@@ -307,6 +311,7 @@ final class NotchiStateMachine {
 
             if !result.messages.isEmpty {
                 sessionStore.recordAssistantMessages(result.messages, for: sessionKey)
+                sessionStore.session(for: sessionKey)?.resetSleepTimer()
             }
 
             applyReplyUsage(result, for: sessionKey)
@@ -364,10 +369,10 @@ final class NotchiStateMachine {
         }
     }
 
-    /// Checks Devin's database while a session has subagents running, then stops.
+    /// Checks Devin's database while a session's subagents are busy.
     private func followDevinSubagents(of sessionKey: ProviderSessionKey) {
         var followed = followedDevinSessions[sessionKey] ?? FollowedDevinSession()
-        followed.checksLeft = Self.devinSubagentChecksWhenNoneRun
+        followed.quietChecks = 0
         if followed.task == nil {
             let startedAt = followed.startedAt
             followed.task = Task { await checkDevinSubagents(of: sessionKey, activeSince: startedAt) }
@@ -377,23 +382,35 @@ final class NotchiStateMachine {
 
     private func checkDevinSubagents(of sessionKey: ProviderSessionKey, activeSince startedAt: Date) async {
         let read = readDevinSubagents
-        while let checksLeft = followedDevinSessions[sessionKey]?.checksLeft, checksLeft > 0 {
+        var previous: [DevinSubagent] = []
+
+        while true {
             let subagents = await Task.detached { read(sessionKey.rawSessionId, startedAt) }.value
             guard !Task.isCancelled else { return }
-            guard let session = sessionStore.session(for: sessionKey) else { break }
+            guard let session = sessionStore.session(for: sessionKey) else {
+                followedDevinSessions.removeValue(forKey: sessionKey)
+                return
+            }
 
             for subagent in subagents {
                 updateDevinSubagent(subagent, in: session)
             }
-            if session.subagents.isEmpty {
-                followedDevinSessions[sessionKey]?.checksLeft -= 1
-            } else {
-                followedDevinSessions[sessionKey]?.checksLeft = Self.devinSubagentChecksWhenNoneRun
+
+            let quietChecks = subagents == previous ? (followedDevinSessions[sessionKey]?.quietChecks ?? 0) + 1 : 0
+            followedDevinSessions[sessionKey]?.quietChecks = quietChecks
+            previous = subagents
+            if session.subagents.isEmpty, quietChecks >= Self.maxQuietDevinChecksWithNoneRunning {
+                followedDevinSessions.removeValue(forKey: sessionKey)
+                return
             }
+            if quietChecks >= Self.maxQuietDevinChecksWhileRunning {
+                followedDevinSessions[sessionKey]?.task = nil
+                return
+            }
+
             try? await Task.sleep(for: devinSubagentCheckInterval)
             guard !Task.isCancelled else { return }
         }
-        followedDevinSessions.removeValue(forKey: sessionKey)
     }
 
     private func updateDevinSubagent(_ subagent: DevinSubagent, in session: SessionData) {
@@ -401,13 +418,22 @@ final class NotchiStateMachine {
 
         let isNewlyFinished = subagent.isFinished && !followed.finishedIds.contains(subagent.id)
         if session.subagents[subagent.id] == nil, !subagent.isFinished || isNewlyFinished {
-            if let description = followed.descriptionsById[subagent.id] {
-                session.linkSubagentSpawn(toolUseId: nil, agentId: subagent.id, type: nil, description: description)
+            if let spawn = followed.spawnsById[subagent.id] {
+                session.linkSubagentSpawn(
+                    toolUseId: spawn.toolUseId,
+                    agentId: subagent.id,
+                    type: spawn.type,
+                    description: spawn.description
+                )
             }
             applyDevinSubagentEvent(.subagentStarted, agentId: subagent.id, to: session.sessionKey)
         }
-        if let description = session.subagents[subagent.id]?.description {
-            followed.descriptionsById[subagent.id] = description
+        if let running = session.subagents[subagent.id] {
+            followed.spawnsById[subagent.id] = SubagentSpawn(
+                toolUseId: running.spawnToolUseId,
+                type: running.type,
+                description: running.description
+            )
         }
 
         session.moveToolCalls(subagent.toolUseIds, toSubagent: subagent.id)
@@ -425,10 +451,7 @@ final class NotchiStateMachine {
         let parsed = ParsedSessionEvent(
             id: "\(event.rawValue)-\(agentId)",
             event: event,
-            status: "processing",
-            tool: nil,
-            toolInput: nil,
-            toolUseId: nil
+            status: "processing"
         )
         applyParsedSessionEvents([parsed], for: sessionKey, agentId: agentId)
     }
@@ -504,6 +527,7 @@ final class NotchiStateMachine {
                 )
             )
         }
+        session.resetSleepTimer()
     }
 
     func reconcileFileSyncResult(_ result: ParseResult, for sessionKey: ProviderSessionKey, hasActiveWatcher: Bool) {

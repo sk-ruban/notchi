@@ -42,9 +42,9 @@ nonisolated struct ParsedSessionEvent: Sendable {
     let id: String
     let event: NormalizedAgentEvent
     let status: String
-    let tool: String?
-    let toolInput: [String: AnyCodable]?
-    let toolUseId: String?
+    var tool: String? = nil
+    var toolInput: [String: AnyCodable]? = nil
+    var toolUseId: String? = nil
 }
 
 nonisolated private struct CodexToolCall: Sendable {
@@ -123,6 +123,7 @@ actor ConversationParser {
             return Self.emptyResult
         }
 
+        let isCatchingUp = lastFileOffset[stateKey] == nil
         var currentOffset = lastFileOffset[stateKey] ?? 0
 
         if fileSize < currentOffset {
@@ -202,7 +203,9 @@ actor ConversationParser {
                         events.append(event)
                     }
                 }
-                if let subagent = Self.parseCodexSubagentActivity(from: json) {
+                // Catching up on a session notchi never saw start would replay every subagent it ever had.
+                if !isCatchingUp || codexSubagentHistoryStart[stateKey] != nil,
+                   let subagent = Self.parseCodexSubagentActivity(from: json) {
                     subagents.append(subagent)
                 }
 
@@ -449,10 +452,7 @@ actor ConversationParser {
         return ParsedSessionEvent(
             id: "\(event.rawValue)-\(payload["turn_id"] as? String ?? "")",
             event: event,
-            status: "processing",
-            tool: nil,
-            toolInput: nil,
-            toolUseId: nil
+            status: "processing"
         )
     }
 

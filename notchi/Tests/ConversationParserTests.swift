@@ -305,8 +305,24 @@ final class ConversationParserTests: XCTestCase {
             CodexSubagent(threadId: "thread-1", name: "Count txt"),
             CodexSubagent(threadId: "thread-2", name: "Count md"),
         ]
+
+        let subagents = try await parseCodexSubagentActivity(afterMarkingPosition: true)
+
+        XCTAssertEqual(subagents, expectedSubagents)
+    }
+
+    func testParseIncrementalSkipsEarlierCodexSubagentsWhenCatchingUpOnASession() async throws {
+        let subagents = try await parseCodexSubagentActivity(afterMarkingPosition: false)
+
+        XCTAssertEqual(subagents, [])
+    }
+
+    private func parseCodexSubagentActivity(afterMarkingPosition marksPosition: Bool) async throws -> [CodexSubagent] {
         let sessionKey = ProviderSessionKey(provider: .codex, rawSessionId: "codex-\(UUID().uuidString)")
         let transcript = tempDirectoryURL.appendingPathComponent("\(UUID().uuidString).jsonl")
+        if marksPosition {
+            await ConversationParser.shared.markCurrentPosition(sessionKey: sessionKey, transcriptPath: transcript.path)
+        }
         let activities = [
             ("started", "thread-1", "/root/count_txt"),
             ("completed", "thread-1", "/root/count_txt"),
@@ -320,8 +336,7 @@ final class ConversationParserTests: XCTestCase {
 
         let result = await ConversationParser.shared.parseIncremental(sessionKey: sessionKey, transcriptPath: transcript.path)
         await ConversationParser.shared.resetState(for: sessionKey)
-
-        XCTAssertEqual(result.subagents, expectedSubagents)
+        return result.subagents
     }
 
     func testParseIncrementalMarksCodexTurnAbortedAsInterrupted() async throws {
