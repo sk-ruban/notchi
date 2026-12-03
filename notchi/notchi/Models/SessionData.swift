@@ -86,7 +86,7 @@ final class SessionData: Identifiable {
     private var sleepTimer: Task<Void, Never>?
 
     private static let maxEvents = 20
-    // Devin's subagent calls never report a start, so only Stop would otherwise drain them.
+    // A denied or failed call starts no subagent, so only Stop would otherwise drain it.
     static let maxPendingSubagentSpawns = 32
     private static let maxFinishedSubagents = 32
     private static let storedPromptMaxLength = 2000
