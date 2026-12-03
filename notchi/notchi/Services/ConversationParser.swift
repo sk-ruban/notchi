@@ -414,7 +414,7 @@ actor ConversationParser {
         }
 
         switch payloadType {
-        case "function_call":
+        case "function_call", "custom_tool_call":
             guard let callID = payload["call_id"] as? String,
                   let toolCall = parseCodexToolCall(from: payload) else {
                 return []
@@ -443,13 +443,13 @@ actor ConversationParser {
             }
             return events
 
-        case "function_call_output":
+        case "function_call_output", "custom_tool_call_output":
             guard let callID = payload["call_id"] as? String,
                   let toolCall = toolCallsById.removeValue(forKey: callID) else {
                 return []
             }
 
-            let output = payload["output"] as? String ?? ""
+            let output = codexToolOutputText(payload["output"])
             return [ParsedSessionEvent(
                 id: "tool-end-\(callID)",
                 event: .postToolUse,
@@ -483,9 +483,46 @@ actor ConversationParser {
                 requiresApproval: arguments?["sandbox_permissions"] as? String == "require_escalated"
             )
 
+        // Newer Codex versions run commands from a short script: `tools.exec_command({cmd:"ls"})`.
+        case "exec":
+            guard let script = payload["input"] as? String, script.contains("tools.exec_command") else { return nil }
+            var input: [String: AnyCodable] = [:]
+            if let command = codexScriptArgument("cmd", in: script) {
+                input["command"] = AnyCodable(command)
+            }
+            if let justification = codexScriptArgument("justification", in: script) {
+                input["justification"] = AnyCodable(justification)
+            }
+            return CodexToolCall(
+                tool: "Bash",
+                input: input.isEmpty ? nil : input,
+                requiresApproval: codexScriptArgument("sandbox_permissions", in: script) == "require_escalated"
+            )
+
         default:
             return nil
         }
+    }
+
+    /// The first string literal passed as `name` in a Codex script.
+    private static func codexScriptArgument(_ name: String, in script: String) -> String? {
+        let quoted = #""(?:[^"\\]|\\.)*""#
+        let backticked = #"`(?:[^`\\]|\\.)*`"#
+        guard let regex = try? Regex(#"\b\#(name)["']?\s*:\s*(\#(quoted)|\#(backticked))"#),
+              let literal = script.firstMatch(of: regex)?.output[1].substring else {
+            return nil
+        }
+
+        let decoded = try? JSONSerialization.jsonObject(with: Data(literal.utf8), options: .fragmentsAllowed)
+        return decoded as? String ?? String(literal.dropFirst().dropLast())
+    }
+
+    /// Function calls output plain text; scripts output a list of text parts.
+    private static func codexToolOutputText(_ output: Any?) -> String {
+        if let parts = output as? [[String: Any]] {
+            return parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        }
+        return output as? String ?? ""
     }
 
     private static func parseCodexExecArguments(from arguments: String?) -> [String: Any]? {
@@ -499,6 +536,10 @@ actor ConversationParser {
     }
 
     private static func isSuccessfulCodexToolOutput(_ output: String) -> Bool {
+        if output.hasPrefix("Script failed") || output.hasPrefix("aborted") {
+            return false
+        }
+
         if let match = output.firstMatch(of: /Process exited with code (\d+)/) {
             return match.1 == "0"
         }
