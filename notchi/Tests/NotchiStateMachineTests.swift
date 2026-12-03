@@ -61,6 +61,79 @@ final class NotchiStateMachineTests: XCTestCase {
     func testCodexSubagentShowsItsOwnCommandsUntilItsTranscriptSaysItFinished() async throws {
         let expectedLabel = "Count txt"
         let expectedCommands: [String?] = ["ls *.txt"]
+        let codex = try await startCodexSession()
+        try codex.writeSubagentTranscript()
+        try append(codex.subagentStarted, to: codex.parentTranscript)
+        let session = try XCTUnwrap(SessionStore.shared.session(for: codex.sessionKey))
+
+        let appeared = await waitUntil(timeout: 3) { session.subagents[codex.threadId]?.events.isEmpty == false }
+        XCTAssertTrue(appeared)
+        XCTAssertEqual(session.subagents[codex.threadId]?.label, expectedLabel)
+        XCTAssertEqual(session.subagents[codex.threadId]?.events.map(\.description), expectedCommands)
+
+        try append(#"{"type":"event_msg","ordinal":4,"payload":{"type":"task_complete","turn_id":"turn-1"}}"#, to: codex.subagentTranscript)
+        let finished = await waitUntil(timeout: 3) { session.subagents.isEmpty }
+
+        XCTAssertTrue(finished)
+    }
+
+    func testCodexSubagentAppearsWhenItsTranscriptIsWrittenAfterItsParentNamesIt() async throws {
+        let codex = try await startCodexSession()
+        try append(codex.subagentStarted, to: codex.parentTranscript)
+        try await Task.sleep(for: .milliseconds(500))
+
+        try codex.writeSubagentTranscript()
+        let session = try XCTUnwrap(SessionStore.shared.session(for: codex.sessionKey))
+        let appeared = await waitUntil(timeout: 3) { session.subagents[codex.threadId] != nil }
+
+        XCTAssertTrue(appeared)
+    }
+
+    func testRunningCodexSubagentReturnsWithItsDismissedSession() async throws {
+        let expectedLabel = "Count txt"
+        let codex = try await startCodexSession()
+        try codex.writeSubagentTranscript()
+        try append(codex.subagentStarted, to: codex.parentTranscript)
+        let appeared = await waitUntil(timeout: 3) {
+            SessionStore.shared.session(for: codex.sessionKey)?.subagents.isEmpty == false
+        }
+        XCTAssertTrue(appeared, "precondition: the subagent is running")
+
+        NotchiStateMachine.shared.dismissSession(matchingStableId: codex.sessionKey.stableId)
+        sendCodexPrompt(codex)
+        try append(
+            #"{"type":"response_item","ordinal":4,"payload":{"type":"custom_tool_call","name":"exec","call_id":"later-call","input":"tools.exec_command({cmd:\"wc -l a.txt\"})"}}"#,
+            to: codex.subagentTranscript
+        )
+        let session = try XCTUnwrap(SessionStore.shared.session(for: codex.sessionKey))
+        _ = await waitUntil(timeout: 3) { session.subagents[codex.threadId] != nil }
+
+        XCTAssertEqual(session.subagents[codex.threadId]?.label, expectedLabel)
+    }
+
+    private struct CodexSessionFixture {
+        let sessionKey: ProviderSessionKey
+        let threadId: String
+        let parentTranscript: URL
+        let subagentTranscript: URL
+
+        var subagentStarted: String {
+            #"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","kind":"started","agent_thread_id":"\#(threadId)","agent_path":"/root/count_txt"}}}"#
+        }
+
+        /// Opens with a copy of the parent's history, which isn't the subagent's own work.
+        func writeSubagentTranscript() throws {
+            try """
+            {"type":"session_meta","ordinal":0,"payload":{"subagent_history_start_ordinal":2}}
+            {"type":"response_item","ordinal":1,"payload":{"type":"custom_tool_call","name":"exec","call_id":"parent-call","input":"tools.exec_command({cmd:\\"pwd\\"})"}}
+            {"type":"event_msg","ordinal":2,"payload":{"type":"task_started","turn_id":"turn-1"}}
+            {"type":"response_item","ordinal":3,"payload":{"type":"custom_tool_call","name":"exec","call_id":"own-call","input":"tools.exec_command({cmd:\\"ls *.txt\\"})"}}
+
+            """.write(to: subagentTranscript, atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func startCodexSession() async throws -> CodexSessionFixture {
         let threadId = codexThreadId(createdAt: Date())
         let sessionsFolder = FileManager.default.temporaryDirectory.appendingPathComponent("codex-sessions-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: sessionsFolder) }
@@ -70,43 +143,27 @@ final class NotchiStateMachineTests: XCTestCase {
             calendar: Calendar(identifier: .gregorian)
         )))
         try FileManager.default.createDirectory(at: dayFolder, withIntermediateDirectories: true)
-        let parentTranscript = dayFolder.appendingPathComponent("rollout-parent.jsonl")
-        let subagentTranscript = dayFolder.appendingPathComponent("rollout-\(threadId).jsonl")
-        try "{}\n".write(to: parentTranscript, atomically: true, encoding: .utf8)
-        let sessionId = "codex-subagent-\(UUID().uuidString)"
-        let sessionKey = ProviderSessionKey(provider: .codex, rawSessionId: sessionId)
+        let codex = CodexSessionFixture(
+            sessionKey: ProviderSessionKey(provider: .codex, rawSessionId: "codex-subagent-\(UUID().uuidString)"),
+            threadId: threadId,
+            parentTranscript: dayFolder.appendingPathComponent("rollout-parent.jsonl"),
+            subagentTranscript: dayFolder.appendingPathComponent("rollout-\(threadId).jsonl")
+        )
+        try "{}\n".write(to: codex.parentTranscript, atomically: true, encoding: .utf8)
+        sendCodexPrompt(codex)
+        try await Task.sleep(for: .milliseconds(200))
+        return codex
+    }
+
+    private func sendCodexPrompt(_ codex: CodexSessionFixture) {
         NotchiStateMachine.shared.handleEvent(makeEvent(
-            sessionId: sessionId,
+            sessionId: codex.sessionKey.rawSessionId,
             provider: .codex,
-            transcriptPath: parentTranscript.path,
+            transcriptPath: codex.parentTranscript.path,
             event: .userPromptSubmitted,
             status: "processing",
             userPrompt: "count files"
         ))
-        try await Task.sleep(for: .milliseconds(200))
-
-        // The transcript opens with a copy of the parent's history, which isn't the subagent's own work.
-        try """
-        {"type":"session_meta","ordinal":0,"payload":{"subagent_history_start_ordinal":2}}
-        {"type":"response_item","ordinal":1,"payload":{"type":"custom_tool_call","name":"exec","call_id":"parent-call","input":"tools.exec_command({cmd:\\"pwd\\"})"}}
-        {"type":"event_msg","ordinal":2,"payload":{"type":"task_started","turn_id":"turn-1"}}
-        {"type":"response_item","ordinal":3,"payload":{"type":"custom_tool_call","name":"exec","call_id":"own-call","input":"tools.exec_command({cmd:\\"ls *.txt\\"})"}}
-
-        """.write(to: subagentTranscript, atomically: true, encoding: .utf8)
-        try append(
-            #"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","kind":"started","agent_thread_id":"\#(threadId)","agent_path":"/root/count_txt"}}}"#,
-            to: parentTranscript
-        )
-        let session = try XCTUnwrap(SessionStore.shared.session(for: sessionKey))
-        let appeared = await waitUntil(timeout: 3) { session.subagents[threadId]?.events.isEmpty == false }
-        XCTAssertTrue(appeared)
-        XCTAssertEqual(session.subagents[threadId]?.label, expectedLabel)
-        XCTAssertEqual(session.subagents[threadId]?.events.map(\.description), expectedCommands)
-
-        try append(#"{"type":"event_msg","ordinal":4,"payload":{"type":"task_complete","turn_id":"turn-1"}}"#, to: subagentTranscript)
-        let finished = await waitUntil(timeout: 3) { session.subagents.isEmpty }
-
-        XCTAssertTrue(finished)
     }
 
     /// Codex thread ids are UUIDv7s, which start with their creation time in milliseconds.
