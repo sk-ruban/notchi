@@ -377,6 +377,18 @@ final class HookScriptImportIsolationTests: XCTestCase {
         XCTAssertEqual(envelope.toolInput?["content"]?.value as? String, String(longContent.prefix(Self.maxToolInputTextLength)))
     }
 
+    func testDevinHookForwardsTheSubagentARunSubagentCallStarted() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-devin-hook",
+            sessionId: "devin-subagent",
+            payload: #"{"hook_event_name":"PostToolUse","session_id":"devin-subagent","tool_name":"run_subagent","tool_use_id":"t1","tool_response":{"success":true,"output":"Background subagent started with agent_id=5dd889ff. You can wait for it."}}"#
+        )
+
+        XCTAssertEqual(envelope.spawnedAgentId, "5dd889ff")
+    }
+
     func testDevinHookKeepsTheStartOfLongToolInputText() async throws {
         try skipUnlessStdlibPythonRuns()
         let longContent = "start-" + String(repeating: "x", count: Self.maxToolInputTextLength * 3) + "-end"

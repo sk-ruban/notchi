@@ -46,11 +46,29 @@ final class NotchiStateMachine {
     var analyzeEmotion: @MainActor (String) async -> (emotion: String, intensity: Double)? = { prompt in
         await EmotionAnalyzer.shared.analyze(prompt)
     }
+    var readDevinSubagents: @Sendable (String, Date) -> [DevinSubagent] = {
+        DevinSubagentReader.subagents(ofSession: $0, activeSince: $1)
+    }
+    var devinSubagentCheckInterval = NotchiStateMachine.defaultDevinSubagentCheckInterval
+
+    private struct FollowedDevinSession {
+        let startedAt = Date()
+        var checksLeft = 0
+        var finishedIds: Set<String> = []
+        /// A dismissed session comes back without its subagents' names.
+        var descriptionsById: [String: String] = [:]
+        var task: Task<Void, Never>?
+    }
+
+    private var followedDevinSessions: [ProviderSessionKey: FollowedDevinSession] = [:]
     var onCodexSessionsEnded: () -> Void = {
         Task { await CodexUsageService.shared.refreshFromAPI() }
     }
 
     private static let syncDebounce: Duration = .milliseconds(100)
+    private static let defaultDevinSubagentCheckInterval: Duration = .seconds(1)
+    /// A subagent takes a moment to reach Devin's database after it's asked for.
+    private static let devinSubagentChecksWhenNoneRun = 5
     private static let codexSubagentLookupAttempts = 10
     private static let codexSubagentLookupInterval: Duration = .milliseconds(250)
     private static let waitingClearGuard: TimeInterval = 2.0
@@ -117,6 +135,9 @@ final class NotchiStateMachine {
         }
         if isNewSession {
             resumeFollowingCodexSubagents(of: event.sessionKey)
+            if followedDevinSessions[event.sessionKey] != nil {
+                followDevinSubagents(of: event.sessionKey)
+            }
         }
         refreshProcessMonitoring()
         refreshCodexThreadMetadataMonitoring()
@@ -162,6 +183,9 @@ final class NotchiStateMachine {
             }
 
         case .preToolUse:
+            if event.provider == .devin, let tool = event.tool, SessionEvent.subagentSpawnTools.contains(tool) {
+                followDevinSubagents(of: event.sessionKey)
+            }
             if isDone {
                 SoundService.shared.playNotificationSound(sessionKey: event.sessionKey, isInteractive: session.isInteractive)
             }
@@ -172,6 +196,13 @@ final class NotchiStateMachine {
             }
 
         case .postToolUse:
+            // Started here rather than on the next check, which can come after its parent's Stop forgets its name.
+            if event.provider == .devin,
+               event.toolInput?["is_background"]?.value as? Bool == true,
+               let agentId = event.spawnedAgentId,
+               followedDevinSessions[event.sessionKey]?.finishedIds.contains(agentId) == false {
+                applyDevinSubagentEvent(.subagentStarted, agentId: agentId, to: event.sessionKey)
+            }
             if let transcriptPath {
                 scheduleFileSync(sessionKey: event.sessionKey, transcriptPath: transcriptPath)
             }
@@ -331,6 +362,75 @@ final class NotchiStateMachine {
             startFileWatcher(sessionKey: subagentKey, transcriptPath: followed.transcriptPath)
             scheduleFileSync(sessionKey: subagentKey, transcriptPath: followed.transcriptPath)
         }
+    }
+
+    /// Checks Devin's database while a session has subagents running, then stops.
+    private func followDevinSubagents(of sessionKey: ProviderSessionKey) {
+        var followed = followedDevinSessions[sessionKey] ?? FollowedDevinSession()
+        followed.checksLeft = Self.devinSubagentChecksWhenNoneRun
+        if followed.task == nil {
+            let startedAt = followed.startedAt
+            followed.task = Task { await checkDevinSubagents(of: sessionKey, activeSince: startedAt) }
+        }
+        followedDevinSessions[sessionKey] = followed
+    }
+
+    private func checkDevinSubagents(of sessionKey: ProviderSessionKey, activeSince startedAt: Date) async {
+        let read = readDevinSubagents
+        while let checksLeft = followedDevinSessions[sessionKey]?.checksLeft, checksLeft > 0 {
+            let subagents = await Task.detached { read(sessionKey.rawSessionId, startedAt) }.value
+            guard !Task.isCancelled else { return }
+            guard let session = sessionStore.session(for: sessionKey) else { break }
+
+            for subagent in subagents {
+                updateDevinSubagent(subagent, in: session)
+            }
+            if session.subagents.isEmpty {
+                followedDevinSessions[sessionKey]?.checksLeft -= 1
+            } else {
+                followedDevinSessions[sessionKey]?.checksLeft = Self.devinSubagentChecksWhenNoneRun
+            }
+            try? await Task.sleep(for: devinSubagentCheckInterval)
+            guard !Task.isCancelled else { return }
+        }
+        followedDevinSessions.removeValue(forKey: sessionKey)
+    }
+
+    private func updateDevinSubagent(_ subagent: DevinSubagent, in session: SessionData) {
+        guard var followed = followedDevinSessions[session.sessionKey] else { return }
+
+        let isNewlyFinished = subagent.isFinished && !followed.finishedIds.contains(subagent.id)
+        if session.subagents[subagent.id] == nil, !subagent.isFinished || isNewlyFinished {
+            if let description = followed.descriptionsById[subagent.id] {
+                session.linkSubagentSpawn(toolUseId: nil, agentId: subagent.id, type: nil, description: description)
+            }
+            applyDevinSubagentEvent(.subagentStarted, agentId: subagent.id, to: session.sessionKey)
+        }
+        if let description = session.subagents[subagent.id]?.description {
+            followed.descriptionsById[subagent.id] = description
+        }
+
+        session.moveToolCalls(subagent.toolUseIds, toSubagent: subagent.id)
+
+        if isNewlyFinished {
+            followed.finishedIds.insert(subagent.id)
+            applyDevinSubagentEvent(.subagentStop, agentId: subagent.id, to: session.sessionKey)
+        } else if !subagent.isFinished {
+            followed.finishedIds.remove(subagent.id)
+        }
+        followedDevinSessions[session.sessionKey] = followed
+    }
+
+    private func applyDevinSubagentEvent(_ event: NormalizedAgentEvent, agentId: String, to sessionKey: ProviderSessionKey) {
+        let parsed = ParsedSessionEvent(
+            id: "\(event.rawValue)-\(agentId)",
+            event: event,
+            status: "processing",
+            tool: nil,
+            toolInput: nil,
+            toolUseId: nil
+        )
+        applyParsedSessionEvents([parsed], for: sessionKey, agentId: agentId)
     }
 
     private func applyReplyUsage(_ result: ParseResult, for sessionKey: ProviderSessionKey) {
@@ -518,6 +618,12 @@ final class NotchiStateMachine {
             }
         }
         stopFileWatcher(sessionKey: sessionKey)
+        followedDevinSessions[sessionKey]?.task?.cancel()
+        followedDevinSessions[sessionKey]?.task = nil
+        // A dismissed session's subagents are followed again if it comes back.
+        if !keepingTranscriptPosition {
+            followedDevinSessions.removeValue(forKey: sessionKey)
+        }
         pendingSyncTasks.removeValue(forKey: sessionKey)?.cancel()
         pendingPositionMarks.removeValue(forKey: sessionKey)?.cancel()
         emotionAnalysisTasks.removeValue(forKey: sessionKey)?.cancel()
@@ -789,6 +895,8 @@ final class NotchiStateMachine {
             ClaudeUsageServices.shared.handleClaudeResumeTrigger(trigger)
         }
         isProcessAlive = Self.defaultProcessAlive
+        readDevinSubagents = { DevinSubagentReader.subagents(ofSession: $0, activeSince: $1) }
+        devinSubagentCheckInterval = Self.defaultDevinSubagentCheckInterval
         analyzeEmotion = { prompt in
             await EmotionAnalyzer.shared.analyze(prompt)
         }

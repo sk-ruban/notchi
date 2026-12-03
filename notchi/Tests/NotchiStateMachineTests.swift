@@ -203,6 +203,145 @@ final class NotchiStateMachineTests: XCTestCase {
         try handle.write(contentsOf: Data((line + "\n").utf8))
     }
 
+    func testDevinSubagentTakesItsToolCallsOutOfTheParentsFeedAndFinishes() async {
+        let expectedTitle = "Count txt files"
+        let expectedTools: [String?] = ["Glob"]
+        let sessionKey = ProviderSessionKey(provider: .devin, rawSessionId: "devin-subagent-\(UUID().uuidString)")
+        let isFinished = OSAllocatedUnfairLock(initialState: false)
+        NotchiStateMachine.shared.devinSubagentCheckInterval = .milliseconds(50)
+        NotchiStateMachine.shared.readDevinSubagents = { _, _ in
+            [DevinSubagent(id: "agent-1", isFinished: isFinished.withLock { $0 }, toolUseIds: ["call-1"])]
+        }
+
+        sendDevin(.preToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput)
+        // Devin reports a subagent's tool calls as if its parent made them.
+        sendDevin(.preToolUse, to: sessionKey, tool: "Glob", toolUseId: "call-1")
+        sendDevin(.postToolUse, to: sessionKey, tool: "Glob", toolUseId: "call-1")
+        let session = SessionStore.shared.session(for: sessionKey)
+        let moved = await waitUntil(timeout: 3) { session?.subagents["agent-1"]?.events.isEmpty == false }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(session?.subagents["agent-1"]?.title, expectedTitle)
+        XCTAssertEqual(session?.subagents["agent-1"]?.events.map(\.tool), expectedTools)
+        XCTAssertEqual(session?.recentEvents.map(\.toolUseId), ["run-1"])
+
+        isFinished.withLock { $0 = true }
+        let finished = await waitUntil(timeout: 3) { session?.subagents.isEmpty == true }
+
+        XCTAssertTrue(finished)
+    }
+
+    func testDevinSubagentAskedForWhileChecksAreEndingStillAppears() async {
+        let sessionKey = ProviderSessionKey(provider: .devin, rawSessionId: "devin-late-ask-\(UUID().uuidString)")
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        NotchiStateMachine.shared.devinSubagentCheckInterval = .milliseconds(50)
+        NotchiStateMachine.shared.readDevinSubagents = { _, _ in
+            let check = checks.withLock { $0 += 1; return $0 }
+            return check < 7 ? [] : [DevinSubagent(id: "agent-1", isFinished: false, toolUseIds: [])]
+        }
+        sendDevin(.preToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput)
+        _ = await waitUntil(timeout: 3) { checks.withLock { $0 } == 4 }
+
+        sendDevin(.preToolUse, to: sessionKey, tool: "Task", toolUseId: "run-2", input: Self.devinSubagentInput)
+        let appeared = await waitUntil(timeout: 2) {
+            SessionStore.shared.session(for: sessionKey)?.subagents.isEmpty == false
+        }
+
+        XCTAssertTrue(appeared)
+    }
+
+    func testRunningDevinSubagentReturnsWithItsDismissedSession() async {
+        let expectedTitle = "Count txt files"
+        let sessionKey = ProviderSessionKey(provider: .devin, rawSessionId: "devin-dismissed-\(UUID().uuidString)")
+        NotchiStateMachine.shared.devinSubagentCheckInterval = .milliseconds(50)
+        NotchiStateMachine.shared.readDevinSubagents = { _, _ in
+            [DevinSubagent(id: "agent-1", isFinished: false, toolUseIds: [])]
+        }
+        sendDevin(.preToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput)
+        let appeared = await waitUntil(timeout: 3) {
+            SessionStore.shared.session(for: sessionKey)?.subagents.isEmpty == false
+        }
+        XCTAssertTrue(appeared, "precondition: the subagent is running")
+        try? await Task.sleep(for: .milliseconds(100))
+
+        NotchiStateMachine.shared.dismissSession(matchingStableId: sessionKey.stableId)
+        sendDevin(.preToolUse, to: sessionKey, tool: "Read", toolUseId: "read-1")
+        let session = SessionStore.shared.session(for: sessionKey)
+        _ = await waitUntil(timeout: 2) { session?.subagents.isEmpty == false }
+
+        XCTAssertEqual(session?.subagents["agent-1"]?.title, expectedTitle)
+    }
+
+    func testBackgroundDevinSubagentKeepsItsNameWhenItsParentStopsRightAway() async {
+        let expectedTitle = "Count txt files"
+        let sessionKey = ProviderSessionKey(provider: .devin, rawSessionId: "devin-quick-stop-\(UUID().uuidString)")
+        NotchiStateMachine.shared.devinSubagentCheckInterval = .milliseconds(50)
+        NotchiStateMachine.shared.readDevinSubagents = { _, _ in
+            [DevinSubagent(id: "agent-1", isFinished: false, toolUseIds: [])]
+        }
+
+        sendDevin(.preToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput)
+        sendDevin(.postToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput, spawnedAgentId: "agent-1")
+        sendDevin(.stop, to: sessionKey)
+        let session = SessionStore.shared.session(for: sessionKey)
+        _ = await waitUntil(timeout: 2) { session?.subagents.isEmpty == false }
+
+        XCTAssertEqual(session?.subagents["agent-1"]?.title, expectedTitle)
+    }
+
+    func testLateResultOfADevinSubagentThatAlreadyFinishedDoesNotShowItRunning() async {
+        let sessionKey = ProviderSessionKey(provider: .devin, rawSessionId: "devin-late-result-\(UUID().uuidString)")
+        NotchiStateMachine.shared.devinSubagentCheckInterval = .milliseconds(50)
+        NotchiStateMachine.shared.readDevinSubagents = { _, _ in
+            [DevinSubagent(id: "agent-1", isFinished: true, toolUseIds: [])]
+        }
+        sendDevin(.preToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput)
+        let session = SessionStore.shared.session(for: sessionKey)
+        let finished = await waitUntil(timeout: 3) { session?.feedSubagent(id: "agent-1")?.finishedAt != nil }
+        XCTAssertTrue(finished, "precondition: the subagent finished")
+
+        sendDevin(.postToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput, spawnedAgentId: "agent-1")
+
+        XCTAssertEqual(session?.subagents.isEmpty, true)
+    }
+
+    func testDevinSubagentResultArrivingAfterChecksEndedDoesNotShowItRunning() async throws {
+        let sessionKey = ProviderSessionKey(provider: .devin, rawSessionId: "devin-very-late-result-\(UUID().uuidString)")
+        NotchiStateMachine.shared.devinSubagentCheckInterval = .milliseconds(10)
+        NotchiStateMachine.shared.readDevinSubagents = { _, _ in
+            [DevinSubagent(id: "agent-1", isFinished: true, toolUseIds: [])]
+        }
+        sendDevin(.preToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput)
+        try await Task.sleep(for: .seconds(1))
+
+        sendDevin(.postToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput, spawnedAgentId: "agent-1")
+
+        XCTAssertEqual(SessionStore.shared.session(for: sessionKey)?.subagents.isEmpty, true)
+    }
+
+    private static let devinSubagentInput = ["description": AnyCodable("Count txt files"), "is_background": AnyCodable(true)]
+
+    private func sendDevin(
+        _ event: NormalizedAgentEvent,
+        to sessionKey: ProviderSessionKey,
+        tool: String? = nil,
+        toolUseId: String? = nil,
+        input: [String: AnyCodable]? = nil,
+        spawnedAgentId: String? = nil
+    ) {
+        NotchiStateMachine.shared.handleEvent(HookEvent(
+            provider: .devin,
+            rawSessionId: sessionKey.rawSessionId,
+            transcriptPath: nil,
+            cwd: "/tmp",
+            event: event,
+            status: event == .stop ? "waiting_for_input" : "running_tool",
+            tool: tool,
+            toolInput: input,
+            toolUseId: toolUseId,
+            spawnedAgentId: spawnedAgentId
+        ))
+    }
+
     func testInterruptClearsTheSessionsSubagents() {
         let stateMachine = NotchiStateMachine.shared
         let sessionId = "interrupt-subagents-\(UUID().uuidString)"

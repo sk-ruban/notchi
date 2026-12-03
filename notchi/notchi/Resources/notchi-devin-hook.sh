@@ -155,6 +155,15 @@ if tool_input:
         tool_input = trimmed_tool_input(tool_input)
     output['tool_input'] = tool_input
 
+# The result only names the subagent in text, like: Background subagent started with agent_id=5dd889ff.
+if hook_event == 'PostToolUse' and tool == 'run_subagent':
+    import re
+    tool_response = input_data.get('tool_response')
+    result = tool_response.get('output') if isinstance(tool_response, dict) else None
+    started = re.search('agent_id=([0-9A-Za-z-]+)', result) if isinstance(result, str) else None
+    if started:
+        output['spawned_agent_id'] = started.group(1)
+
 try:
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.connect(os.environ['NOTCHI_SOCKET_PATH'])
