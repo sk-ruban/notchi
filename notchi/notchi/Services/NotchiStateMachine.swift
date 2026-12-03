@@ -199,7 +199,8 @@ final class NotchiStateMachine {
             // Started here rather than on the next check, which can come after its parent's Stop forgets its name.
             if event.provider == .devin,
                event.toolInput?["is_background"]?.value as? Bool == true,
-               let agentId = event.spawnedAgentId {
+               let agentId = event.spawnedAgentId,
+               followedDevinSessions[event.sessionKey]?.finishedIds.contains(agentId) != true {
                 applyDevinSubagentEvent(.subagentStarted, agentId: agentId, to: event.sessionKey)
             }
             if let transcriptPath {
