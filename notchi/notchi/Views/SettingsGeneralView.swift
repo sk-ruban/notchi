@@ -8,10 +8,18 @@ struct SettingsGeneralView: View {
     @State private var panelToggleShortcut = AppSettings.panelToggleShortcut
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @AppStorage(AppSettings.expandOnHoverKey) private var expandOnHover = false
+    @AppStorage(AppSettings.quietWhenTerminalFocusedKey) private var quietWhenTerminalFocused = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
             SoundPickerView()
+
+            Button(action: { quietWhenTerminalFocused.toggle() }) {
+                SettingsRowView(icon: "terminal", title: "Quiet When Terminal Is Focused") {
+                    ToggleSwitch(isOn: quietWhenTerminalFocused)
+                }
+            }
+            .buttonStyle(.plain)
 
             SettingsRowView(icon: "keyboard", title: "Toggle Panel") {
                 ShortcutRecorderView(
