@@ -1014,6 +1014,23 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(session.task, .working)
     }
 
+    func testSubagentToolUseWakesASleepingParentWithAnOpenQuestionToWaiting() {
+        let sessionId = "subagent-wakes-waiting-parent-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let session = store.process(makeEvent(
+            sessionId: sessionId,
+            event: .permissionRequest,
+            status: "waiting_for_input",
+            tool: "Bash",
+            toolInput: ["command": AnyCodable("rm -rf build")]
+        ))
+        session.updateTask(.sleeping)
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .postToolUse, agentId: "agent-1", tool: "Bash", toolUseId: "t1"))
+
+        XCTAssertEqual(session.task, .waiting)
+    }
+
     func testSubagentSeenOnlyThroughItsToolUseStillAppears() {
         let sessionId = "subagent-mid-run-\(UUID().uuidString)"
         let store = SessionStore.shared

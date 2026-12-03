@@ -189,7 +189,8 @@ final class SessionStore {
             session.updateProcessingState(isProcessing: isProcessing)
         }
         if session.task == .sleeping, agentId != nil || event.event == .subagentStop {
-            session.updateTask(session.isProcessing ? .working : .idle)
+            let awakeTask: NotchiTask = session.isProcessing ? .working : .idle
+            session.updateTask(session.pendingQuestions.isEmpty ? awakeTask : .waiting)
         }
 
         if event.provider == .codex {
