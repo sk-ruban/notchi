@@ -570,6 +570,19 @@ final class AgentProviderAdapterTests: XCTestCase {
         }
     }
 
+    func testDevinAdapterDescribesASubagentByItsTitle() throws {
+        let expectedDescription = "Count txt files"
+        let data = try JSONSerialization.data(withJSONObject: [
+            "provider": "devin", "session_id": "devin-session", "cwd": "/tmp", "event": "PostToolUse", "status": "processing",
+            "tool": "run_subagent", "tool_input": ["title": "Count txt files", "task": "Count them"], "spawned_agent_id": "5dd889ff",
+        ])
+
+        let event = DevinProviderAdapter().normalize(try JSONDecoder().decode(AgentHookEnvelope.self, from: data))
+
+        XCTAssertEqual(event?.spawnedAgentId, "5dd889ff")
+        XCTAssertEqual(event?.toolInput?["description"]?.value as? String, expectedDescription)
+    }
+
     func testDevinAdapterCarriesLastAssistantMessageOnStop() throws {
         let reply = "The directory contains:\n- `hooks.log`"
         let envelope = try devinEnvelope([

@@ -46,11 +46,18 @@ final class NotchiStateMachine {
     var analyzeEmotion: @MainActor (String) async -> (emotion: String, intensity: Double)? = { prompt in
         await EmotionAnalyzer.shared.analyze(prompt)
     }
+    var readDevinSubagents: @Sendable (String, Date) -> [DevinSubagent] = {
+        DevinSubagentReader.subagents(ofSession: $0, activeSince: $1)
+    }
+    private var devinSubagentTasks: [ProviderSessionKey: Task<Void, Never>] = [:]
     var onCodexSessionsEnded: () -> Void = {
         Task { await CodexUsageService.shared.refreshFromAPI() }
     }
 
     private static let syncDebounce: Duration = .milliseconds(100)
+    private static let devinSubagentCheckInterval: Duration = .seconds(1)
+    /// A subagent takes a moment to reach Devin's database after it's asked for.
+    private static let devinSubagentChecksWhenNoneRun = 5
     private static let codexSubagentLookupAttempts = 10
     private static let codexSubagentLookupInterval: Duration = .milliseconds(250)
     private static let waitingClearGuard: TimeInterval = 2.0
@@ -162,6 +169,9 @@ final class NotchiStateMachine {
             }
 
         case .preToolUse:
+            if event.provider == .devin, let tool = event.tool, SessionEvent.subagentSpawnTools.contains(tool) {
+                followDevinSubagents(of: event.sessionKey)
+            }
             if isDone {
                 SoundService.shared.playNotificationSound(sessionKey: event.sessionKey, isInteractive: session.isInteractive)
             }
@@ -331,6 +341,51 @@ final class NotchiStateMachine {
             startFileWatcher(sessionKey: subagentKey, transcriptPath: followed.transcriptPath)
             scheduleFileSync(sessionKey: subagentKey, transcriptPath: followed.transcriptPath)
         }
+    }
+
+    /// Checks Devin's database while a session has subagents running, then stops.
+    private func followDevinSubagents(of sessionKey: ProviderSessionKey) {
+        guard devinSubagentTasks[sessionKey] == nil else { return }
+
+        let startedAt = Date()
+        let read = readDevinSubagents
+        devinSubagentTasks[sessionKey] = Task {
+            var isFinishedById: [String: Bool] = [:]
+            var checksSinceLastRunning = 0
+
+            while !Task.isCancelled, checksSinceLastRunning < Self.devinSubagentChecksWhenNoneRun {
+                let subagents = await Task.detached { read(sessionKey.rawSessionId, startedAt) }.value
+                guard !Task.isCancelled, let session = sessionStore.session(for: sessionKey) else { break }
+
+                for subagent in subagents {
+                    let wasFinished = isFinishedById.updateValue(subagent.isFinished, forKey: subagent.id)
+                    if wasFinished == nil || (wasFinished == true && !subagent.isFinished) {
+                        applyDevinSubagentEvent(.subagentStarted, agentId: subagent.id, to: sessionKey)
+                    }
+                    session.moveToolCalls(subagent.toolUseIds, toSubagent: subagent.id)
+                    if subagent.isFinished, wasFinished != true {
+                        applyDevinSubagentEvent(.subagentStop, agentId: subagent.id, to: sessionKey)
+                    }
+                }
+                checksSinceLastRunning = session.subagents.isEmpty ? checksSinceLastRunning + 1 : 0
+                try? await Task.sleep(for: Self.devinSubagentCheckInterval)
+            }
+            if !Task.isCancelled {
+                devinSubagentTasks.removeValue(forKey: sessionKey)
+            }
+        }
+    }
+
+    private func applyDevinSubagentEvent(_ event: NormalizedAgentEvent, agentId: String, to sessionKey: ProviderSessionKey) {
+        let parsed = ParsedSessionEvent(
+            id: "\(event.rawValue)-\(agentId)",
+            event: event,
+            status: "processing",
+            tool: nil,
+            toolInput: nil,
+            toolUseId: nil
+        )
+        applyParsedSessionEvents([parsed], for: sessionKey, agentId: agentId)
     }
 
     private func applyReplyUsage(_ result: ParseResult, for sessionKey: ProviderSessionKey) {
@@ -518,6 +573,7 @@ final class NotchiStateMachine {
             }
         }
         stopFileWatcher(sessionKey: sessionKey)
+        devinSubagentTasks.removeValue(forKey: sessionKey)?.cancel()
         pendingSyncTasks.removeValue(forKey: sessionKey)?.cancel()
         pendingPositionMarks.removeValue(forKey: sessionKey)?.cancel()
         emotionAnalysisTasks.removeValue(forKey: sessionKey)?.cancel()
@@ -789,6 +845,7 @@ final class NotchiStateMachine {
             ClaudeUsageServices.shared.handleClaudeResumeTrigger(trigger)
         }
         isProcessAlive = Self.defaultProcessAlive
+        readDevinSubagents = { DevinSubagentReader.subagents(ofSession: $0, activeSince: $1) }
         analyzeEmotion = { prompt in
             await EmotionAnalyzer.shared.analyze(prompt)
         }

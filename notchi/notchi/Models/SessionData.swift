@@ -562,6 +562,25 @@ final class SessionData: Identifiable {
         }
     }
 
+    /// Moves tool calls that turned out to be a subagent's out of the session's own activity.
+    func moveToolCalls(_ toolUseIds: Set<String>, toSubagent agentId: String) {
+        let moved = recentEvents.filter { $0.toolUseId.map(toolUseIds.contains) ?? false }
+        guard !moved.isEmpty, feedSubagent(id: agentId) != nil else { return }
+
+        let movedIds = Set(moved.map(\.id))
+        recentEvents.removeAll { movedIds.contains($0.id) }
+        updateEvents(ofAgent: agentId) { events in
+            for event in moved {
+                // The call itself may have moved before its result arrived.
+                if let index = events.firstIndex(where: { $0.toolUseId == event.toolUseId }) {
+                    events[index].status = event.status
+                } else {
+                    events.append(event)
+                }
+            }
+        }
+    }
+
     private func updateEvents(ofAgent agentId: String?, _ update: (inout [SessionEvent]) -> Void) {
         func updateAndTrim(_ events: inout [SessionEvent]) {
             update(&events)

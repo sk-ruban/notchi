@@ -203,6 +203,38 @@ final class NotchiStateMachineTests: XCTestCase {
         try handle.write(contentsOf: Data((line + "\n").utf8))
     }
 
+    func testDevinSubagentTakesItsToolCallsOutOfTheParentsFeedAndFinishes() async {
+        let expectedTitle = "Count txt files"
+        let expectedTools: [String?] = ["Glob"]
+        let sessionId = "devin-subagent-\(UUID().uuidString)"
+        let isFinished = OSAllocatedUnfairLock(initialState: false)
+        NotchiStateMachine.shared.readDevinSubagents = { _, _ in
+            [DevinSubagent(id: "agent-1", isFinished: isFinished.withLock { $0 }, toolUseIds: ["call-1"])]
+        }
+        func send(_ event: NormalizedAgentEvent, tool: String, toolUseId: String, input: [String: AnyCodable]? = nil) {
+            NotchiStateMachine.shared.handleEvent(HookEvent(
+                provider: .devin, rawSessionId: sessionId, transcriptPath: nil, cwd: "/tmp", event: event,
+                status: "running_tool", tool: tool, toolInput: input, toolUseId: toolUseId
+            ))
+        }
+
+        send(.preToolUse, tool: "Task", toolUseId: "run-1", input: ["description": AnyCodable("Count txt files")])
+        // Devin reports a subagent's tool calls as if its parent made them.
+        send(.preToolUse, tool: "Glob", toolUseId: "call-1")
+        send(.postToolUse, tool: "Glob", toolUseId: "call-1")
+        let session = SessionStore.shared.session(for: ProviderSessionKey(provider: .devin, rawSessionId: sessionId))
+        let moved = await waitUntil(timeout: 3) { session?.subagents["agent-1"]?.events.isEmpty == false }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(session?.subagents["agent-1"]?.title, expectedTitle)
+        XCTAssertEqual(session?.subagents["agent-1"]?.events.map(\.tool), expectedTools)
+        XCTAssertEqual(session?.recentEvents.map(\.toolUseId), ["run-1"])
+
+        isFinished.withLock { $0 = true }
+        let finished = await waitUntil(timeout: 3) { session?.subagents.isEmpty == true }
+
+        XCTAssertTrue(finished)
+    }
+
     func testInterruptClearsTheSessionsSubagents() {
         let stateMachine = NotchiStateMachine.shared
         let sessionId = "interrupt-subagents-\(UUID().uuidString)"

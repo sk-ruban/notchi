@@ -13,6 +13,7 @@ https://github.com/user-attachments/assets/e417bd40-cae8-47c0-998a-905166cf3513
 - Click to expand and see session time and usage quota
 - Tracks daily cost and token usage over the last 30 days, per provider or combined
 - Supports multiple concurrent sessions, each with its own mascot from the Claude or Codex sprite family
+- Shows running subagents as mini mascots beside their parent, and lets you click into each one's activity
 - Sound effects for events with support for importable custom sounds (optional, auto-muted when terminal is focused)
 - Available in English, 日本語, 简体中文 / 繁體中文, 한국어, and Tiếng Việt (follows your system language)
 - Auto-updates via Sparkle
@@ -57,7 +58,7 @@ Claude Code / Codex --> Hooks (shell scripts) --> Unix Socket --> Event Parser -
 
 Notchi registers shell script hooks with Claude Code and Codex on launch. When either agent emits events (tool use, thinking, prompts, permission requests, compaction, session start/end), the hook script sends JSON payloads to a Unix socket. The app parses these events, runs them through a state machine that maps to sprite animations (idle, working, sleeping, compacting, waiting), and uses Anthropic or OpenAI to analyze user prompt sentiment for emotional reactions.
 
-Each session gets its own sprite on the grass island, drawn from the Claude or Codex sprite family depending on which agent it came from. Clicking expands the notch panel to show a live activity feed, session info, and Claude/Codex usage stats.
+Each session gets its own sprite on the grass island, drawn from the Claude or Codex sprite family depending on which agent it came from. Clicking expands the notch panel to show a live activity feed, session info, and Claude/Codex usage stats. Subagents get a smaller sprite beside their parent and their own activity feed.
 
 ## Contributing
 
