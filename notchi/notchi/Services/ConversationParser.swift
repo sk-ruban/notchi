@@ -414,7 +414,7 @@ actor ConversationParser {
         }
 
         switch payloadType {
-        case "function_call":
+        case "function_call", "custom_tool_call":
             guard let callID = payload["call_id"] as? String,
                   let toolCall = parseCodexToolCall(from: payload) else {
                 return []
@@ -443,13 +443,13 @@ actor ConversationParser {
             }
             return events
 
-        case "function_call_output":
+        case "function_call_output", "custom_tool_call_output":
             guard let callID = payload["call_id"] as? String,
                   let toolCall = toolCallsById.removeValue(forKey: callID) else {
                 return []
             }
 
-            let output = payload["output"] as? String ?? ""
+            let output = codexToolOutputText(payload["output"])
             return [ParsedSessionEvent(
                 id: "tool-end-\(callID)",
                 event: .postToolUse,
@@ -483,9 +483,62 @@ actor ConversationParser {
                 requiresApproval: arguments?["sandbox_permissions"] as? String == "require_escalated"
             )
 
+        // Newer Codex versions run commands from a short script: `tools.exec_command({cmd:"ls"})`.
+        case "exec":
+            guard let script = payload["input"] as? String, script.contains("tools.exec_command") else { return nil }
+            let arguments = codexScriptArguments(in: script)
+            let input = ["command": arguments["cmd"], "justification": arguments["justification"]]
+                .compactMapValues { $0.map { AnyCodable($0) } }
+            return CodexToolCall(
+                tool: "Bash",
+                input: input.isEmpty ? nil : input,
+                requiresApproval: arguments["sandbox_permissions"] == "require_escalated"
+            )
+
         default:
             return nil
         }
+    }
+
+    /// The string arguments in a Codex script, keeping the first of each name. Matching every string whole
+    /// keeps text inside a command from being read as an argument.
+    private static func codexScriptArguments(in script: String) -> [String: String] {
+        let string = #/
+            (?: ["']? (?<name> \w+ ) ["']? \s* : \s* )?
+            (?<literal>
+                "  [^"\\\n]* (?: \\. [^"\\\n]* )* "
+              | '  [^'\\\n]* (?: \\. [^'\\\n]* )* '
+              | `  [^`\\]*   (?: \\. [^`\\]*   )* `
+            )
+        /#.dotMatchesNewlines()
+
+        return script.matches(of: string).reduce(into: [:]) { arguments, match in
+            guard let name = match.output.name.map(String.init), arguments[name] == nil else { return }
+            arguments[name] = unescapedScriptString(match.output.literal)
+        }
+    }
+
+    private static func unescapedScriptString(_ literal: Substring) -> String {
+        if let decoded = try? JSONSerialization.jsonObject(with: Data(literal.utf8), options: .fragmentsAllowed) as? String {
+            return decoded
+        }
+
+        // Only double-quoted strings can be JSON.
+        return String(literal.dropFirst().dropLast()).replacing(#/\\(.)/#.dotMatchesNewlines()) { match in
+            switch match.output.1 {
+            case "n": "\n"
+            case "t": "\t"
+            default: String(match.output.1)
+            }
+        }
+    }
+
+    /// Function calls output plain text; scripts output a list of text parts.
+    private static func codexToolOutputText(_ output: Any?) -> String {
+        if let parts = output as? [[String: Any]] {
+            return parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        }
+        return output as? String ?? ""
     }
 
     private static func parseCodexExecArguments(from arguments: String?) -> [String: Any]? {
@@ -499,6 +552,10 @@ actor ConversationParser {
     }
 
     private static func isSuccessfulCodexToolOutput(_ output: String) -> Bool {
+        if output.hasPrefix("Script failed") || output.hasPrefix("aborted") {
+            return false
+        }
+
         if let match = output.firstMatch(of: /Process exited with code (\d+)/) {
             return match.1 == "0"
         }
