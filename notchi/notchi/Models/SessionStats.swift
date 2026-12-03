@@ -31,9 +31,6 @@ nonisolated struct SessionEvent: Identifiable {
     var status: ToolStatus
     let toolUseId: String?
     let description: String?
-    /// The subagent that ran the tool; nil for the session's own agent.
-    var agentId: String? = nil
-    var agentLabel: String? = nil
 }
 
 extension SessionEvent {

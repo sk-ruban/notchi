@@ -342,7 +342,6 @@ final class SessionStore {
 
         case .postToolUse:
             let success = event.status != "error"
-            session.recordPostToolUse(tool: event.tool, toolUseId: event.toolUseId, success: success, agentId: agentId)
             if let agentId {
                 session.updateSubagentTask(id: agentId, type: event.agentType, task: .working)
             } else if let tool = event.tool, SessionEvent.subagentSpawnTools.contains(tool), let spawnedAgentId = event.spawnedAgentId {
@@ -354,6 +353,7 @@ final class SessionStore {
                     description: toolInput?["description"] as? String
                 )
             }
+            session.recordPostToolUse(tool: event.tool, toolUseId: event.toolUseId, success: success, agentId: agentId)
             Self.settlePendingQuestion(in: session, afterToolEventFrom: agentId)
 
         case .stop:

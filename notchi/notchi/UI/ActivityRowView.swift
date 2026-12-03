@@ -40,19 +40,9 @@ struct ActivityRowView: View {
     }
 
     private var toolName: some View {
-        HStack(spacing: 4) {
-            if let agentLabel = event.agentLabel {
-                Text(verbatim: "\(agentLabel) ›")
-                    .panelFont(size: 12)
-                    .foregroundColor(TerminalColors.dimmedText)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            Text(event.tool ?? event.type)
-                .panelFont(size: 13, weight: .semibold)
-                .foregroundColor(TerminalColors.primaryText)
-                .layoutPriority(1)
-        }
+        Text(event.tool ?? event.type)
+            .panelFont(size: 13, weight: .semibold)
+            .foregroundColor(TerminalColors.primaryText)
     }
 
     private var statusLabel: some View {
