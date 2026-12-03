@@ -500,6 +500,13 @@ final class NotchContentViewTests: XCTestCase {
         XCTAssertEqual((size * 2).truncatingRemainder(dividingBy: 1), 0)
     }
 
+    func testIslandCeilingIsALittleBelowTheHeaderButtonsAtEitherPanelSize() {
+        let buttonRow = NotchContentView.expandedHeaderTopPadding + PanelHeaderButton.baseSize
+
+        XCTAssertEqual(NotchContentView.islandCeiling(panelScale: 1), buttonRow + 4)
+        XCTAssertEqual(NotchContentView.islandCeiling(panelScale: 1.25), buttonRow * 1.25 + 4)
+    }
+
     func testHeaderRowIsTallEnoughForTheButtonItContains() {
         XCTAssertEqual(
             NotchContentView.expandedHeaderRowHeight,

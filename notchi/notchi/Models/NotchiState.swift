@@ -50,6 +50,17 @@ enum NotchiTask: String, CaseIterable {
         }
     }
 
+    /// Whether the island lets a sprite on this task stroll. A waiting sprite needs you, so it stays
+    /// where you can find it.
+    var strolls: Bool {
+        switch self {
+        case .idle, .working:
+            return true
+        case .waiting, .sleeping, .compacting, .waving:
+            return false
+        }
+    }
+
     var frameCount: Int {
         switch self {
         case .compacting: return 5
