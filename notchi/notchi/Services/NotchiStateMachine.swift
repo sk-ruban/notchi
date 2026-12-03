@@ -29,6 +29,15 @@ final class NotchiStateMachine {
     private var codexThreadMetadataAutoRefreshEnabled = true
     private var processMissCounts: [ProviderSessionKey: Int] = [:]
     private var fileWatchers: [ProviderSessionKey: (source: DispatchSourceFileSystemObject, fd: Int32)] = [:]
+    private struct FollowedCodexSubagent {
+        let parentKey: ProviderSessionKey
+        let name: String?
+        let transcriptPath: String
+        var isRunning = true
+    }
+
+    /// Codex subagents whose transcripts are followed, by the subagent's own thread.
+    private var followedCodexSubagents: [ProviderSessionKey: FollowedCodexSubagent] = [:]
     var handleClaudeUsageResumeTrigger: (ClaudeUsageResumeTrigger) -> Void = { trigger in
         ClaudeUsageServices.shared.handleClaudeResumeTrigger(trigger)
     }
@@ -42,6 +51,8 @@ final class NotchiStateMachine {
     }
 
     private static let syncDebounce: Duration = .milliseconds(100)
+    private static let codexSubagentLookupAttempts = 10
+    private static let codexSubagentLookupInterval: Duration = .milliseconds(250)
     private static let waitingClearGuard: TimeInterval = 2.0
     private static let processMonitorInterval: Duration = .seconds(2)
     private static let codexThreadMetadataActiveMonitorInterval: Duration = .seconds(5)
@@ -103,6 +114,9 @@ final class NotchiStateMachine {
         if isNewSession, session.isInteractive, let transcriptPath,
            ![.userPromptSubmitted, .stop, .sessionEnded].contains(event.event) {
             startFileWatcher(sessionKey: event.sessionKey, transcriptPath: transcriptPath)
+        }
+        if isNewSession {
+            resumeFollowingCodexSubagents(of: event.sessionKey)
         }
         refreshProcessMonitoring()
         refreshCodexThreadMetadataMonitoring()
@@ -236,6 +250,28 @@ final class NotchiStateMachine {
                 transcriptPath: transcriptPath
             )
 
+            let followed = followedCodexSubagents[sessionKey]
+            for subagent in result.subagents {
+                followCodexSubagent(subagent, of: followed?.parentKey ?? sessionKey, transcriptPath: transcriptPath)
+            }
+            if let followed {
+                // Named every time, because a dismissed session comes back without its subagents.
+                sessionStore.session(for: followed.parentKey)?.linkSubagentSpawn(
+                    toolUseId: nil,
+                    agentId: sessionKey.rawSessionId,
+                    type: nil,
+                    description: followed.name
+                )
+                applyParsedSessionEvents(result.events, for: followed.parentKey, agentId: sessionKey.rawSessionId)
+                let lastTurnChange = result.events.last { $0.event == .subagentStarted || $0.event == .subagentStop }
+                if lastTurnChange?.event == .subagentStop {
+                    followedCodexSubagents[sessionKey]?.isRunning = false
+                    stopFileWatcher(sessionKey: sessionKey)
+                }
+                pendingSyncTasks.removeValue(forKey: sessionKey)
+                return
+            }
+
             applyParsedSessionEvents(result.events, for: sessionKey)
 
             if !result.messages.isEmpty {
@@ -252,6 +288,48 @@ final class NotchiStateMachine {
             refreshCodexThreadMetadataMonitoring()
 
             pendingSyncTasks.removeValue(forKey: sessionKey)
+        }
+    }
+
+    /// Codex sends no subagent hooks, but each subagent writes its own transcript. A subagent's
+    /// subagents belong to the same session.
+    private func followCodexSubagent(
+        _ subagent: CodexSubagent,
+        of parentKey: ProviderSessionKey,
+        transcriptPath: String,
+        attempts: Int = codexSubagentLookupAttempts
+    ) {
+        guard sessionStore.session(for: parentKey) != nil else { return }
+        guard let subagentPath = ConversationParser.codexTranscriptPath(
+            threadId: subagent.threadId,
+            inSessionsOf: transcriptPath
+        ) else {
+            // The parent can name a subagent just before its transcript exists.
+            guard attempts > 1 else {
+                logger.warning("No transcript found for a Codex subagent")
+                return
+            }
+            Task {
+                try? await Task.sleep(for: Self.codexSubagentLookupInterval)
+                followCodexSubagent(subagent, of: parentKey, transcriptPath: transcriptPath, attempts: attempts - 1)
+            }
+            return
+        }
+
+        let subagentKey = ProviderSessionKey(provider: .codex, rawSessionId: subagent.threadId)
+        followedCodexSubagents[subagentKey] = FollowedCodexSubagent(
+            parentKey: parentKey,
+            name: subagent.name,
+            transcriptPath: subagentPath
+        )
+        startFileWatcher(sessionKey: subagentKey, transcriptPath: subagentPath)
+        scheduleFileSync(sessionKey: subagentKey, transcriptPath: subagentPath)
+    }
+
+    private func resumeFollowingCodexSubagents(of parentKey: ProviderSessionKey) {
+        for (subagentKey, followed) in followedCodexSubagents where followed.parentKey == parentKey && followed.isRunning {
+            startFileWatcher(sessionKey: subagentKey, transcriptPath: followed.transcriptPath)
+            scheduleFileSync(sessionKey: subagentKey, transcriptPath: followed.transcriptPath)
         }
     }
 
@@ -299,7 +377,11 @@ final class NotchiStateMachine {
         }
     }
 
-    func applyParsedSessionEvents(_ events: [ParsedSessionEvent], for sessionKey: ProviderSessionKey) {
+    func applyParsedSessionEvents(
+        _ events: [ParsedSessionEvent],
+        for sessionKey: ProviderSessionKey,
+        agentId: String? = nil
+    ) {
         guard !events.isEmpty,
               let session = sessionStore.session(for: sessionKey) else { return }
 
@@ -317,7 +399,8 @@ final class NotchiStateMachine {
                     toolUseId: event.toolUseId,
                     userPrompt: nil,
                     permissionMode: nil,
-                    interactive: session.isInteractive
+                    interactive: session.isInteractive,
+                    agentId: agentId
                 )
             )
         }
@@ -334,9 +417,9 @@ final class NotchiStateMachine {
             session.updateProcessingState(isProcessing: true)
         }
 
-        // An interrupt may stop subagents without a SubagentStop, whatever the parent shows (a background
-        // agent's card keeps it waiting); live ones reappear on their next event.
-        if result.interrupted {
+        // An interrupt may stop Claude's subagents without a SubagentStop, whatever the parent shows (a background
+        // agent's card keeps it waiting); live ones reappear on their next event. Codex's record their own end.
+        if result.interrupted, session.provider == .claude {
             session.clearSubagents()
         }
         if result.interrupted && session.task == .working {
@@ -427,6 +510,13 @@ final class NotchiStateMachine {
     private func stopTrackingSession(_ sessionKey: ProviderSessionKey, keepingTranscriptPosition: Bool = false) {
         pendingSessionStartTimes.removeValue(forKey: sessionKey)
         codexThreadMetadataImmediateRefreshKeys.remove(sessionKey)
+        for (subagentKey, followed) in followedCodexSubagents where followed.parentKey == sessionKey {
+            stopTrackingSession(subagentKey, keepingTranscriptPosition: keepingTranscriptPosition)
+            // A dismissed session's subagents are followed again if it comes back.
+            if !keepingTranscriptPosition {
+                followedCodexSubagents.removeValue(forKey: subagentKey)
+            }
+        }
         stopFileWatcher(sessionKey: sessionKey)
         pendingSyncTasks.removeValue(forKey: sessionKey)?.cancel()
         pendingPositionMarks.removeValue(forKey: sessionKey)?.cancel()

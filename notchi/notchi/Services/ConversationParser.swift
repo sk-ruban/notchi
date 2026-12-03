@@ -5,6 +5,7 @@ nonisolated struct ParseResult: Sendable {
     let messages: [AssistantMessage]
     let interrupted: Bool
     let events: [ParsedSessionEvent]
+    let subagents: [CodexSubagent]
     /// Speed of the newest Claude reply in this chunk; nil when no reply reported one.
     let isFastMode: Bool?
     /// Context the newest main-thread Claude reply was sent with; nil when no reply reported usage.
@@ -16,6 +17,7 @@ nonisolated struct ParseResult: Sendable {
         messages: [AssistantMessage],
         interrupted: Bool,
         events: [ParsedSessionEvent] = [],
+        subagents: [CodexSubagent] = [],
         isFastMode: Bool? = nil,
         contextTokens: Int? = nil,
         peakContextTokens: Int? = nil
@@ -23,10 +25,17 @@ nonisolated struct ParseResult: Sendable {
         self.messages = messages
         self.interrupted = interrupted
         self.events = events
+        self.subagents = subagents
         self.isFastMode = isFastMode
         self.contextTokens = contextTokens
         self.peakContextTokens = peakContextTokens
     }
+}
+
+/// A Codex subagent its parent's transcript says has started or been given more to do.
+nonisolated struct CodexSubagent: Equatable, Sendable {
+    let threadId: String
+    let name: String?
 }
 
 nonisolated struct ParsedSessionEvent: Sendable {
@@ -66,6 +75,8 @@ actor ConversationParser {
     private var seenMessageIds: [String: Set<String>] = [:]
     private var seenEventIds: [String: Set<String>] = [:]
     private var codexToolCallsById: [String: [String: CodexToolCall]] = [:]
+    /// Where a Codex subagent's own records begin; its transcript opens with a copy of its parent's.
+    private var codexSubagentHistoryStart: [String: Int] = [:]
     private var extendedWindowSearchedStateKeys: Set<String> = []
 
     private static let emptyResult = ParseResult(messages: [], interrupted: false, events: [])
@@ -143,6 +154,7 @@ actor ConversationParser {
 
         var messages: [AssistantMessage] = []
         var events: [ParsedSessionEvent] = []
+        var subagents: [CodexSubagent] = []
         var interrupted = false
         var isFastMode: Bool?
         var contextTokens: Int?
@@ -181,6 +193,19 @@ actor ConversationParser {
                     continue
                 }
 
+                if let historyStart = Self.codexSubagentHistoryStart(from: json) {
+                    codexSubagentHistoryStart[stateKey] = historyStart
+                }
+                if let historyStart = codexSubagentHistoryStart[stateKey] {
+                    guard let ordinal = json["ordinal"] as? Int, ordinal >= historyStart else { continue }
+                    if let event = Self.parseCodexSubagentLifecycle(from: json) {
+                        events.append(event)
+                    }
+                }
+                if let subagent = Self.parseCodexSubagentActivity(from: json) {
+                    subagents.append(subagent)
+                }
+
                 if !interrupted && Self.isCodexTurnAborted(json) {
                     interrupted = true
                 }
@@ -211,6 +236,7 @@ actor ConversationParser {
             messages: messages,
             interrupted: interrupted,
             events: events,
+            subagents: subagents,
             isFastMode: isFastMode,
             contextTokens: contextTokens,
             peakContextTokens: peakContextTokens
@@ -223,6 +249,7 @@ actor ConversationParser {
         seenMessageIds.removeValue(forKey: stateKey)
         seenEventIds.removeValue(forKey: stateKey)
         codexToolCallsById.removeValue(forKey: stateKey)
+        codexSubagentHistoryStart.removeValue(forKey: stateKey)
         extendedWindowSearchedStateKeys.remove(stateKey)
     }
 
@@ -400,6 +427,72 @@ actor ConversationParser {
         }
 
         return payload["type"] as? String == "turn_aborted"
+    }
+
+    private static func codexSubagentHistoryStart(from json: [String: Any]) -> Int? {
+        // The copied history has its parent's session_meta too; only the first record is the subagent's.
+        guard json["type"] as? String == "session_meta", json["ordinal"] as? Int == 0 else { return nil }
+        return (json["payload"] as? [String: Any])?["subagent_history_start_ordinal"] as? Int
+    }
+
+    /// A subagent's turn starting or ending, from its own transcript.
+    private static func parseCodexSubagentLifecycle(from json: [String: Any]) -> ParsedSessionEvent? {
+        guard json["type"] as? String == "event_msg",
+              let payload = json["payload"] as? [String: Any] else { return nil }
+
+        let event: NormalizedAgentEvent
+        switch payload["type"] as? String {
+        case "task_started": event = .subagentStarted
+        case "task_complete", "turn_aborted": event = .subagentStop
+        default: return nil
+        }
+        return ParsedSessionEvent(
+            id: "\(event.rawValue)-\(payload["turn_id"] as? String ?? "")",
+            event: event,
+            status: "processing",
+            tool: nil,
+            toolInput: nil,
+            toolUseId: nil
+        )
+    }
+
+    private static func parseCodexSubagentActivity(from json: [String: Any]) -> CodexSubagent? {
+        guard let payload = json["payload"] as? [String: Any],
+              payload["type"] as? String == "item_completed",
+              let item = payload["item"] as? [String: Any],
+              item["type"] as? String == "SubAgentActivity",
+              let kind = item["kind"] as? String, ["started", "interacted"].contains(kind),
+              let threadId = item["agent_thread_id"] as? String else {
+            return nil
+        }
+
+        // Codex names subagents by path, e.g. "/root/count_txt".
+        let name = (item["agent_path"] as? String)?
+            .split(separator: "/").last?
+            .replacingOccurrences(of: "_", with: " ")
+        return CodexSubagent(threadId: threadId, name: name.map { $0.prefix(1).uppercased() + $0.dropFirst() })
+    }
+
+    /// Finds a thread's transcript in the same sessions folder as `transcriptPath`. Codex files transcripts
+    /// by the day they were created, which the thread's id (a UUIDv7) starts with.
+    nonisolated static func codexTranscriptPath(threadId: String, inSessionsOf transcriptPath: String) -> String? {
+        guard let milliseconds = UInt64(threadId.replacingOccurrences(of: "-", with: "").prefix(12), radix: 16) else {
+            return nil
+        }
+        let created = Calendar(identifier: .gregorian).dateComponents(
+            [.year, .month, .day],
+            from: Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+        )
+        guard let year = created.year, let month = created.month, let day = created.day else { return nil }
+
+        // sessions/<year>/<month>/<day>/<transcript>
+        var sessionsFolder = URL(fileURLWithPath: transcriptPath)
+        for _ in 0..<4 {
+            sessionsFolder.deleteLastPathComponent()
+        }
+        let dayFolder = sessionsFolder.appendingPathComponent(String(format: "%04d/%02d/%02d", year, month, day))
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dayFolder.path)) ?? []
+        return files.first { $0.hasSuffix("-\(threadId).jsonl") }.map { dayFolder.appendingPathComponent($0).path }
     }
 
     private static func parseCodexSessionEvents(
