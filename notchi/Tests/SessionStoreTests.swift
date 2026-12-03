@@ -571,10 +571,10 @@ final class SessionStoreTests: XCTestCase {
 
     // MARK: - Subagents
 
-    func testSubagentToolUseLeavesAnIdleParentIdleAndTagsItsFeedRowWithTheAgentType() {
+    func testSubagentToolUseLeavesAnIdleParentIdleAndLandsInItsOwnActivity() {
         let sessionId = "subagent-idle-parent-\(UUID().uuidString)"
         let store = SessionStore.shared
-        let expectedFeedLabel = "Explore"
+        let expectedTools: [String?] = ["Bash"]
         let session = store.process(makeEvent(sessionId: sessionId, event: .stop, status: "waiting_for_input"))
         _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
 
@@ -582,8 +582,8 @@ final class SessionStoreTests: XCTestCase {
 
         XCTAssertEqual(session.task, .idle)
         XCTAssertFalse(session.isProcessing)
-        XCTAssertEqual(session.subagents["agent-1"]?.task, .working)
-        XCTAssertEqual(session.recentEvents.last?.agentLabel, expectedFeedLabel)
+        XCTAssertTrue(session.recentEvents.isEmpty)
+        XCTAssertEqual(session.subagents["agent-1"]?.events.map(\.tool), expectedTools)
     }
 
     func testSubagentStartTakesTheDescriptionOfTheOldestAgentCallOfItsType() {
@@ -885,44 +885,16 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(session.subagents["agent-1"]?.description, expectedDescription)
     }
 
-    func testCorrectedDescriptionRelabelsTheSubagentsEarlierFeedRows() {
-        let sessionId = "subagent-relabel-rows-\(UUID().uuidString)"
+    func testLateToolEventFromAFinishedSubagentLandsInItsOwnActivity() {
+        let sessionId = "subagent-late-activity-\(UUID().uuidString)"
         let store = SessionStore.shared
-        let expectedFeedLabel = "Count md files"
-        let session = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-1", type: "Explore", description: "Count txt files"))
-        _ = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-2", type: "Explore", description: "Count md files"))
-        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-2"))
-        _ = store.process(subagentEvent(sessionId: sessionId, event: .preToolUse, agentId: "agent-2", tool: "Bash", toolUseId: "t1"))
-
-        _ = store.process(agentCall(sessionId: sessionId, event: .postToolUse, toolUseId: "tu-2", type: "Explore", description: "Count md files", spawnedAgentId: "agent-2"))
-
-        XCTAssertEqual(session.recentEvents.last?.agentLabel, expectedFeedLabel)
-    }
-
-    func testLateToolEventFromAFinishedSubagentKeepsItsFeedTag() {
-        let sessionId = "subagent-late-tag-\(UUID().uuidString)"
-        let store = SessionStore.shared
-        let expectedFeedLabel = "Count txt files"
-        let session = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-1", type: "Explore", description: "Count txt files"))
-        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        let expectedTools: [String?] = ["Bash"]
+        let session = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
         _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
 
         _ = store.process(subagentEvent(sessionId: sessionId, event: .preToolUse, agentId: "agent-1", tool: "Bash", toolUseId: "t9"))
 
-        XCTAssertEqual(session.recentEvents.last?.agentLabel, expectedFeedLabel)
-    }
-
-    func testSubagentStillRunningAfterTheParentSleepsGetsItsLabelBack() {
-        let sessionId = "subagent-sleep-label-\(UUID().uuidString)"
-        let store = SessionStore.shared
-        let expectedDescription = "Run the full test suite"
-        let session = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-1", type: "general-purpose", description: "Run the full test suite"))
-        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1", agentType: "general-purpose"))
-        session.fallAsleep()
-
-        _ = store.process(subagentEvent(sessionId: sessionId, event: .postToolUse, agentId: "agent-1", agentType: "general-purpose", tool: "Bash", toolUseId: "t1"))
-
-        XCTAssertEqual(session.subagents["agent-1"]?.description, expectedDescription)
+        XCTAssertEqual(session.feedSubagent(id: "agent-1")?.events.map(\.tool), expectedTools)
     }
 
     func testSubagentDroppedByStopStaysGoneAfterALateToolEvent() {
@@ -948,6 +920,71 @@ final class SessionStoreTests: XCTestCase {
         _ = store.process(agentCall(sessionId: sessionId, event: .postToolUse, toolUseId: "tu-2", type: "Explore", description: "Count md files", spawnedAgentId: "agent-2"))
 
         XCTAssertEqual(session.pendingQuestions.first?.header, expectedHeader)
+    }
+
+    func testFinishedSubagentLeavesTheFeedOnTheNextPrompt() {
+        let sessionId = "subagent-feed-prompt-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedIdsBeforePrompt = ["agent-1"]
+        let session = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
+        XCTAssertEqual(session.feedSubagents.map(\.id), expectedIdsBeforePrompt)
+
+        _ = store.process(makeEvent(sessionId: sessionId, event: .userPromptSubmitted, status: "processing", userPrompt: "next"))
+
+        XCTAssertTrue(session.feedSubagents.isEmpty)
+    }
+
+    func testLateToolEventAfterTheNextPromptDoesNotBringAFinishedSubagentBack() {
+        let sessionId = "subagent-late-after-prompt-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let session = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
+        _ = store.process(makeEvent(sessionId: sessionId, event: .userPromptSubmitted, status: "processing", userPrompt: "next"))
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .postToolUse, agentId: "agent-1", tool: "Bash", toolUseId: "t1"))
+
+        XCTAssertTrue(session.feedSubagents.isEmpty)
+    }
+
+    func testLateToolEventFromASubagentFirstSeenStoppingDoesNotShowItRunning() {
+        let sessionId = "subagent-first-seen-stopping-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let session = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .postToolUse, agentId: "agent-1", tool: "Bash", toolUseId: "t1"))
+
+        XCTAssertTrue(session.feedSubagents.isEmpty)
+    }
+
+    func testContinuedSubagentLeavesAPendingAgentCallToTheSubagentItStarts() {
+        let sessionId = "subagent-continued-pending-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedDescription = "Count md files"
+        let session = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
+        _ = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-2", type: "Explore", description: "Count md files"))
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-2"))
+
+        XCTAssertEqual(session.subagents["agent-2"]?.description, expectedDescription)
+    }
+
+    func testSubagentContinuedAfterANewPromptKeepsItsDescription() {
+        let sessionId = "subagent-continued-after-prompt-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedDescription = "Count txt files"
+        let session = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-1", type: "Explore", description: "Count txt files"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
+        _ = store.process(makeEvent(sessionId: sessionId, event: .userPromptSubmitted, status: "processing", userPrompt: "next"))
+        // Another call is pending, which the continued subagent must not take its name from.
+        _ = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-2", type: "Explore", description: "Count md files"))
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+
+        XCTAssertEqual(session.subagents["agent-1"]?.description, expectedDescription)
     }
 
     func testSubagentSeenOnlyThroughItsToolUseStillAppears() {

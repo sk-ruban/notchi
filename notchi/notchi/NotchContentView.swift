@@ -82,6 +82,7 @@ struct NotchContentView: View {
     @State private var usageDetailProvider: AgentProvider?
     @State private var usageDetailClaudeAccountId: String?
     @State private var showingSessionActivity = false
+    @State private var openSubagentId: String?
     // Sound pickers also write this key, so read it live rather than caching it at launch.
     @AppStorage(AppSettings.isMutedKey) private var isMuted = false
     @State private var isActivityCollapsed = false
@@ -399,7 +400,15 @@ struct NotchContentView: View {
     private var shouldShowBackButton: Bool {
         showingPanelSettings ||
         (showingUsageDetail && panelMode != .islandOnly) ||
+        isShowingSubagent ||
         (sessionStore.activeSessionCount >= 2 && showingSessionActivity)
+    }
+
+    private var isShowingSubagent: Bool {
+        guard let openSubagentId,
+              panelMode != .islandOnly,
+              sessionStore.activeSessionCount < 2 || showingSessionActivity else { return false }
+        return sessionStore.effectiveSession?.feedSubagent(id: openSubagentId) != nil
     }
 
     static let islandOnlyPanelHeight: CGFloat = 155
@@ -547,6 +556,7 @@ struct NotchContentView: View {
                 showingPanelSettings = false
                 settingsPath = []
                 showingSessionActivity = false
+                openSubagentId = nil
                 showingUsageDetail = false
                 usageDetailProvider = nil
                 hoveredSessionId = nil
@@ -559,6 +569,9 @@ struct NotchContentView: View {
         .onChange(of: sessionStore.activeSessionCount) { _, count in
             if count < 2 {
                 showingSessionActivity = false
+            } else if !showingSessionActivity {
+                // The session picker took over; don't reopen the subagent when it goes away.
+                openSubagentId = nil
             }
         }
         .onChange(of: isCollapsedRingVisible) { _, _ in
@@ -588,6 +601,7 @@ struct NotchContentView: View {
                         showingSettings: $showingPanelSettings,
                         settingsPath: $settingsPath,
                         showingSessionActivity: $showingSessionActivity,
+                        openSubagentId: $openSubagentId,
                         showingUsageDetail: $showingUsageDetail,
                         isActivityCollapsed: $isActivityCollapsed,
                         hoveredSessionId: $hoveredSessionId
@@ -690,6 +704,8 @@ struct NotchContentView: View {
         } else if showingUsageDetail {
             showingUsageDetail = false
             usageDetailProvider = nil
+        } else if isShowingSubagent {
+            openSubagentId = nil
         } else if showingSessionActivity {
             showingSessionActivity = false
             sessionStore.clearSelectedSession()
@@ -699,6 +715,7 @@ struct NotchContentView: View {
     private func selectGrassSession(_ sessionId: String) {
         showingUsageDetail = false
         usageDetailProvider = nil
+        openSubagentId = nil
         guard sessionStore.activeSessionCount >= 2 else {
             if let sessionKey = ProviderSessionKey(stableId: sessionId),
                let session = sessionStore.session(for: sessionKey) {

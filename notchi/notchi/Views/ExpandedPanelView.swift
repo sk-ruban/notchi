@@ -3,16 +3,46 @@ import SwiftUI
 enum ActivityItem: Identifiable {
     case tool(SessionEvent)
     case assistant(AssistantMessage)
+    /// Subagents with nothing else between their starts, oldest first; never empty.
+    case subagents([Subagent])
+
+    /// A session's activity, with each subagent as one entry in place of the Agent call that started it.
+    static func feed(of session: SessionData) -> [ActivityItem] {
+        let subagents = session.feedSubagents
+        let spawnToolUseIds = Set(subagents.compactMap(\.spawnToolUseId))
+        let tools = session.recentEvents.filter { event in
+            event.toolUseId.map { !spawnToolUseIds.contains($0) } ?? true
+        }
+        let items = tools.map(ActivityItem.tool)
+            + session.recentAssistantMessages.map(ActivityItem.assistant)
+            + subagents.map { ActivityItem.subagents([$0]) }
+
+        return items.sorted { $0.timestamp < $1.timestamp }.reduce(into: []) { feed, item in
+            if case .subagents(let next) = item, case .subagents(let group)? = feed.last {
+                feed[feed.count - 1] = .subagents(group + next)
+            } else {
+                feed.append(item)
+            }
+        }
+    }
 
     var id: String {
         switch self {
+        case .subagents(let subagents): return "subagents-\(subagents[0].id)"
         case .tool(let event): return "tool-\(event.id.uuidString)"
         case .assistant(let msg): return "assistant-\(msg.id)"
         }
     }
 
+    /// Changes whenever the item gains an entry, unlike `id`, which a growing card keeps.
+    var latestEntryId: String {
+        guard case .subagents(let subagents) = self, let latest = subagents.last else { return id }
+        return latest.id
+    }
+
     var timestamp: Date {
         switch self {
+        case .subagents(let subagents): return subagents[0].startedAt
         case .tool(let event): return event.timestamp
         case .assistant(let msg): return msg.timestamp
         }
@@ -30,6 +60,7 @@ struct ExpandedPanelView: View {
     @Binding var showingSettings: Bool
     @Binding var settingsPath: [SettingsScreen]
     @Binding var showingSessionActivity: Bool
+    @Binding var openSubagentId: String?
     @Binding var showingUsageDetail: Bool
     @Binding var isActivityCollapsed: Bool
     @Binding var hoveredSessionId: String?
@@ -58,6 +89,7 @@ struct ExpandedPanelView: View {
         showingSettings: Binding<Bool>,
         settingsPath: Binding<[SettingsScreen]>,
         showingSessionActivity: Binding<Bool>,
+        openSubagentId: Binding<String?>,
         showingUsageDetail: Binding<Bool>,
         isActivityCollapsed: Binding<Bool>,
         hoveredSessionId: Binding<String?>
@@ -71,6 +103,7 @@ struct ExpandedPanelView: View {
         _showingSettings = showingSettings
         _settingsPath = settingsPath
         _showingSessionActivity = showingSessionActivity
+        _openSubagentId = openSubagentId
         _showingUsageDetail = showingUsageDetail
         _isActivityCollapsed = isActivityCollapsed
         _hoveredSessionId = hoveredSessionId
@@ -85,6 +118,11 @@ struct ExpandedPanelView: View {
 
     private var effectiveSession: SessionData? {
         sessionStore.effectiveSession
+    }
+
+    /// The subagent whose own activity is open, while its session still lists it.
+    private var openSubagent: Subagent? {
+        openSubagentId.flatMap { effectiveSession?.feedSubagent(id: $0) }
     }
 
     private var hoveredSession: SessionData? {
@@ -161,6 +199,7 @@ struct ExpandedPanelView: View {
     private var hasActivity: Bool {
         guard let session = effectiveSession else { return false }
         return !session.recentEvents.isEmpty ||
+               !session.feedSubagents.isEmpty ||
                !session.recentAssistantMessages.isEmpty ||
                session.isProcessing ||
                showIndicator ||
@@ -170,9 +209,7 @@ struct ExpandedPanelView: View {
 
     private var unifiedActivityItems: [ActivityItem] {
         guard let session = effectiveSession else { return [] }
-        let toolItems = session.recentEvents.map { ActivityItem.tool($0) }
-        let messageItems = session.recentAssistantMessages.map { ActivityItem.assistant($0) }
-        return (toolItems + messageItems).sorted { $0.timestamp < $1.timestamp }
+        return openSubagent?.events.map(ActivityItem.tool) ?? ActivityItem.feed(of: session)
     }
 
     private var shouldShowSessionPicker: Bool {
@@ -403,6 +440,12 @@ struct ExpandedPanelView: View {
                             if let session = sessionStore.selectSession(matchingStableId: sessionId) {
                                 TerminalJumpService.shared.jump(to: session)
                             }
+                            openSubagentId = nil
+                            showingSessionActivity = true
+                        },
+                        onSelectSubagent: { sessionId, subagentId in
+                            sessionStore.selectSession(matchingStableId: sessionId)
+                            openSubagentId = subagentId
                             showingSessionActivity = true
                         },
                         onDeleteSession: { sessionId in
@@ -471,7 +514,16 @@ struct ExpandedPanelView: View {
                     Spacer()
                 }
 
-                if showIndicator && panelMode != .islandOnly {
+                if let openSubagent, panelMode != .islandOnly {
+                    if openSubagent.finishedAt == nil {
+                        WorkingIndicatorView(
+                            state: NotchiState(task: openSubagent.task),
+                            workingVerb: currentSpinnerVerb,
+                            workingSince: openSubagent.startedAt,
+                            color: effectiveSession?.provider.accentColor ?? TerminalColors.claudeOrange
+                        )
+                    }
+                } else if showIndicator && panelMode != .islandOnly {
                     WorkingIndicatorView(
                         state: state,
                         workingVerb: currentSpinnerVerb,
@@ -546,7 +598,12 @@ struct ExpandedPanelView: View {
                 let activityItems = unifiedActivityItems
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        if let session = effectiveSession {
+                        if let openSubagent {
+                            Text(verbatim: openSubagent.label)
+                                .panelFont(size: 11, weight: .medium)
+                                .foregroundColor(TerminalColors.secondaryText)
+                                .lineLimit(1)
+                        } else if let session = effectiveSession {
                             MorphingText(
                                 text: sessionStore.displaySessionLabel(for: session),
                                 fontSize: 11,
@@ -565,14 +622,18 @@ struct ExpandedPanelView: View {
 
                         Spacer()
 
-                        if let session = effectiveSession, let contextTokens = session.contextTokens {
-                            ContextUsageRing(
-                                usage: ContextUsage(usedTokens: contextTokens, windowTokens: session.contextWindowTokens)
-                            )
-                        }
+                        if let openSubagent {
+                            SubagentStatusLabel(subagent: openSubagent)
+                        } else if let session = effectiveSession {
+                            if let contextTokens = session.contextTokens {
+                                ContextUsageRing(
+                                    usage: ContextUsage(usedTokens: contextTokens, windowTokens: session.contextWindowTokens)
+                                )
+                            }
 
-                        if let session = effectiveSession, let mode = session.currentModeDisplay {
-                            ModeBadgeView(mode: mode, rawMode: session.permissionMode)
+                            if let mode = session.currentModeDisplay {
+                                ModeBadgeView(mode: mode, rawMode: session.permissionMode)
+                            }
                         }
                     }
                     .padding(.top, 8)
@@ -581,7 +642,8 @@ struct ExpandedPanelView: View {
                     ScrollViewReader { proxy in
                         ScrollView(showsIndicators: false) {
                             VStack(alignment: .leading, spacing: 0) {
-                                if effectiveSession?.lastUserPrompt != nil ||
+                                if openSubagent == nil,
+                                   effectiveSession?.lastUserPrompt != nil ||
                                     effectiveSession?.lastUserPromptHasAttachments == true {
                                     UserPromptBubbleView(
                                         text: effectiveSession?.lastUserPrompt,
@@ -596,6 +658,13 @@ struct ExpandedPanelView: View {
                                     case .tool(let event):
                                         ActivityRowView(event: event)
                                             .id(item.id)
+                                    case .subagents(let subagents):
+                                        SubagentCardView(
+                                            subagents: subagents,
+                                            spriteFamily: effectiveSession?.provider.spriteFamily ?? .claude,
+                                            onOpen: { openSubagentId = $0.id }
+                                        )
+                                        .id(item.id)
                                     case .assistant(let message):
                                         AssistantTextRowView(message: message) { isExpanded in
                                             scrollActivityItem(
@@ -608,6 +677,7 @@ struct ExpandedPanelView: View {
                                     }
                                 }
 
+                                // Shown inside a subagent too, so a card that needs an answer is never out of sight.
                                 let questions = effectiveSession?.pendingQuestions ?? []
                                 if !questions.isEmpty {
                                     let questionProvider = effectiveSession?.provider ?? .claude
@@ -639,8 +709,8 @@ struct ExpandedPanelView: View {
                                 proxy.scrollTo(lastItem.id, anchor: .bottom)
                             }
                         }
-                        .onChange(of: activityItems.last?.id) { _, newId in
-                            if let id = newId {
+                        .onChange(of: activityItems.last?.latestEntryId) {
+                            if let id = activityItems.last?.id {
                                 withAnimation(.easeOut(duration: 0.2)) {
                                     proxy.scrollTo(id, anchor: .bottom)
                                 }
@@ -652,6 +722,8 @@ struct ExpandedPanelView: View {
                             }
                         }
                     }
+                    // A fresh scroll view per feed, so opening or leaving a subagent starts at its latest activity.
+                    .id(openSubagent?.id)
 
                 }
                 .transition(.opacity)
