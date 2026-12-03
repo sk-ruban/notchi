@@ -304,6 +304,20 @@ final class NotchiStateMachineTests: XCTestCase {
         XCTAssertEqual(session?.subagents.isEmpty, true)
     }
 
+    func testDevinSubagentResultArrivingAfterChecksEndedDoesNotShowItRunning() async throws {
+        let sessionKey = ProviderSessionKey(provider: .devin, rawSessionId: "devin-very-late-result-\(UUID().uuidString)")
+        NotchiStateMachine.shared.devinSubagentCheckInterval = .milliseconds(10)
+        NotchiStateMachine.shared.readDevinSubagents = { _, _ in
+            [DevinSubagent(id: "agent-1", isFinished: true, toolUseIds: [])]
+        }
+        sendDevin(.preToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput)
+        try await Task.sleep(for: .seconds(1))
+
+        sendDevin(.postToolUse, to: sessionKey, tool: "Task", toolUseId: "run-1", input: Self.devinSubagentInput, spawnedAgentId: "agent-1")
+
+        XCTAssertEqual(SessionStore.shared.session(for: sessionKey)?.subagents.isEmpty, true)
+    }
+
     private static let devinSubagentInput = ["description": AnyCodable("Count txt files"), "is_background": AnyCodable(true)]
 
     private func sendDevin(

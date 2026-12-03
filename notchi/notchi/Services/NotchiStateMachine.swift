@@ -200,7 +200,7 @@ final class NotchiStateMachine {
             if event.provider == .devin,
                event.toolInput?["is_background"]?.value as? Bool == true,
                let agentId = event.spawnedAgentId,
-               followedDevinSessions[event.sessionKey]?.finishedIds.contains(agentId) != true {
+               followedDevinSessions[event.sessionKey]?.finishedIds.contains(agentId) == false {
                 applyDevinSubagentEvent(.subagentStarted, agentId: agentId, to: event.sessionKey)
             }
             if let transcriptPath {
