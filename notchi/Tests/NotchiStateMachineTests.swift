@@ -135,6 +135,22 @@ final class NotchiStateMachineTests: XCTestCase {
         }
     }
 
+    func testCodexReplyWithoutToolCallsKeepsItsSessionAwake() async throws {
+        SessionData.sleepDelay = .seconds(2)
+        addTeardownBlock { @MainActor in SessionData.sleepDelay = SessionData.defaultSleepDelay }
+        let codex = try await startCodexSession()
+        try await Task.sleep(for: .seconds(1))
+
+        try append(
+            #"{"timestamp":"2026-04-11T04:00:00.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Still thinking"}]}}"#,
+            to: codex.parentTranscript
+        )
+        // Past the first deadline, but not the one the reply starts.
+        try await Task.sleep(for: .milliseconds(1300))
+
+        XCTAssertEqual(SessionStore.shared.session(for: codex.sessionKey)?.task, .working)
+    }
+
     private struct CodexSessionFixture {
         let sessionKey: ProviderSessionKey
         let threadId: String

@@ -311,6 +311,7 @@ final class NotchiStateMachine {
 
             if !result.messages.isEmpty {
                 sessionStore.recordAssistantMessages(result.messages, for: sessionKey)
+                sessionStore.session(for: sessionKey)?.resetSleepTimer()
             }
 
             applyReplyUsage(result, for: sessionKey)

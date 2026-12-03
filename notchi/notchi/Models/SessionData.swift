@@ -91,7 +91,8 @@ final class SessionData: Identifiable {
     private static let maxFinishedSubagents = 32
     private static let storedPromptMaxLength = 2000
     private static let maxAssistantMessages = 10
-    private static let sleepDelay: Duration = .seconds(300)
+    static let defaultSleepDelay: Duration = .seconds(300)
+    static var sleepDelay = defaultSleepDelay
 
     var projectName: String {
         Self.projectName(forDirectory: cwd)
