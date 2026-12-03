@@ -12,6 +12,11 @@ struct AppSettings {
     static let notchRightContentKey = "notchRightContent"
     static let expandedPanelScaleKey = "expandedPanelScale"
     static let mainUsageBarPeriodKey = "mainUsageBarPeriod"
+    static let floatingPanelVisibleKey = "floatingPanelVisible"
+    static let floatingPanelLockedKey = "floatingPanelLocked"
+    static let floatingPanelOpacityKey = "floatingPanelOpacity"
+    static let floatingPanelZoomKey = "floatingPanelZoom"
+    static let floatingPanelAnchorKey = "floatingPanelAnchor"
 
     private static let notificationSoundKey = "notificationSound"
     private static let notificationSoundSelectionKey = "notificationSoundSelection"

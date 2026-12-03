@@ -126,6 +126,7 @@ private struct InlineAnswerTextField: NSViewRepresentable {
 
 struct QuestionPromptView: View {
     @Environment(\.panelScale) private var panelScale
+    @Environment(\.answersQuestionShortcuts) private var answersQuestionShortcuts
 
     let questions: [PendingQuestion]
     let provider: AgentProvider
@@ -193,7 +194,7 @@ struct QuestionPromptView: View {
             resetAnswerState()
         }
         .onReceive(NotificationCenter.default.publisher(for: .notchiQuestionOptionShortcut)) { notification in
-            guard let optionNumber = notification.object as? Int else { return }
+            guard answersQuestionShortcuts, let optionNumber = notification.object as? Int else { return }
             selectOption(index: optionNumber - 1)
         }
     }

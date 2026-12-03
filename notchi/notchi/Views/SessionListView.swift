@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// Where the session rows and the visible part of their list are, for a panel that has to work out
+/// hover itself because its window gets no mouse events.
+struct SessionListAnchors {
+    var rows: [(sessionId: String, bounds: Anchor<CGRect>)] = []
+    var viewport: Anchor<CGRect>?
+}
+
+struct SessionListAnchorsKey: PreferenceKey {
+    static let defaultValue = SessionListAnchors()
+
+    static func reduce(value: inout SessionListAnchors, nextValue: () -> SessionListAnchors) {
+        let next = nextValue()
+        value.rows += next.rows
+        value.viewport = next.viewport ?? value.viewport
+    }
+}
+
 struct SessionListView: View {
     let sessions: [SessionData]
     let titleForSession: (SessionData) -> String
@@ -35,10 +52,16 @@ struct SessionListView: View {
                             },
                             onDelete: { onDeleteSession(session.id) }
                         )
+                        .anchorPreference(key: SessionListAnchorsKey.self, value: .bounds) { bounds in
+                            SessionListAnchors(rows: [(session.id, bounds)])
+                        }
                     }
                 }
             }
             .frame(maxHeight: 200)
+            .transformAnchorPreference(key: SessionListAnchorsKey.self, value: .bounds) { anchors, bounds in
+                anchors.viewport = bounds
+            }
         }
     }
 }

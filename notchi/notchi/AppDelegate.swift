@@ -49,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
 
         NSApplication.shared.setActivationPolicy(.accessory)
         setupNotchWindow()
+        // Waits for the launch preparation that startProviderServices runs off the main thread.
+        FloatingPanelController.shared.restoreAfterLaunchPreparation()
         globalShortcutService.start()
         installMinimizeShortcutGuard()
         observeScreenChanges()
