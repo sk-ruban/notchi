@@ -111,6 +111,30 @@ final class NotchiStateMachineTests: XCTestCase {
         XCTAssertEqual(session.subagents[codex.threadId]?.label, expectedLabel)
     }
 
+    func testDismissingACodexSessionClosesItsRunningSubagentsTranscript() async throws {
+        let expectedOpenCount = 0
+        let codex = try await startCodexSession()
+        try codex.writeSubagentTranscript()
+        try append(codex.subagentStarted, to: codex.parentTranscript)
+        let appeared = await waitUntil(timeout: 3) {
+            SessionStore.shared.session(for: codex.sessionKey)?.subagents.isEmpty == false
+        }
+        XCTAssertTrue(appeared, "precondition: the subagent is running")
+
+        NotchiStateMachine.shared.dismissSession(matchingStableId: codex.sessionKey.stableId)
+        // The watcher closes its file after it's cancelled.
+        _ = await waitUntil(timeout: 1) { self.openFileCount(named: codex.subagentTranscript.lastPathComponent) == expectedOpenCount }
+
+        XCTAssertEqual(openFileCount(named: codex.subagentTranscript.lastPathComponent), expectedOpenCount)
+    }
+
+    private func openFileCount(named name: String) -> Int {
+        (0..<getdtablesize()).count { descriptor in
+            var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+            return fcntl(descriptor, F_GETPATH, &path) == 0 && String(cString: path).hasSuffix("/" + name)
+        }
+    }
+
     private struct CodexSessionFixture {
         let sessionKey: ProviderSessionKey
         let threadId: String
