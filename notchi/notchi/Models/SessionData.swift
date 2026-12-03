@@ -59,9 +59,10 @@ final class SessionData: Identifiable {
     private(set) var subagents: [String: Subagent] = [:]
     /// Subagents that finished since the last prompt, kept for the activity feed.
     private var finishedSubagents: [String: Subagent] = [:]
-    /// Every subagent that finished. Hooks run as separate processes, so a finished subagent's last tool
-    /// event can land after its stop; being listed here keeps it from coming back.
-    @ObservationIgnored private var finishedSubagentIds: Set<String> = []
+    /// Every subagent that finished, with the call that started it. Hooks run as separate processes, so a
+    /// finished subagent's last tool event can land after its stop; being listed here keeps it from coming
+    /// back, and gives it its name again if it's continued after the feed was cleared.
+    @ObservationIgnored private var finishedSubagentSpawns: [String: SubagentSpawn] = [:]
     @ObservationIgnored private var pendingSubagentSpawns: [SubagentSpawn] = []
     /// Agent calls whose result named their subagent before its start event arrived.
     @ObservationIgnored private var linkedSubagentSpawns: [String: SubagentSpawn] = [:]
@@ -615,10 +616,11 @@ final class SessionData: Identifiable {
         if let previousLabel = subagents[agentId]?.label {
             subagents[agentId]?.adopt(spawn)
             relabelPendingQuestion(ofSubagent: agentId, previousLabel: previousLabel)
-        } else if finishedSubagents[agentId] != nil {
+        } else if finishedSubagentSpawns[agentId] != nil {
             // A foreground agent's result lands after it ended.
+            finishedSubagentSpawns[agentId] = spawn
             finishedSubagents[agentId]?.adopt(spawn)
-        } else if !finishedSubagentIds.contains(agentId) {
+        } else {
             linkedSubagentSpawns[agentId] = spawn
         }
     }
@@ -626,8 +628,11 @@ final class SessionData: Identifiable {
     /// A start event is authoritative, so it also resumes an agent continued under an id that finished before.
     /// Claude continues an agent by messaging it, so there's no new Agent call to match to a resumed one.
     func startSubagent(id: String, type: String?) {
-        finishedSubagentIds.remove(id)
+        let finishedSpawn = finishedSubagentSpawns.removeValue(forKey: id)
         guard var resumed = finishedSubagents.removeValue(forKey: id) else {
+            if let finishedSpawn {
+                linkedSubagentSpawns[id] = finishedSpawn
+            }
             trackSubagent(id: id, type: type)
             return
         }
@@ -645,7 +650,11 @@ final class SessionData: Identifiable {
     }
 
     func finishSubagent(id: String) {
-        finishedSubagentIds.insert(id)
+        finishedSubagentSpawns[id] = SubagentSpawn(
+            toolUseId: subagents[id]?.spawnToolUseId,
+            type: subagents[id]?.type,
+            description: subagents[id]?.description
+        )
         linkedSubagentSpawns.removeValue(forKey: id)
         guard var subagent = subagents.removeValue(forKey: id) else { return }
         subagent.finishedAt = Date()
@@ -663,7 +672,7 @@ final class SessionData: Identifiable {
             finishSubagent(id: id)
         }
         // The running list can be a moment behind a SubagentStop notchi already handled.
-        for reported in running where !finishedSubagentIds.contains(reported.id) {
+        for reported in running where finishedSubagentSpawns[reported.id] == nil {
             if subagents[reported.id] == nil {
                 subagents[reported.id] = Subagent(
                     id: reported.id,
@@ -691,7 +700,7 @@ final class SessionData: Identifiable {
     }
 
     private func trackSubagent(id: String, type: String?) {
-        guard subagents[id] == nil, !finishedSubagentIds.contains(id) else { return }
+        guard subagents[id] == nil, finishedSubagentSpawns[id] == nil else { return }
         var subagent = Subagent(id: id, type: type, task: .working, startedAt: Date())
         if let spawn = linkedSubagentSpawns.removeValue(forKey: id) ?? takePendingSubagentSpawn(type: type) {
             subagent.adopt(spawn)

@@ -971,6 +971,22 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertEqual(session.subagents["agent-2"]?.description, expectedDescription)
     }
 
+    func testSubagentContinuedAfterANewPromptKeepsItsDescription() {
+        let sessionId = "subagent-continued-after-prompt-\(UUID().uuidString)"
+        let store = SessionStore.shared
+        let expectedDescription = "Count txt files"
+        let session = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-1", type: "Explore", description: "Count txt files"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStop, agentId: "agent-1"))
+        _ = store.process(makeEvent(sessionId: sessionId, event: .userPromptSubmitted, status: "processing", userPrompt: "next"))
+        // Another call is pending, which the continued subagent must not take its name from.
+        _ = store.process(agentCall(sessionId: sessionId, event: .preToolUse, toolUseId: "tu-2", type: "Explore", description: "Count md files"))
+
+        _ = store.process(subagentEvent(sessionId: sessionId, event: .subagentStarted, agentId: "agent-1"))
+
+        XCTAssertEqual(session.subagents["agent-1"]?.description, expectedDescription)
+    }
+
     func testSubagentSeenOnlyThroughItsToolUseStillAppears() {
         let sessionId = "subagent-mid-run-\(UUID().uuidString)"
         let store = SessionStore.shared
