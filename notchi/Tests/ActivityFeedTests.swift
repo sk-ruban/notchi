@@ -15,6 +15,17 @@ final class ActivityFeedTests: XCTestCase {
         XCTAssertEqual(summary(of: session), expectedFeed)
     }
 
+    func testSubagentJoiningACardBecomesItsLatestEntry() {
+        let expectedLatestEntryId = "agent-2"
+        let session = SessionData(sessionId: "session-1", cwd: "/tmp/project")
+        session.startSubagent(id: "agent-1", type: "Explore")
+        Thread.sleep(forTimeInterval: 0.001)
+
+        session.startSubagent(id: "agent-2", type: "Explore")
+
+        XCTAssertEqual(ActivityItem.feed(of: session).last?.latestEntryId, expectedLatestEntryId)
+    }
+
     func testParentActivityBetweenSubagentsSplitsTheirCards() {
         let expectedFeed = ["agent-1", "Read", "agent-2"]
         let session = SessionData(sessionId: "session-1", cwd: "/tmp/project")

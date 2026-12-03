@@ -34,6 +34,12 @@ enum ActivityItem: Identifiable {
         }
     }
 
+    /// Changes whenever the item gains an entry, unlike `id`, which a growing card keeps.
+    var latestEntryId: String {
+        guard case .subagents(let subagents) = self, let latest = subagents.last else { return id }
+        return latest.id
+    }
+
     var timestamp: Date {
         switch self {
         case .subagents(let subagents): return subagents[0].startedAt
@@ -703,8 +709,8 @@ struct ExpandedPanelView: View {
                                 proxy.scrollTo(lastItem.id, anchor: .bottom)
                             }
                         }
-                        .onChange(of: activityItems.last?.id) { _, newId in
-                            if let id = newId {
+                        .onChange(of: activityItems.last?.latestEntryId) {
+                            if let id = activityItems.last?.id {
                                 withAnimation(.easeOut(duration: 0.2)) {
                                     proxy.scrollTo(id, anchor: .bottom)
                                 }
