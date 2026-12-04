@@ -77,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             await ClaudeAccountStore.shared.refreshInBackground()
             await CodexUsageService.shared.startPolling()
             await DevinUsageService.shared.startPolling()
+            await DevinCloudService.shared.startPolling()
             await CostHistoryStore.shared.start()
             await CostHistoryStore.sharedCodex.start()
             await CostHistoryStore.sharedDevin.start()
@@ -95,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         ClaudeUsageServices.shared.stopPolling()
         CodexUsageService.shared.stopPolling()
         DevinUsageService.shared.stopPolling()
+        DevinCloudService.shared.stopPolling()
     }
 
     @MainActor private func setupNotchWindow() {

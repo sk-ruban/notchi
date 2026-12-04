@@ -11,6 +11,9 @@ struct Subagent: Identifiable {
     /// The parent's Agent call that started it; the subagent's own row replaces that call's in the feed.
     var spawnToolUseId: String?
     var events: [SessionEvent] = []
+    /// A Devin cloud subagent is a session of its own, with a conversation in place of tool calls.
+    var prompt: String?
+    var replies: [AssistantMessage] = []
 
     /// Its type and description, e.g. "Explore · Find auth handlers".
     var label: String {
@@ -25,7 +28,8 @@ struct Subagent: Identifiable {
 
     /// What it's doing now; once finished, just its type.
     var subtitle: String? {
-        guard finishedAt == nil, let event = events.last else { return type }
+        guard finishedAt == nil else { return type }
+        guard let event = events.last else { return replies.last?.text ?? type }
         return event.description ?? event.tool ?? event.type
     }
 

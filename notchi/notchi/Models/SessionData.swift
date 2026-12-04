@@ -73,6 +73,10 @@ final class SessionData: Identifiable {
     /// The session's Claude config directory on disk; nil when unknown.
     private(set) var claudeConfigDirectory: URL?
     private(set) var devinProcessId: Int?
+    /// Set for a session on Devin's servers, which has no local process or folder.
+    private(set) var devinCloudSession: DevinCloudSessionInfo?
+    /// The prompt `showConversation` last put in the feed.
+    @ObservationIgnored private var conversationPromptId: String?
     private(set) var codexProcessId: Int?
     private(set) var codexOrigin: CodexOrigin?
     private(set) var hostBundleIdentifier: String?
@@ -90,12 +94,17 @@ final class SessionData: Identifiable {
     static let maxPendingSubagentSpawns = 32
     private static let maxFinishedSubagents = 32
     private static let storedPromptMaxLength = 2000
-    private static let maxAssistantMessages = 10
+    static let maxAssistantMessages = 10
     static let defaultSleepDelay: Duration = .seconds(300)
     static var sleepDelay = defaultSleepDelay
 
     var projectName: String {
-        Self.projectName(forDirectory: cwd)
+        devinCloudSession == nil ? Self.projectName(forDirectory: cwd) : DevinCloudSessionInfo.providerName
+    }
+
+    /// The name its provider gave the session, shown in place of the project.
+    var providerSessionName: String? {
+        claudeSessionName ?? devinCloudSession?.title
     }
 
     // T3 Code runs project-less threads in `<base>/scratch/<date>-<prompt words>-<id>`, where <id> is the
@@ -425,6 +434,11 @@ final class SessionData: Identifiable {
         devinProcessId = processId
     }
 
+    func updateDevinCloudSession(_ info: DevinCloudSessionInfo) {
+        devinCloudSession = info
+        gitPullRequest = info.pullRequest
+    }
+
     private static func isValidProcessId(_ processId: Int) -> Bool {
         processId > 0 && processId <= Int(pid_t.max)
     }
@@ -748,6 +762,37 @@ final class SessionData: Identifiable {
         pendingQuestions = pendingQuestions.map { question in
             guard question.header == previousLabel else { return question }
             return PendingQuestion(question: question.question, header: label, options: question.options)
+        }
+    }
+
+    /// Replaces the feed with the newest exchange of a Devin cloud session, whose conversation
+    /// arrives whole from Devin's API in place of hook events. A new prompt restarts its timer.
+    func showConversation(promptId: String?, prompt: String?, replies: [AssistantMessage]) {
+        if promptId != conversationPromptId {
+            conversationPromptId = promptId
+            recordUserPrompt(prompt)
+        }
+        let replies = Array(replies.suffix(Self.maxAssistantMessages))
+        guard recentAssistantMessages.map(\.id) != replies.map(\.id) else { return }
+        recentAssistantMessages = replies
+        lastActivity = Date()
+    }
+
+    /// Replaces what a Devin cloud subagent, running or finished, shows of its own conversation.
+    func showSubagentConversation(id: String, prompt: String?, replies: [AssistantMessage]) {
+        let replies = Array(replies.suffix(Self.maxAssistantMessages))
+        let replyIds = replies.map(\.id)
+        // Asked on every poll; an unchanged conversation must not redraw the panel.
+        func shows(_ subagent: Subagent) -> Bool {
+            subagent.prompt == prompt && subagent.replies.map(\.id) == replyIds
+        }
+        if let subagent = subagents[id], !shows(subagent) {
+            subagents[id]?.prompt = prompt
+            subagents[id]?.replies = replies
+        }
+        if let subagent = finishedSubagents[id], !shows(subagent) {
+            finishedSubagents[id]?.prompt = prompt
+            finishedSubagents[id]?.replies = replies
         }
     }
 
