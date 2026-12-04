@@ -52,8 +52,15 @@ final class DevinCloudService {
     }
 
     private var conversations: [String: Conversation] = [:]
-    /// Subagents that stopped since their conversation was last read, with the session that shows each.
-    private var stoppedSubagentParentIds: [String: String] = [:]
+    private struct StoppedSubagent {
+        let parentId: String
+        var readsLeft = DevinCloudService.finalReadAttempts
+    }
+
+    // A conversation Devin won't let notchi read would otherwise be asked for on every poll.
+    private static let finalReadAttempts = 3
+    /// Subagents that stopped and whose conversation hasn't been read to its end since.
+    private var stoppedSubagents: [String: StoppedSubagent] = [:]
 
     init(
         api: DevinCloudAPI = DevinCloudAPI(),
@@ -94,7 +101,7 @@ final class DevinCloudService {
         stopPolling()
         apply([], isFirstPoll: false)
         conversations = [:]
-        stoppedSubagentParentIds = [:]
+        stoppedSubagents = [:]
         connection = .disconnected
     }
 
@@ -187,7 +194,7 @@ final class DevinCloudService {
 
     /// Reads the messages of each shown session Devin has updated since the last read, then shows its newest exchange.
     func refreshConversations(token: String, identity: DevinCloudIdentity) async throws {
-        conversations = conversations.filter { tracked[$0.key] != nil || stoppedSubagentParentIds[$0.key] != nil }
+        conversations = conversations.filter { tracked[$0.key] != nil || stoppedSubagents[$0.key] != nil }
         for (id, entry) in tracked.sorted(by: { $0.key < $1.key })
         where showsConversation(ofSession: id, under: entry.parentId) {
             try await readConversation(ofSession: id, updatedAt: entry.session.updatedAt, token: token, identity: identity)
@@ -195,13 +202,20 @@ final class DevinCloudService {
             show(conversations[id]?.turn ?? DevinCloudTurn(), ofSession: id, under: entry.parentId)
         }
         // A subagent's last reply arrives with the change that stops it, after it is no longer followed.
-        for (id, parentId) in stoppedSubagentParentIds.sorted(by: { $0.key < $1.key }) {
-            if showsConversation(ofSession: id, under: parentId) {
-                try await readConversation(ofSession: id, updatedAt: nil, token: token, identity: identity)
-                show(conversations[id]?.turn ?? DevinCloudTurn(), ofSession: id, under: parentId)
+        // It stays queued until that read reaches the end of its conversation.
+        for (id, stopped) in stoppedSubagents.sorted(by: { $0.key < $1.key }) {
+            var isSettled = true
+            if showsConversation(ofSession: id, under: stopped.parentId) {
+                let reachedEnd = try await readConversation(ofSession: id, updatedAt: nil, token: token, identity: identity)
+                show(conversations[id]?.turn ?? DevinCloudTurn(), ofSession: id, under: stopped.parentId)
+                isSettled = reachedEnd || stopped.readsLeft <= 1
             }
-            conversations[id] = nil
-            stoppedSubagentParentIds[id] = nil
+            if isSettled {
+                conversations[id] = nil
+                stoppedSubagents[id] = nil
+            } else {
+                stoppedSubagents[id]?.readsLeft -= 1
+            }
         }
     }
 
@@ -212,15 +226,17 @@ final class DevinCloudService {
         return shownCloudSession(id: parentId)?.feedSubagent(id: id) != nil
     }
 
-    /// `updatedAt` is the session's, or nil to read whatever it says.
+    /// `updatedAt` is the session's, or nil to read whatever it says. Returns whether the
+    /// conversation is now read to its end.
+    @discardableResult
     private func readConversation(
         ofSession id: String,
         updatedAt: Int?,
         token: String,
         identity: DevinCloudIdentity
-    ) async throws {
+    ) async throws -> Bool {
         var conversation = conversations[id] ?? Conversation()
-        guard conversation.readAt == nil || conversation.readAt != updatedAt else { return }
+        guard conversation.readAt == nil || conversation.readAt != updatedAt else { return true }
         let read: DevinCloudMessagesRead
         do {
             read = try await api.messages(token: token, identity: identity, sessionId: id, after: conversation.resumeCursor)
@@ -228,13 +244,14 @@ final class DevinCloudService {
             throw DevinCloudAPIError.rateLimited
         } catch {
             // One unreadable conversation, even a forbidden one, doesn't stop the session being followed.
-            return
+            return false
         }
         try Task.checkCancellation()
         conversation.turn = .latest(in: read.messages, continuing: conversation.turn, keeping: SessionData.maxAssistantMessages)
         conversation.resumeCursor = read.resumeCursor
         conversation.readAt = read.reachedEnd ? updatedAt : nil
         conversations[id] = conversation
+        return read.reachedEnd
     }
 
     func show(_ turn: DevinCloudTurn, ofSession id: String) {
@@ -273,11 +290,11 @@ final class DevinCloudService {
                 status: Self.endedStatus
             ))
         case .subagentStarted(let subagent, let parent):
-            stoppedSubagentParentIds[subagent.id] = nil
+            stoppedSubagents[subagent.id] = nil
             send(.subagentStarted, status: Self.processingStatus, to: parent, agentId: subagent.id)
         case .subagentStopped(let subagentId, let parent):
             guard shownCloudSession(id: parent.id) != nil else { return }
-            stoppedSubagentParentIds[subagentId] = parent.id
+            stoppedSubagents[subagentId] = StoppedSubagent(parentId: parent.id)
             send(.subagentStop, status: Self.processingStatus, to: parent, agentId: subagentId)
         }
     }

@@ -482,6 +482,41 @@ final class DevinCloudServiceTests: XCTestCase {
         XCTAssertEqual(requests.withLock { $0 }, expectedRequests)
     }
 
+    func testStoppedSubagentsFinalReplyIsReadOnTheNextRefreshWhenTheFirstReadFails() async throws {
+        let expectedReplies = ["Done."]
+        let failingPaths = OSAllocatedUnfairLock<Set<String>>(initialState: [Self.childMessagesPath])
+        let service = makeService(failingPaths: failingPaths)
+        let parent = makeSession("a", detail: "working")
+        service.apply([parent, makeSession("child", detail: "working", parent: "a")], isFirstPoll: true)
+        service.apply([parent, makeSession("child", status: "suspended", detail: "inactivity", parent: "a")], isFirstPoll: false)
+        try await service.refreshConversations(token: "cog_test", identity: Self.identity)
+        failingPaths.withLock { $0 = [] }
+
+        try await service.refreshConversations(token: "cog_test", identity: Self.identity)
+
+        XCTAssertEqual(shownSession("a")?.feedSubagent(id: "child")?.replies.map(\.text), expectedReplies)
+    }
+
+    func testStoppedSubagentWhoseConversationCannotBeReadIsAskedForThreeTimes() async throws {
+        let expectedChildReads = 3
+        let requests = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let service = makeService(
+            recordingInto: requests,
+            failingPaths: OSAllocatedUnfairLock(initialState: [Self.childMessagesPath])
+        )
+        let parent = makeSession("a", detail: "working")
+        service.apply([parent, makeSession("child", detail: "working", parent: "a")], isFirstPoll: true)
+        service.apply([parent, makeSession("child", status: "suspended", detail: "inactivity", parent: "a")], isFirstPoll: false)
+
+        for _ in 0..<5 {
+            try await service.refreshConversations(token: "cog_test", identity: Self.identity)
+        }
+
+        XCTAssertEqual(requests.withLock { $0 }.filter { $0 == Self.childMessagesPath }.count, expectedChildReads)
+    }
+
+    private static let childMessagesPath = "/v3/organizations/org_1/sessions/child/messages"
+
     func testConversationOfADismissedSessionIsNotRead() async throws {
         let expectedRequests: [String] = []
         let requests = OSAllocatedUnfairLock<[String]>(initialState: [])
@@ -582,13 +617,15 @@ final class DevinCloudServiceTests: XCTestCase {
     /// A service whose events go straight to the session store; `identityStatus` is what Devin answers `/v3/self` with.
     private func makeService(
         identityStatus: Int = 200,
-        recordingInto requests: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: [])
+        recordingInto requests: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: []),
+        failingPaths: OSAllocatedUnfairLock<Set<String>> = OSAllocatedUnfairLock(initialState: [])
     ) -> DevinCloudService {
         let api = DevinCloudAPI(fetch: { request in
-            requests.withLock { $0.append(request.url?.path ?? "") }
+            let path = request.url?.path ?? ""
+            requests.withLock { $0.append(path) }
             let response = try XCTUnwrap(HTTPURLResponse(
                 url: request.url ?? DevinCloudAPI.baseURL,
-                statusCode: identityStatus,
+                statusCode: failingPaths.withLock { $0.contains(path) } ? 500 : identityStatus,
                 httpVersion: nil,
                 headerFields: nil
             ))
