@@ -6,6 +6,7 @@ import XCTest
 final class DevinCloudServiceTests: XCTestCase {
     private var deliveredEvents: [NormalizedAgentEvent] = []
     private var savedTokens: [String?] = []
+    private var keychainAcceptsChanges = true
 
     override func setUp() async throws {
         try await super.setUp()
@@ -15,6 +16,7 @@ final class DevinCloudServiceTests: XCTestCase {
         SessionStore.shared.setLastUsedProviderRecorderForTesting { _ in }
         deliveredEvents = []
         savedTokens = []
+        keychainAcceptsChanges = true
     }
 
     override func tearDown() async throws {
@@ -166,20 +168,20 @@ final class DevinCloudServiceTests: XCTestCase {
         XCTAssertEqual(deliveredEvents, [])
     }
 
-    func testDisconnectRemovesTheCloudSessions() {
+    func testDisconnectRemovesTheCloudSessions() throws {
         let service = makeService()
         service.apply([makeSession("a", detail: "working")], isFirstPoll: true)
 
-        service.disconnect()
+        try service.disconnect()
 
         XCTAssertNil(shownSession("a"))
     }
 
-    func testDisconnectDeletesTheSavedToken() {
+    func testDisconnectDeletesTheSavedToken() throws {
         let expectedSavedTokens: [String?] = [nil]
         let service = makeService()
 
-        service.disconnect()
+        try service.disconnect()
 
         XCTAssertEqual(savedTokens, expectedSavedTokens)
     }
@@ -376,6 +378,142 @@ final class DevinCloudServiceTests: XCTestCase {
         XCTAssertEqual(shownSession("a")?.gitPullRequest, expectedPullRequest)
     }
 
+    func testWorkingSessionThatFellAsleepIsWokenByTheNextPoll() {
+        let service = makeService()
+        service.apply([makeSession("a", detail: "working")], isFirstPoll: true)
+        shownSession("a")?.updateTask(.sleeping)
+
+        service.apply([makeSession("a", detail: "working")], isFirstPoll: false)
+
+        XCTAssertEqual(shownSession("a")?.task, .working)
+    }
+
+    func testWaitingSessionWithAWorkingSubagentIsWokenToIdle() {
+        let service = makeService()
+        let sessions = [makeSession("a", detail: "waiting_for_user"), makeSession("child", detail: "working", parent: "a")]
+        service.apply(sessions, isFirstPoll: false)
+        shownSession("a")?.updateTask(.sleeping)
+
+        service.apply(sessions, isFirstPoll: false)
+
+        XCTAssertEqual(shownSession("a")?.task, .idle)
+    }
+
+    func testWaitingSessionWithNothingWorkingStaysAsleep() {
+        let service = makeService()
+        service.apply([makeSession("a", detail: "waiting_for_user")], isFirstPoll: false)
+        shownSession("a")?.updateTask(.sleeping)
+
+        service.apply([makeSession("a", detail: "waiting_for_user")], isFirstPoll: false)
+
+        XCTAssertEqual(shownSession("a")?.task, .sleeping)
+    }
+
+    func testSubagentTakesTheTitleItsChildSessionIsGivenLater() {
+        let expectedSubagentTitles = ["Judge P1 on release"]
+        let service = makeService()
+        let parent = makeSession("a", detail: "working")
+        service.apply([parent, makeSession("child", detail: "working", parent: "a")], isFirstPoll: true)
+
+        service.apply(
+            [parent, makeSession("child", detail: "working", title: "Judge P1 on release", parent: "a")],
+            isFirstPoll: false
+        )
+
+        XCTAssertEqual(shownSession("a")?.activeSubagents.map(\.title), expectedSubagentTitles)
+    }
+
+    func testDisconnectThrowsWhenTheKeychainKeepsTheToken() {
+        let service = makeService()
+        keychainAcceptsChanges = false
+
+        XCTAssertThrowsError(try service.disconnect()) { error in
+            XCTAssertEqual(error as? DevinCloudService.ConnectError, .tokenNotRemoved)
+        }
+    }
+
+    func testDisconnectKeepsTheCloudSessionsWhenTheKeychainKeepsTheToken() {
+        let service = makeService()
+        service.apply([makeSession("a", detail: "working")], isFirstPoll: true)
+        keychainAcceptsChanges = false
+
+        try? service.disconnect()
+
+        XCTAssertEqual(shownSession("a")?.task, .working)
+    }
+
+    func testRefreshShowsTheShownSessionsNewestExchange() async throws {
+        let expectedReplies = ["Done."]
+        let service = makeService()
+        service.apply([makeSession("a", detail: "working")], isFirstPoll: true)
+
+        try await service.refreshConversations(token: "cog_test", identity: Self.identity)
+
+        XCTAssertEqual(shownSession("a")?.recentAssistantMessages.map(\.text), expectedReplies)
+    }
+
+    func testSubagentThatStoppedShowsTheReplyItFinishedWith() async throws {
+        let expectedReplies = ["Done."]
+        let service = makeService()
+        let parent = makeSession("a", detail: "working")
+        service.apply([parent, makeSession("child", detail: "working", parent: "a")], isFirstPoll: true)
+        service.apply([parent, makeSession("child", status: "suspended", detail: "inactivity", parent: "a")], isFirstPoll: false)
+
+        try await service.refreshConversations(token: "cog_test", identity: Self.identity)
+
+        XCTAssertEqual(shownSession("a")?.feedSubagent(id: "child")?.replies.map(\.text), expectedReplies)
+    }
+
+    func testStoppedSubagentsConversationIsReadOnlyOnce() async throws {
+        let expectedRequests = [
+            "/v3/organizations/org_1/sessions/a/messages",
+            "/v3/organizations/org_1/sessions/child/messages",
+            "/v3/organizations/org_1/sessions/a/messages",
+        ]
+        let requests = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let service = makeService(recordingInto: requests)
+        let parent = makeSession("a", detail: "working")
+        service.apply([parent, makeSession("child", detail: "working", parent: "a")], isFirstPoll: true)
+        service.apply([parent, makeSession("child", status: "suspended", detail: "inactivity", parent: "a")], isFirstPoll: false)
+        try await service.refreshConversations(token: "cog_test", identity: Self.identity)
+
+        try await service.refreshConversations(token: "cog_test", identity: Self.identity)
+
+        XCTAssertEqual(requests.withLock { $0 }, expectedRequests)
+    }
+
+    func testConversationOfADismissedSessionIsNotRead() async throws {
+        let expectedRequests: [String] = []
+        let requests = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let service = makeService(recordingInto: requests)
+        service.apply([makeSession("a", detail: "working")], isFirstPoll: true)
+        SessionStore.shared.dismissSession(sessionKey("a"))
+
+        try await service.refreshConversations(token: "cog_test", identity: Self.identity)
+
+        XCTAssertEqual(requests.withLock { $0 }, expectedRequests)
+    }
+
+    func testConversationOfASessionWaitingSinceLaunchIsNotRead() async throws {
+        let expectedRequests: [String] = []
+        let requests = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let service = makeService(recordingInto: requests)
+        service.apply([makeSession("a", detail: "waiting_for_user")], isFirstPoll: true)
+
+        try await service.refreshConversations(token: "cog_test", identity: Self.identity)
+
+        XCTAssertEqual(requests.withLock { $0 }, expectedRequests)
+    }
+
+    private static let identity = DevinCloudIdentity(userId: "user-1", orgId: "org_1", sessionsOrgId: nil)
+    /// One body that answers both `/v3/self` and a session's messages.
+    private static let identityAndMessages = #"""
+        {"user_id": "user-1", "org_id": "org_1", "has_next_page": false, "items": [
+          {"event_id": "m1", "source": "user", "message": "Fix it", "created_at": 10},
+          {"event_id": "m2", "source": "devin", "message": "Done.", "created_at": 20}
+        ]}
+        """#
+
     private func makeTurn(prompt: String, replies: [String]) -> DevinCloudTurn {
         DevinCloudTurn(
             prompt: DevinCloudMessage(id: "prompt: \(prompt)", source: "user", text: prompt, createdAt: 100),
@@ -442,22 +580,26 @@ final class DevinCloudServiceTests: XCTestCase {
     }
 
     /// A service whose events go straight to the session store; `identityStatus` is what Devin answers `/v3/self` with.
-    private func makeService(identityStatus: Int = 200) -> DevinCloudService {
+    private func makeService(
+        identityStatus: Int = 200,
+        recordingInto requests: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: [])
+    ) -> DevinCloudService {
         let api = DevinCloudAPI(fetch: { request in
+            requests.withLock { $0.append(request.url?.path ?? "") }
             let response = try XCTUnwrap(HTTPURLResponse(
                 url: request.url ?? DevinCloudAPI.baseURL,
                 statusCode: identityStatus,
                 httpVersion: nil,
                 headerFields: nil
             ))
-            return (Data(#"{"user_id": "user-1", "org_id": "org_1", "items": []}"#.utf8), response)
+            return (Data(Self.identityAndMessages.utf8), response)
         })
         return DevinCloudService(
             api: api,
             readToken: { nil },
             saveToken: { [weak self] token in
                 self?.savedTokens.append(token)
-                return true
+                return self?.keychainAcceptsChanges ?? false
             },
             sessionStore: .shared,
             handleEvent: { [weak self] event in

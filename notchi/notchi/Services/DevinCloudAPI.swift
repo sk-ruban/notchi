@@ -32,6 +32,8 @@ nonisolated enum DevinCloudAPIError: Error, Equatable {
     case rateLimited
     case unexpectedStatus(Int)
     case invalidResponse
+    /// More sessions than the page limit allows; a partial list would make the rest look ended.
+    case incompleteList
 }
 
 nonisolated struct DevinCloudAPI: Sendable {
@@ -79,10 +81,10 @@ nonisolated struct DevinCloudAPI: Sendable {
                 cursor: cursor
             ))
             sessions += page.items
-            guard page.hasNextPage == true, let endCursor = page.endCursor else { break }
+            guard page.hasNextPage == true, let endCursor = page.endCursor else { return sessions }
             cursor = endCursor
         }
-        return sessions
+        throw DevinCloudAPIError.incompleteList
     }
 
     /// Devin lists messages oldest first with no way to start from the end, so the first read of a

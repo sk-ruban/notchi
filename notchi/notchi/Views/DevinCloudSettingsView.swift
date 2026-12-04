@@ -7,6 +7,7 @@ struct DevinCloudSettingsView: View {
         case connecting
         case tokenRejected
         case failed
+        case disconnectFailed
     }
 
     var service: DevinCloudService = .shared
@@ -36,7 +37,12 @@ struct DevinCloudSettingsView: View {
 
             SettingsRowView(icon: "key", title: "API Key") {
                 if isConnected {
-                    SettingsStatusBadge(text: String(localized: "Connected"), color: TerminalColors.green)
+                    HStack(spacing: 6) {
+                        if connectState == .disconnectFailed {
+                            SettingsStatusBadge(text: String(localized: "Couldn't disconnect"), color: TerminalColors.red)
+                        }
+                        SettingsStatusBadge(text: String(localized: "Connected"), color: TerminalColors.green)
+                    }
                 } else {
                     HStack(spacing: 6) {
                         failureBadge
@@ -126,7 +132,11 @@ struct DevinCloudSettingsView: View {
     }
 
     private func disconnect() {
-        service.disconnect()
-        connectState = .idle
+        do {
+            try service.disconnect()
+            connectState = .idle
+        } catch {
+            connectState = .disconnectFailed
+        }
     }
 }

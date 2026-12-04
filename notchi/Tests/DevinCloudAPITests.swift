@@ -105,16 +105,28 @@ final class DevinCloudAPITests: XCTestCase {
         XCTAssertEqual(cursors, expectedCursors)
     }
 
-    func testSessionsStopsAskingAtThePageLimit() async throws {
+    func testSessionsStopsAskingAtThePageLimit() async {
         let expectedRequestCount = 5
         let requests = OSAllocatedUnfairLock<[URLRequest]>(initialState: [])
-        let endlessPage = (200, #"{"items": [], "has_next_page": true, "end_cursor": "again"}"#)
-        let api = makeAPI(recordingInto: requests, responses: Array(repeating: endlessPage, count: 8))
+        let api = makeAPI(recordingInto: requests, responses: Array(repeating: Self.endlessSessionsPage, count: 8))
 
-        _ = try await api.sessions(token: "cog_test", identity: Self.identity, updatedAfter: Self.updatedAfter)
+        _ = try? await api.sessions(token: "cog_test", identity: Self.identity, updatedAfter: Self.updatedAfter)
 
         XCTAssertEqual(requests.withLock { $0.count }, expectedRequestCount)
     }
+
+    func testSessionListLongerThanThePageLimitThrowsIncompleteList() async {
+        let api = makeAPI(responses: Array(repeating: Self.endlessSessionsPage, count: 8))
+
+        do {
+            _ = try await api.sessions(token: "cog_test", identity: Self.identity, updatedAfter: Self.updatedAfter)
+            XCTFail("A list cut short should throw")
+        } catch {
+            XCTAssertEqual(error as? DevinCloudAPIError, .incompleteList)
+        }
+    }
+
+    private static let endlessSessionsPage = (status: 200, body: #"{"items": [], "has_next_page": true, "end_cursor": "again"}"#)
 
     func testMessagesOnOnePageAreReadToTheEndFromTheStart() async throws {
         let expectedRead = DevinCloudMessagesRead(

@@ -162,6 +162,20 @@ final class DevinCloudSessionTests: XCTestCase {
         XCTAssertEqual(DevinCloudTurn.latest(in: rereadPage, continuing: previousTurn, keeping: 2), expectedTurn)
     }
 
+    func testRereadPageDoesNotBringBackRepliesTheTurnAlreadyDropped() {
+        let expectedTurn = DevinCloudTurn(
+            prompt: Self.message("u1", from: "user"),
+            replies: [Self.message("d3", from: "devin"), Self.message("d4", from: "devin")]
+        )
+        let previousTurn = DevinCloudTurn(
+            prompt: Self.message("u1", from: "user"),
+            replies: [Self.message("d3", from: "devin"), Self.message("d4", from: "devin")]
+        )
+        let rereadPage = ["d1", "d2", "d3", "d4"].map { Self.message($0, from: "devin") }
+
+        XCTAssertEqual(DevinCloudTurn.latest(in: rereadPage, continuing: previousTurn, keeping: 2), expectedTurn)
+    }
+
     private static func message(_ id: String, from source: String) -> DevinCloudMessage {
         DevinCloudMessage(id: id, source: source, text: "text of \(id)", createdAt: 1_796_377_433)
     }

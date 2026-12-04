@@ -71,9 +71,10 @@ nonisolated struct DevinCloudTurn: Equatable, Sendable {
                 replies: Array(messages[(promptIndex + 1)...].suffix(maxReplies))
             )
         }
-        let knownIds = Set(previous.replies.map(\.id))
-        let replies = previous.replies + messages.filter { !knownIds.contains($0.id) }
-        return DevinCloudTurn(prompt: previous.prompt, replies: Array(replies.suffix(maxReplies)))
+        // The page is newer than anything it doesn't repeat, and gives the order of what it does.
+        let pageIds = Set(messages.map(\.id))
+        let earlierReplies = previous.replies.filter { !pageIds.contains($0.id) }
+        return DevinCloudTurn(prompt: previous.prompt, replies: Array((earlierReplies + messages).suffix(maxReplies)))
     }
 }
 

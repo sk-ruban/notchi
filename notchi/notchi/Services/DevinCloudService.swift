@@ -19,6 +19,7 @@ final class DevinCloudService {
 
     enum ConnectError: Error {
         case tokenNotSaved
+        case tokenNotRemoved
     }
 
     private(set) var connection: Connection = .disconnected
@@ -51,6 +52,8 @@ final class DevinCloudService {
     }
 
     private var conversations: [String: Conversation] = [:]
+    /// Subagents that stopped since their conversation was last read, with the session that shows each.
+    private var stoppedSubagentParentIds: [String: String] = [:]
 
     init(
         api: DevinCloudAPI = DevinCloudAPI(),
@@ -85,11 +88,13 @@ final class DevinCloudService {
         startPolling(token: token, identity: identity)
     }
 
-    func disconnect() {
+    /// Throws, and stays connected, when the Keychain keeps the token: the next launch would reconnect with it.
+    func disconnect() throws {
+        guard saveToken(nil) else { throw ConnectError.tokenNotRemoved }
         stopPolling()
         apply([], isFirstPoll: false)
         conversations = [:]
-        _ = saveToken(nil)
+        stoppedSubagentParentIds = [:]
         connection = .disconnected
     }
 
@@ -150,50 +155,98 @@ final class DevinCloudService {
             deliver(change)
         }
         // A title or pull request can change without the session's activity changing.
-        for (id, entry) in tracked where entry.parentId == nil && shownCloudSession(id: id) != nil {
-            sessionStore.updateDevinCloudSession(entry.session.info, for: Self.sessionKey(id: id))
+        for (id, entry) in tracked {
+            guard let parentId = entry.parentId else {
+                if shownCloudSession(id: id) != nil {
+                    sessionStore.updateDevinCloudSession(entry.session.info, for: Self.sessionKey(id: id))
+                }
+                continue
+            }
+            if let title = entry.session.title,
+               let parent = shownCloudSession(id: parentId),
+               let subagent = parent.subagents[id],
+               subagent.description != title {
+                parent.linkSubagentSpawn(toolUseId: nil, agentId: id, type: nil, description: title)
+            }
+        }
+        keepBusySessionsAwake()
+    }
+
+    /// A session falls asleep five minutes after its last event, and a poll that finds it still
+    /// working, or one of its subagents working, sends none.
+    private func keepBusySessionsAwake() {
+        let busySessionIds = Set(tracked.values.filter { $0.activity == .working }.map { $0.parentId ?? $0.session.id })
+        for id in busySessionIds {
+            guard let session = shownCloudSession(id: id) else { continue }
+            if session.task == .sleeping {
+                session.updateTask(session.isProcessing ? .working : .idle)
+            }
+            session.resetSleepTimer()
         }
     }
 
-    /// Reads the messages of each followed session Devin has updated since the last read, then shows its newest exchange.
-    private func refreshConversations(token: String, identity: DevinCloudIdentity) async throws {
-        conversations = conversations.filter { tracked[$0.key] != nil }
-        for (id, entry) in tracked.sorted(by: { $0.key < $1.key }) {
-            var conversation = conversations[id] ?? Conversation()
-            if conversation.readAt == nil || conversation.readAt != entry.session.updatedAt {
-                do {
-                    let read = try await api.messages(
-                        token: token,
-                        identity: identity,
-                        sessionId: id,
-                        after: conversation.resumeCursor
-                    )
-                    guard !Task.isCancelled else { return }
-                    conversation.turn = .latest(
-                        in: read.messages,
-                        continuing: conversation.turn,
-                        keeping: SessionData.maxAssistantMessages
-                    )
-                    conversation.resumeCursor = read.resumeCursor
-                    conversation.readAt = read.reachedEnd ? entry.session.updatedAt : nil
-                } catch DevinCloudAPIError.rateLimited {
-                    throw DevinCloudAPIError.rateLimited
-                } catch {
-                    // One unreadable conversation, even a forbidden one, doesn't stop the session being followed.
-                }
-            }
-            conversations[id] = conversation
+    /// Reads the messages of each shown session Devin has updated since the last read, then shows its newest exchange.
+    func refreshConversations(token: String, identity: DevinCloudIdentity) async throws {
+        conversations = conversations.filter { tracked[$0.key] != nil || stoppedSubagentParentIds[$0.key] != nil }
+        for (id, entry) in tracked.sorted(by: { $0.key < $1.key })
+        where showsConversation(ofSession: id, under: entry.parentId) {
+            try await readConversation(ofSession: id, updatedAt: entry.session.updatedAt, token: token, identity: identity)
             // Shown on every poll: going back to work clears the feed without Devin updating the session.
-            show(conversation.turn, ofSession: id)
+            show(conversations[id]?.turn ?? DevinCloudTurn(), ofSession: id, under: entry.parentId)
         }
+        // A subagent's last reply arrives with the change that stops it, after it is no longer followed.
+        for (id, parentId) in stoppedSubagentParentIds.sorted(by: { $0.key < $1.key }) {
+            if showsConversation(ofSession: id, under: parentId) {
+                try await readConversation(ofSession: id, updatedAt: nil, token: token, identity: identity)
+                show(conversations[id]?.turn ?? DevinCloudTurn(), ofSession: id, under: parentId)
+            }
+            conversations[id] = nil
+            stoppedSubagentParentIds[id] = nil
+        }
+    }
+
+    /// Reading a conversation nothing shows (a dismissed session, one the local hooks follow, one
+    /// waiting since launch) would only spend requests and hold up the next poll.
+    private func showsConversation(ofSession id: String, under parentId: String?) -> Bool {
+        guard let parentId else { return shownCloudSession(id: id) != nil }
+        return shownCloudSession(id: parentId)?.feedSubagent(id: id) != nil
+    }
+
+    /// `updatedAt` is the session's, or nil to read whatever it says.
+    private func readConversation(
+        ofSession id: String,
+        updatedAt: Int?,
+        token: String,
+        identity: DevinCloudIdentity
+    ) async throws {
+        var conversation = conversations[id] ?? Conversation()
+        guard conversation.readAt == nil || conversation.readAt != updatedAt else { return }
+        let read: DevinCloudMessagesRead
+        do {
+            read = try await api.messages(token: token, identity: identity, sessionId: id, after: conversation.resumeCursor)
+        } catch DevinCloudAPIError.rateLimited {
+            throw DevinCloudAPIError.rateLimited
+        } catch {
+            // One unreadable conversation, even a forbidden one, doesn't stop the session being followed.
+            return
+        }
+        try Task.checkCancellation()
+        conversation.turn = .latest(in: read.messages, continuing: conversation.turn, keeping: SessionData.maxAssistantMessages)
+        conversation.resumeCursor = read.resumeCursor
+        conversation.readAt = read.reachedEnd ? updatedAt : nil
+        conversations[id] = conversation
     }
 
     func show(_ turn: DevinCloudTurn, ofSession id: String) {
         guard let entry = tracked[id] else { return }
+        show(turn, ofSession: id, under: entry.parentId)
+    }
+
+    private func show(_ turn: DevinCloudTurn, ofSession id: String, under parentId: String?) {
         let replies = turn.replies.map { reply in
             AssistantMessage(id: reply.id, text: reply.text, timestamp: Date(timeIntervalSince1970: TimeInterval(reply.createdAt)))
         }
-        if let parentId = entry.parentId {
+        if let parentId {
             shownCloudSession(id: parentId)?
                 .showSubagentConversation(id: id, prompt: turn.prompt?.text, replies: replies)
         } else {
@@ -220,13 +273,11 @@ final class DevinCloudService {
                 status: Self.endedStatus
             ))
         case .subagentStarted(let subagent, let parent):
+            stoppedSubagentParentIds[subagent.id] = nil
             send(.subagentStarted, status: Self.processingStatus, to: parent, agentId: subagent.id)
-            if let title = subagent.title {
-                shownCloudSession(id: parent.id)?
-                    .linkSubagentSpawn(toolUseId: nil, agentId: subagent.id, type: nil, description: title)
-            }
         case .subagentStopped(let subagentId, let parent):
             guard shownCloudSession(id: parent.id) != nil else { return }
+            stoppedSubagentParentIds[subagentId] = parent.id
             send(.subagentStop, status: Self.processingStatus, to: parent, agentId: subagentId)
         }
     }
