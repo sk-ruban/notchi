@@ -146,7 +146,8 @@ nonisolated final class DevinCloudSpendStore: Sendable {
         withState { state in
             change(&state.ledger)
             let isSaveDue = routineChangeTime.map { time in
-                state.savedAt.map { time.timeIntervalSince($0) >= Self.minimumSaveInterval } ?? true
+                // A clock set back would otherwise hold every save until it caught up.
+                state.savedAt.map { time < $0 || time.timeIntervalSince($0) >= Self.minimumSaveInterval } ?? true
             } ?? true
             // A write that fails leaves the ledger unsaved, so the next change tries again.
             guard isSaveDue, state.ledger != state.saved, Self.save(state.ledger, to: url) else { return }
