@@ -550,7 +550,7 @@ final class DevinCloudServiceTests: XCTestCase {
 
     private static let identity = DevinCloudIdentity(userId: "user-1", orgId: "org_1", sessionsOrgId: nil)
     /// One body that answers both `/v3/self` and a session's messages.
-    private static let identityAndMessages = #"""
+    private nonisolated static let identityAndMessages = #"""
         {"user_id": "user-1", "org_id": "org_1", "has_next_page": false, "items": [
           {"event_id": "m1", "source": "user", "message": "Fix it", "created_at": 10},
           {"event_id": "m2", "source": "devin", "message": "Done.", "created_at": 20}
