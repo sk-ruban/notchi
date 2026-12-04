@@ -178,6 +178,8 @@ struct HookEvent: Sendable {
     let spawnedAgentId: String?
     /// Subagents still running when the parent stopped; nil when the provider doesn't report them.
     let runningSubagents: [RunningSubagent]?
+    /// Set when the session runs on Devin's servers and notchi follows it through Devin's API.
+    let devinCloudSession: DevinCloudSessionInfo?
 
     nonisolated var sessionId: String {
         sessionKey.stableId
@@ -214,7 +216,8 @@ struct HookEvent: Sendable {
         agentId: String? = nil,
         agentType: String? = nil,
         spawnedAgentId: String? = nil,
-        runningSubagents: [RunningSubagent]? = nil
+        runningSubagents: [RunningSubagent]? = nil,
+        devinCloudSession: DevinCloudSessionInfo? = nil
     ) {
         self.provider = provider
         self.sessionKey = ProviderSessionKey(provider: provider, rawSessionId: rawSessionId)
@@ -243,6 +246,7 @@ struct HookEvent: Sendable {
         self.agentType = agentType
         self.spawnedAgentId = spawnedAgentId
         self.runningSubagents = runningSubagents
+        self.devinCloudSession = devinCloudSession
     }
 }
 

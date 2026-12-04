@@ -209,7 +209,8 @@ struct ExpandedPanelView: View {
 
     private var unifiedActivityItems: [ActivityItem] {
         guard let session = effectiveSession else { return [] }
-        return openSubagent?.events.map(ActivityItem.tool) ?? ActivityItem.feed(of: session)
+        guard let openSubagent else { return ActivityItem.feed(of: session) }
+        return openSubagent.events.map(ActivityItem.tool) + openSubagent.replies.map(ActivityItem.assistant)
     }
 
     private var shouldShowSessionPicker: Bool {
@@ -611,8 +612,11 @@ struct ExpandedPanelView: View {
                                 color: TerminalColors.secondaryText
                             )
                             .layoutPriority(1)
-                            if showGitBranchAndPullRequest, let branch = session.gitBranch {
-                                GitBranchLabel(branch: branch)
+                            if showGitBranchAndPullRequest {
+                                if let branch = session.gitBranch {
+                                    GitBranchLabel(branch: branch)
+                                }
+                                // Without a branch, only a Devin cloud session has one.
                                 if let pullRequest = session.gitPullRequest {
                                     GitPullRequestLabel(pullRequest: pullRequest)
                                         .layoutPriority(1)
@@ -651,6 +655,9 @@ struct ExpandedPanelView: View {
                                         imageAttachments: effectiveSession?.lastUserPromptImageAttachments ?? []
                                     )
                                     .padding(.bottom, 8)
+                                } else if let prompt = openSubagent?.prompt {
+                                    UserPromptBubbleView(text: prompt, hasOtherAttachments: false, imageAttachments: [])
+                                        .padding(.bottom, 8)
                                 }
 
                                 ForEach(activityItems) { item in

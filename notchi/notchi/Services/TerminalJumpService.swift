@@ -31,6 +31,11 @@ struct TerminalJumpService {
 
     @discardableResult
     func jump(to session: SessionData) -> Bool {
+        if session.devinCloudSession != nil {
+            // Only Devin's Mac app opens a cloud session; a click never falls back to the browser.
+            return Self.devinDesktopSessionURL(sessionId: session.rawSessionId).map(openURL) ?? false
+        }
+
         if let processId = Self.hostBackedProcessId(for: session),
            let hostProcessId = terminalProcessID(hosting: processId) {
             return activateProcess(hostProcessId)
@@ -49,6 +54,13 @@ struct TerminalJumpService {
 
     func hostBundleIdentifier(hosting processId: pid_t) -> String? {
         terminalProcessID(hosting: processId).flatMap(bundleIdentifierForProcess)
+    }
+
+    nonisolated static func devinDesktopSessionURL(sessionId: String) -> URL? {
+        guard let encodedSessionId = sessionId.addingPercentEncoding(withAllowedCharacters: threadIDAllowedCharacters) else {
+            return nil
+        }
+        return URL(string: "devin://session/\(encodedSessionId)")
     }
 
     static func codexDesktopThreadURL(for session: SessionData) -> URL? {

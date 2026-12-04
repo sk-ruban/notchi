@@ -182,6 +182,9 @@ final class SessionStore {
             isInteractive: isInteractive,
             sessionStartTime: sessionStartTimeOverride
         )
+        if let devinCloudSession = event.devinCloudSession {
+            updateDevinCloudSession(devinCloudSession, for: event.sessionKey)
+        }
         let isProcessing = Self.isProcessingStatus(event.status)
         let agentId = event.agentId
         // A subagent's events say nothing about whether its parent is still working.
@@ -416,10 +419,10 @@ final class SessionStore {
 
     func displaySessionLabel(for session: SessionData) -> String {
         let number = displaySessionNumber(for: session)
-        guard let name = session.claudeSessionName else {
+        guard let name = session.providerSessionName else {
             return "\(session.projectName) #\(number)"
         }
-        let isShared = sessions.values.contains { $0 !== session && $0.claudeSessionName == name }
+        let isShared = sessions.values.contains { $0 !== session && $0.providerSessionName == name }
         return isShared ? "\(name) #\(number)" : name
     }
 
@@ -490,6 +493,8 @@ final class SessionStore {
     }
 
     private func refreshGitBranch(for session: SessionData, sessionKey: ProviderSessionKey, cwd: String) {
+        // A Devin cloud session has no folder on this Mac; Devin reports its pull request.
+        guard !cwd.isEmpty else { return }
         let generation = (gitBranchGenerations[sessionKey] ?? 0) + 1
         gitBranchGenerations[sessionKey] = generation
         let resolvePullRequest = resolveGitPullRequest
@@ -698,6 +703,13 @@ final class SessionStore {
 
     func updateFastMode(_ isFastMode: Bool, for sessionKey: ProviderSessionKey) {
         sessions[sessionKey]?.updateFastMode(isFastMode)
+    }
+
+    func updateDevinCloudSession(_ info: DevinCloudSessionInfo, for sessionKey: ProviderSessionKey) {
+        guard let session = sessions[sessionKey], session.devinCloudSession != info else { return }
+        session.updateDevinCloudSession(info)
+        // Its title names it, and sessions sharing a name are numbered.
+        recomputeDisplaySessionNumbers()
     }
 
     func session(for sessionKey: ProviderSessionKey) -> SessionData? {
@@ -977,7 +989,7 @@ final class SessionStore {
 
     private func recomputeDisplaySessionNumbers() {
         let groupedSessions = Dictionary(grouping: sessions.values) { session in
-            session.claudeSessionName.map { "name:\($0)" } ?? "project:\(session.projectName)"
+            session.providerSessionName.map { "name:\($0)" } ?? "project:\(session.projectName)"
         }
         var displayNumbers: [String: Int] = [:]
 
