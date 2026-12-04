@@ -116,8 +116,10 @@ nonisolated final class DevinCloudSpendStore: Sendable {
 
     /// Starts an empty ledger when the token belongs to someone else, so two accounts' spend never mix.
     func setOwner(_ owner: String) {
+        // Asked on every poll; an unchanged owner must not reach `update`, which would write out
+        // spend still waiting for its minute.
+        guard withState({ $0.ledger.owner }) != owner else { return }
         update { ledger in
-            guard ledger.owner != owner else { return }
             ledger = DevinCloudSpendLedger()
             ledger.owner = owner
         }

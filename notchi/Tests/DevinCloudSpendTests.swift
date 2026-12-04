@@ -276,6 +276,21 @@ final class DevinCloudSpendTests: XCTestCase {
         XCTAssertEqual(store.buckets, expectedBuckets)
     }
 
+    func testConfirmingTheSameOwnerDoesNotWriteSpendStillWaitingForItsMinute() {
+        let expectedSavedBuckets: DayModelBuckets = [
+            "2026-06-24": ["fusion": ModelTokenTotals(costNanos: Self.twelveFiftyNanos, requestCount: 1, pricedCount: 1)],
+        ]
+        let url = temporaryLedgerURL()
+        let store = DevinCloudSpendStore(url: url)
+        store.setOwner("org_1/user-1")
+        record([session("a", dollars: 12.5, mode: "fusion", createdOn: "2026-06-24")], in: store)
+        record([session("a", dollars: 15, mode: "fusion", createdOn: "2026-06-24")], in: store, secondsLater: 10)
+
+        store.setOwner("org_1/user-1")
+
+        XCTAssertEqual(DevinCloudSpendStore(url: url).buckets, expectedSavedBuckets)
+    }
+
     func testSpendWhoseSaveFailedIsWrittenByTheNextChange() throws {
         let expectedSavedBuckets: DayModelBuckets = [
             "2026-06-24": ["fusion": ModelTokenTotals(costNanos: Self.twelveFiftyNanos, requestCount: 1, pricedCount: 1)],
