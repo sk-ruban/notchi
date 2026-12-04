@@ -25,15 +25,15 @@ final class DevinCloudService {
     private(set) var connection: Connection = .disconnected
 
     // A working session can turn to the user at any moment; one already waiting only changes when they answer.
-    private static let workingPollInterval: Duration = .seconds(10)
-    private static let waitingPollInterval: Duration = .seconds(30)
-    private static let idlePollInterval: Duration = .seconds(60)
+    private nonisolated static let workingPollInterval: Duration = .seconds(10)
+    private nonisolated static let waitingPollInterval: Duration = .seconds(30)
+    private nonisolated static let idlePollInterval: Duration = .seconds(60)
     // Devin documents a 429 but no limits or Retry-After, so back well off.
     private static let rateLimitedPollInterval: Duration = .seconds(300)
     // Devin suspends an idle session long before a day passes, so every live one was updated within it.
-    private static let liveSessionWindow: TimeInterval = 86_400
-    private static let spendHistoryDays = CostHistoryStore.defaultWindowDays
-    private static let spendHistoryWindow = TimeInterval(spendHistoryDays) * 86_400
+    private nonisolated static let liveSessionWindow: TimeInterval = 86_400
+    private nonisolated static let spendHistoryDays = CostHistoryStore.defaultWindowDays
+    private nonisolated static let spendHistoryWindow = TimeInterval(spendHistoryDays) * 86_400
     private static let processingStatus = "processing"
     private static let waitingForInputStatus = "waiting_for_input"
     private static let endedStatus = "ended"
