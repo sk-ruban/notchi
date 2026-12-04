@@ -32,6 +32,8 @@ final class DevinCloudService {
     private static let rateLimitedPollInterval: Duration = .seconds(300)
     // Devin suspends an idle session long before a day passes, so every live one was updated within it.
     private static let liveSessionWindow: TimeInterval = 86_400
+    private static let spendHistoryDays = CostHistoryStore.defaultWindowDays
+    private static let spendHistoryWindow = TimeInterval(spendHistoryDays) * 86_400
     private static let processingStatus = "processing"
     private static let waitingForInputStatus = "waiting_for_input"
     private static let endedStatus = "ended"
@@ -41,6 +43,8 @@ final class DevinCloudService {
     private let saveToken: (String?) -> Bool
     private let sessionStore: SessionStore
     private let handleEvent: @MainActor (HookEvent) -> Void
+    private let spendStore: DevinCloudSpendStore
+    private let onSpendChanged: @MainActor () -> Void
     private var pollTask: Task<Void, Never>?
     private var tracked: [String: DevinCloudTrackedSession] = [:]
 
@@ -67,13 +71,17 @@ final class DevinCloudService {
         readToken: @escaping () -> String? = { KeychainManager.getDevinCloudToken() },
         saveToken: @escaping (String?) -> Bool = { KeychainManager.setDevinCloudToken($0) },
         sessionStore: SessionStore = .shared,
-        handleEvent: @escaping @MainActor (HookEvent) -> Void = { NotchiStateMachine.shared.handleEvent($0) }
+        handleEvent: @escaping @MainActor (HookEvent) -> Void = { NotchiStateMachine.shared.handleEvent($0) },
+        spendStore: DevinCloudSpendStore = .shared,
+        onSpendChanged: @escaping @MainActor () -> Void = { Task { await CostHistoryStore.sharedDevin.refresh() } }
     ) {
         self.api = api
         self.readToken = readToken
         self.saveToken = saveToken
         self.sessionStore = sessionStore
         self.handleEvent = handleEvent
+        self.spendStore = spendStore
+        self.onSpendChanged = onSpendChanged
     }
 
     func startPolling() {
@@ -102,6 +110,8 @@ final class DevinCloudService {
         apply([], isFirstPoll: false)
         conversations = [:]
         stoppedSubagents = [:]
+        spendStore.clear()
+        onSpendChanged()
         connection = .disconnected
     }
 
@@ -115,6 +125,8 @@ final class DevinCloudService {
         var isFirstPoll = true
         while !Task.isCancelled {
             var interval = Self.idlePollInterval
+            let now = Date()
+            var isCatchingUp = false
             do {
                 let owner: DevinCloudIdentity
                 if let identity {
@@ -123,16 +135,21 @@ final class DevinCloudService {
                     owner = try await api.identity(token: token)
                     identity = owner
                 }
-                let sessions = try await api.sessions(
-                    token: token,
-                    identity: owner,
-                    updatedAfter: Date().addingTimeInterval(-Self.liveSessionWindow)
-                )
+                spendStore.setOwner("\(owner.organizationId ?? "")/\(owner.userId ?? "")")
+                let list = Self.sessionList(at: now, lastListedAt: spendStore.lastListedAt)
+                isCatchingUp = list.isCatchUp
+                let sessions = try await api.sessions(token: token, identity: owner, updatedAfter: list.start)
                 guard !Task.isCancelled else { return }
                 apply(sessions, isFirstPoll: isFirstPoll)
                 isFirstPoll = false
+                recordSpend(of: sessions, isCatchUp: isCatchingUp, now: now)
                 interval = Self.pollInterval(following: tracked)
                 try await refreshConversations(token: token, identity: owner)
+            } catch DevinCloudAPIError.incompleteList where isCatchingUp {
+                // More sessions to catch up on than can be listed: follow the last day's at once,
+                // and let spend build up from here on.
+                spendStore.skipCatchUp(at: now)
+                continue
             } catch DevinCloudAPIError.tokenRejected {
                 guard !Task.isCancelled else { return }
                 apply([], isFirstPoll: false)
@@ -145,6 +162,33 @@ final class DevinCloudService {
                 // Offline or a server error: keep what's shown and ask again next time.
             }
             try? await Task.sleep(for: interval)
+        }
+    }
+
+    /// Where a session list starts. It reaches back a day before the last list notchi read, so spend
+    /// from while it was quit, asleep or offline isn't missed, and never past what the cost
+    /// dashboard shows. A list that has more than the usual day to cover is a catch-up.
+    nonisolated static func sessionList(at now: Date, lastListedAt: Date?) -> (start: Date, isCatchUp: Bool) {
+        let historyStart = now.addingTimeInterval(-spendHistoryWindow)
+        guard let lastListedAt else { return (historyStart, true) }
+        return (
+            max(historyStart, lastListedAt.addingTimeInterval(-liveSessionWindow)),
+            now.timeIntervalSince(lastListedAt) > liveSessionWindow
+        )
+    }
+
+    func recordSpend(of sessions: [DevinCloudSession], isCatchUp: Bool, now: Date) {
+        spendStore.record(
+            sessions,
+            isCatchUp: isCatchUp,
+            now: now,
+            calendar: .autoupdatingCurrent,
+            windowDays: Self.spendHistoryDays
+        )
+        // A working session's total moves on every poll, and the cost store reads the ledger on its
+        // own timer; only spend caught up on after time away is worth showing at once.
+        if isCatchUp {
+            onSpendChanged()
         }
     }
 

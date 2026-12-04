@@ -10,9 +10,9 @@ final class DevinCloudAPITests: XCTestCase {
     private static let messageM2 = #"{"event_id": "m2", "source": "devin", "message": "Fixed", "created_at": 20}"#
     private static let sessionB = #"{"session_id": "b", "url": "https://app.devin.ai/sessions/b", "status": "exit"}"#
 
-    func testSessionsRequestAsksForTheOwnersUnarchivedSessionsUpdatedSinceTheGivenTime() throws {
+    func testSessionsRequestAsksForTheOwnersSessionsUpdatedSinceTheGivenTime() throws {
         let expectedURL = "https://api.devin.ai/v3/organizations/org_1/sessions"
-            + "?first=200&updated_after=1700000000&is_archived=false&user_ids=user-1"
+            + "?first=200&updated_after=1700000000&user_ids=user-1"
 
         let request = try DevinCloudAPI.sessionsRequest(
             token: "cog_test",
@@ -39,7 +39,7 @@ final class DevinCloudAPITests: XCTestCase {
 
     func testSessionsRequestForAServiceUserListsItsWholeOrganization() throws {
         let expectedURL = "https://api.devin.ai/v3/organizations/org_billing/sessions"
-            + "?first=200&updated_after=1700000000&is_archived=false"
+            + "?first=200&updated_after=1700000000"
         let serviceUser = DevinCloudIdentity(userId: nil, orgId: "org_billing", sessionsOrgId: nil)
 
         let request = try DevinCloudAPI.sessionsRequest(

@@ -10,7 +10,11 @@ final class DevinCloudSessionTests: XCTestCase {
             title: "Fix misaligned icon",
             parentSessionId: "723b54",
             pullRequests: [.init(url: "https://github.com/acme/app/pull/128", state: "open")],
-            updatedAt: 1_796_375_903
+            updatedAt: 1_796_375_903,
+            createdAt: 1_796_370_000,
+            isArchived: false,
+            mode: "fusion",
+            onDemandUsage: 30.79
         )
         let json = Data("""
             {
@@ -18,6 +22,7 @@ final class DevinCloudSessionTests: XCTestCase {
               "status": "running", "status_detail": "waiting_for_user", "title": "Fix misaligned icon",
               "parent_session_id": "723b54", "child_session_ids": [], "tags": [], "acus_consumed": 0.0,
               "created_at": 1796370000, "updated_at": 1796375903, "origin": "webapp", "is_archived": false,
+              "devin_mode": "fusion", "on_demand_usage": 30.79,
               "pull_requests": [{"pr_url": "https://github.com/acme/app/pull/128", "pr_state": "open"}]
             }
             """.utf8)
@@ -58,6 +63,12 @@ final class DevinCloudSessionTests: XCTestCase {
 
             XCTAssertEqual(session.activity, expected.activity, "\(expected.status)/\(expected.detail ?? "nil")")
         }
+    }
+
+    func testArchivedSessionIsNotLiveEvenWhileDevinReportsItRunning() {
+        let session = DevinCloudSession(id: "a", status: "running", statusDetail: "working", isArchived: true)
+
+        XCTAssertNil(session.activity)
     }
 
     func testInfoShowsTheNewestOpenPullRequest() {

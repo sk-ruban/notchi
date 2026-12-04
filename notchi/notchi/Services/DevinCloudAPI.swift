@@ -69,7 +69,8 @@ nonisolated struct DevinCloudAPI: Sendable {
         try await get(Self.request(path: "self", token: token))
     }
 
-    /// The token owner's unarchived sessions updated since `updatedAfter`.
+    /// The token owner's sessions updated since `updatedAfter`, archived ones included: they no longer
+    /// show as live, but what they spent still counts.
     func sessions(token: String, identity: DevinCloudIdentity, updatedAfter: Date) async throws -> [DevinCloudSession] {
         var sessions: [DevinCloudSession] = []
         var cursor: String?
@@ -127,7 +128,6 @@ nonisolated struct DevinCloudAPI: Sendable {
         var query = [
             URLQueryItem(name: "first", value: String(pageSize)),
             URLQueryItem(name: "updated_after", value: String(Int(updatedAfter.timeIntervalSince1970))),
-            URLQueryItem(name: "is_archived", value: "false"),
         ]
         if let userId = identity.userId {
             query.append(URLQueryItem(name: "user_ids", value: userId))
