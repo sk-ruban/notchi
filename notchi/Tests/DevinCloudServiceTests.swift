@@ -566,11 +566,11 @@ final class DevinCloudServiceTests: XCTestCase {
         )
     }
 
-    func testMonthOfSpendFilledInAfterConnectingIsShownAtOnce() {
+    func testSpendCaughtUpOnAfterTimeAwayIsShownAtOnce() {
         let expectedChangeCount = 1
         let service = makeService()
 
-        service.recordSpend(of: [makeSpendingSession("a", dollars: 12.5)], coversWholeWindow: true)
+        service.recordSpend(of: [makeSpendingSession("a", dollars: 12.5)], isCatchUp: true, now: Date())
 
         XCTAssertEqual(spendChangeCount, expectedChangeCount)
     }
@@ -579,15 +579,51 @@ final class DevinCloudServiceTests: XCTestCase {
         let expectedChangeCount = 0
         let service = makeService()
 
-        service.recordSpend(of: [makeSpendingSession("a", dollars: 12.5)], coversWholeWindow: false)
+        service.recordSpend(of: [makeSpendingSession("a", dollars: 12.5)], isCatchUp: false, now: Date())
 
         XCTAssertEqual(spendChangeCount, expectedChangeCount)
+    }
+
+    func testFirstSessionListReachesBackAMonthAsACatchUp() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let expectedStart = Date(timeIntervalSince1970: 1_800_000_000 - 30 * 86_400)
+
+        let list = DevinCloudService.sessionList(at: now, lastListedAt: nil)
+
+        XCTAssertEqual([list.start.timeIntervalSince1970, list.isCatchUp ? 1 : 0], [expectedStart.timeIntervalSince1970, 1])
+    }
+
+    func testSessionListSoonAfterTheLastReachesBackADayAndIsRoutine() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let expectedStart = Date(timeIntervalSince1970: 1_800_000_000 - 10 - 86_400)
+
+        let list = DevinCloudService.sessionList(at: now, lastListedAt: now.addingTimeInterval(-10))
+
+        XCTAssertEqual([list.start.timeIntervalSince1970, list.isCatchUp ? 1 : 0], [expectedStart.timeIntervalSince1970, 0])
+    }
+
+    func testSessionListAfterThreeDaysAwayReachesBackToADayBeforeTheLastAsACatchUp() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let expectedStart = Date(timeIntervalSince1970: 1_800_000_000 - 4 * 86_400)
+
+        let list = DevinCloudService.sessionList(at: now, lastListedAt: now.addingTimeInterval(-3 * 86_400))
+
+        XCTAssertEqual([list.start.timeIntervalSince1970, list.isCatchUp ? 1 : 0], [expectedStart.timeIntervalSince1970, 1])
+    }
+
+    func testSessionListAfterTwoMonthsAwayReachesBackNoFurtherThanAMonth() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let expectedStart = Date(timeIntervalSince1970: 1_800_000_000 - 30 * 86_400)
+
+        let list = DevinCloudService.sessionList(at: now, lastListedAt: now.addingTimeInterval(-60 * 86_400))
+
+        XCTAssertEqual(list.start, expectedStart)
     }
 
     func testDisconnectRemovesTheRecordedSpend() throws {
         let expectedBuckets: DayModelBuckets = [:]
         let service = makeService()
-        service.recordSpend(of: [makeSpendingSession("a", dollars: 12.5)], coversWholeWindow: false)
+        service.recordSpend(of: [makeSpendingSession("a", dollars: 12.5)], isCatchUp: false, now: Date())
 
         try service.disconnect()
 

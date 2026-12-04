@@ -117,7 +117,7 @@ struct CostDashboardView: View {
                 CostStatFormatter.tokens(selected?.totalTokens ?? r.todayTokens)
             )
         let windowCount: (title: String, value: String) = countsSessions
-            ? (String(localized: "30d sessions"), CostStatFormatter.tokens(r.windowRequestCount))
+            ? (String(localized: "30d sessions"), CostStatFormatter.tokens(r.windowSessions))
             : (String(localized: "30d toks"), CostStatFormatter.tokens(r.windowTokens))
         return [
             (

@@ -572,7 +572,7 @@ struct UsageDetailView: View {
         var parts = [
             CostStatFormatter.usd(report.windowCostUSD),
             report.countsSessions
-                ? String(localized: "\(report.windowRequestCount) sessions")
+                ? String(localized: "\(report.windowSessions) sessions")
                 : String(localized: "\(CostStatFormatter.tokens(report.windowTokens)) toks"),
         ]
         if let topModel = report.topModel {

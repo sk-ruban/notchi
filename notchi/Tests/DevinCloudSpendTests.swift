@@ -174,28 +174,143 @@ final class DevinCloudSpendTests: XCTestCase {
         XCTAssertEqual(store.buckets, expectedBuckets)
     }
 
-    func testStoreIsBackfilledOnceAListCoveredTheWholeWindow() {
+    func testRecordingRemembersWhenSessionsWereLastListed() {
+        let expectedLastListedAt = Self.date("2026-06-24")
         let store = DevinCloudSpendStore(url: temporaryLedgerURL())
 
-        record([], in: store, coversWholeWindow: true)
+        record([], in: store)
 
-        XCTAssertTrue(store.isBackfilled)
+        XCTAssertEqual(store.lastListedAt, expectedLastListedAt)
     }
 
-    func testStoreStaysUnfilledAfterAListOfTheLastDayOnly() {
+    func testListTimeWithinTheSameHourIsNotMovedOn() {
+        let expectedLastListedAt = Self.date("2026-06-24")
         let store = DevinCloudSpendStore(url: temporaryLedgerURL())
+        record([], in: store)
 
-        record([], in: store, coversWholeWindow: false)
+        record([], in: store, secondsLater: 600)
 
-        XCTAssertFalse(store.isBackfilled)
+        XCTAssertEqual(store.lastListedAt, expectedLastListedAt)
     }
 
-    func testSkippingTheBackfillMarksTheStoreBackfilled() {
+    func testListTimeMovesOnAfterAnHour() {
+        let expectedLastListedAt = Self.date("2026-06-24").addingTimeInterval(3600)
+        let store = DevinCloudSpendStore(url: temporaryLedgerURL())
+        record([], in: store)
+
+        record([], in: store, secondsLater: 3600)
+
+        XCTAssertEqual(store.lastListedAt, expectedLastListedAt)
+    }
+
+    func testStoreHasNeverListedBeforeItsFirstRecord() {
+        XCTAssertNil(DevinCloudSpendStore(url: temporaryLedgerURL()).lastListedAt)
+    }
+
+    func testSkippingACatchUpCountsAsHavingListed() {
+        let expectedLastListedAt = Self.date("2026-06-24")
         let store = DevinCloudSpendStore(url: temporaryLedgerURL())
 
-        store.skipBackfill()
+        store.skipCatchUp(at: Self.date("2026-06-24"))
 
-        XCTAssertTrue(store.isBackfilled)
+        XCTAssertEqual(store.lastListedAt, expectedLastListedAt)
+    }
+
+    func testSessionSpendingOnThreeDaysCountsOnceInTheWindow() {
+        let expectedSessionCount = 1
+        var ledger = DevinCloudSpendLedger()
+        record([session("a", dollars: 5, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-22")
+        record([session("a", dollars: 8, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-23")
+        record([session("a", dollars: 9, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-24")
+
+        XCTAssertEqual(ledger.sessionCount(since: "2026-05-26"), expectedSessionCount)
+    }
+
+    func testSessionThatLastSpentBeforeTheGivenDayIsNotCounted() {
+        let expectedSessionCount = 0
+        var ledger = DevinCloudSpendLedger()
+        record([session("a", dollars: 5, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-22")
+
+        XCTAssertEqual(ledger.sessionCount(since: "2026-06-23"), expectedSessionCount)
+    }
+
+    func testSessionThatNeverSpentIsNotCounted() {
+        let expectedSessionCount = 0
+        var ledger = DevinCloudSpendLedger()
+        record([session("a", dollars: 0, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-22")
+
+        XCTAssertEqual(ledger.sessionCount(since: "2026-05-26"), expectedSessionCount)
+    }
+
+    func testAnotherAccountsTokenStartsAnEmptyLedger() {
+        let expectedBuckets: DayModelBuckets = [:]
+        let store = DevinCloudSpendStore(url: temporaryLedgerURL())
+        store.setOwner("org_1/user-1")
+        record([session("a", dollars: 12.5, mode: "fusion", createdOn: "2026-06-24")], in: store)
+
+        store.setOwner("org_1/user-2")
+
+        XCTAssertEqual(store.buckets, expectedBuckets)
+    }
+
+    func testAnotherAccountsTokenIsCaughtUpFromTheStart() {
+        let store = DevinCloudSpendStore(url: temporaryLedgerURL())
+        store.setOwner("org_1/user-1")
+        record([], in: store)
+
+        store.setOwner("org_1/user-2")
+
+        XCTAssertNil(store.lastListedAt)
+    }
+
+    func testSameAccountsTokenKeepsItsSpend() {
+        let expectedBuckets: DayModelBuckets = [
+            "2026-06-24": ["fusion": ModelTokenTotals(costNanos: Self.twelveFiftyNanos, requestCount: 1, pricedCount: 1)],
+        ]
+        let store = DevinCloudSpendStore(url: temporaryLedgerURL())
+        store.setOwner("org_1/user-1")
+        record([session("a", dollars: 12.5, mode: "fusion", createdOn: "2026-06-24")], in: store)
+
+        store.setOwner("org_1/user-1")
+
+        XCTAssertEqual(store.buckets, expectedBuckets)
+    }
+
+    func testSpendWhoseSaveFailedIsWrittenByTheNextChange() throws {
+        let expectedSavedBuckets: DayModelBuckets = [
+            "2026-06-24": ["fusion": ModelTokenTotals(costNanos: Self.twelveFiftyNanos, requestCount: 1, pricedCount: 1)],
+        ]
+        // A file where the ledger's folder should be makes every write fail.
+        let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("DevinCloudSpendBlocker-\(UUID().uuidString)")
+        try Data().write(to: blocker)
+        addTeardownBlock { try? FileManager.default.removeItem(at: blocker) }
+        let url = blocker.appendingPathComponent("ledger.json")
+        let store = DevinCloudSpendStore(url: url)
+        let listed = [session("a", dollars: 12.5, mode: "fusion", createdOn: "2026-06-24")]
+        record(listed, in: store)
+        try FileManager.default.removeItem(at: blocker)
+
+        record(listed, in: store, secondsLater: 10)
+
+        XCTAssertEqual(DevinCloudSpendStore(url: url).buckets, expectedSavedBuckets)
+    }
+
+    @MainActor
+    func testDashboardShowsTheWindowsDistinctSessionCount() {
+        let expectedValues = ["$2.50", "1", "$15.00", "1", "Fusion"]
+        var report = cloudReport()
+        report.windowSessionCount = 1
+
+        XCTAssertEqual(CostDashboardView.statItems(report, selected: nil).map(\.value), expectedValues)
+    }
+
+    @MainActor
+    func testBreakdownRowShowsTheWindowsDistinctSessionCount() {
+        let expectedDetail = "$15.00 \u{B7} 1 session \u{B7} Fusion"
+        var report = cloudReport()
+        report.windowSessionCount = 1
+
+        XCTAssertEqual(UsageDetailView.breakdownDetail(report), expectedDetail)
     }
 
     func testClearingTheStoreRemovesItsSpend() {
@@ -249,12 +364,36 @@ final class DevinCloudSpendTests: XCTestCase {
             pricing: PricingCatalog(config: .devin, fallbackBundle: .main, snapshotURL: nil, fetchCatalog: { nil }),
             projectsRoots: [emptyRoot],
             cacheURL: emptyRoot.appendingPathComponent("cache.json"),
-            additionalBuckets: { cloudBuckets }
+            additionalSpend: AdditionalSpend(buckets: { cloudBuckets }, sessionCount: { _ in 1 })
         )
 
         await store.refresh()
 
         XCTAssertEqual(store.buckets, cloudBuckets)
+    }
+
+    @MainActor
+    func testCostStoresReportCarriesTheDistinctSessionCountSinceItsWindowStart() async {
+        let expectedSessionCount = 7
+        let emptyRoot = FileManager.default.temporaryDirectory.appendingPathComponent("DevinCloudSpendScan-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: emptyRoot) }
+        let windowStartDay = DailyCostReport.dayKey(
+            Calendar.current.date(byAdding: .day, value: -29, to: Calendar.current.startOfDay(for: Date())) ?? Date(),
+            calendar: .current
+        )
+        let store = CostHistoryStore(
+            windowDays: 30,
+            calendar: .current,
+            provider: .devin,
+            pricing: PricingCatalog(config: .devin, fallbackBundle: .main, snapshotURL: nil, fetchCatalog: { nil }),
+            projectsRoots: [emptyRoot],
+            cacheURL: emptyRoot.appendingPathComponent("cache.json"),
+            additionalSpend: AdditionalSpend(buckets: { [:] }, sessionCount: { $0 == windowStartDay ? 7 : -1 })
+        )
+
+        await store.refresh()
+
+        XCTAssertEqual(store.report?.windowSessionCount, expectedSessionCount)
     }
 
     @MainActor
@@ -329,12 +468,12 @@ final class DevinCloudSpendTests: XCTestCase {
     private func record(
         _ listed: [DevinCloudSession],
         in store: DevinCloudSpendStore,
-        coversWholeWindow: Bool = false,
+        isCatchUp: Bool = false,
         secondsLater: TimeInterval = 0
     ) {
         store.record(
             listed,
-            coversWholeWindow: coversWholeWindow,
+            isCatchUp: isCatchUp,
             now: Self.date("2026-06-24").addingTimeInterval(secondsLater),
             calendar: Self.calendar,
             windowDays: Self.windowDays

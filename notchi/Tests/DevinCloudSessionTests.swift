@@ -12,6 +12,7 @@ final class DevinCloudSessionTests: XCTestCase {
             pullRequests: [.init(url: "https://github.com/acme/app/pull/128", state: "open")],
             updatedAt: 1_796_375_903,
             createdAt: 1_796_370_000,
+            isArchived: false,
             mode: "fusion",
             onDemandUsage: 30.79
         )
@@ -62,6 +63,12 @@ final class DevinCloudSessionTests: XCTestCase {
 
             XCTAssertEqual(session.activity, expected.activity, "\(expected.status)/\(expected.detail ?? "nil")")
         }
+    }
+
+    func testArchivedSessionIsNotLiveEvenWhileDevinReportsItRunning() {
+        let session = DevinCloudSession(id: "a", status: "running", statusDetail: "working", isArchived: true)
+
+        XCTAssertNil(session.activity)
     }
 
     func testInfoShowsTheNewestOpenPullRequest() {

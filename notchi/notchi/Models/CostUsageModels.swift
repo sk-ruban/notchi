@@ -61,6 +61,9 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
     let entries: [DayEntry]
     let topModel: String?
     let shadedModels: [String]
+    /// Distinct sessions behind the window's spend, where a source counts them. Adding up the days'
+    /// counts would count a session once for every day it spent on.
+    var windowSessionCount: Int? = nil
 
     var windowCostUSD: Double { entries.reduce(0) { $0 + $1.costUSD } }
     var windowTokens: Int { entries.reduce(0) { $0 + $1.totalTokens } }
@@ -70,6 +73,7 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
     var todayRequestCount: Int { entries.last?.requestCount ?? 0 }
     /// Devin cloud spend comes per session with no token counts, and its requests are sessions.
     var countsSessions: Bool { windowTokens == 0 && windowRequestCount > 0 }
+    var windowSessions: Int { windowSessionCount ?? windowRequestCount }
 
     static func dayKey(_ date: Date, calendar: Calendar) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)

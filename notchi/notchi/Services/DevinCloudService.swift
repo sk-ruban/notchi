@@ -125,6 +125,8 @@ final class DevinCloudService {
         var isFirstPoll = true
         while !Task.isCancelled {
             var interval = Self.idlePollInterval
+            let now = Date()
+            var isCatchingUp = false
             do {
                 let owner: DevinCloudIdentity
                 if let identity {
@@ -133,24 +135,20 @@ final class DevinCloudService {
                     owner = try await api.identity(token: token)
                     identity = owner
                 }
-                // The first list after connecting reaches back a month, to fill in the spend history.
-                let coversSpendHistory = !spendStore.isBackfilled
-                let window = coversSpendHistory ? Self.spendHistoryWindow : Self.liveSessionWindow
-                let sessions = try await api.sessions(
-                    token: token,
-                    identity: owner,
-                    updatedAfter: Date().addingTimeInterval(-window)
-                )
+                spendStore.setOwner("\(owner.organizationId ?? "")/\(owner.userId ?? "")")
+                let list = Self.sessionList(at: now, lastListedAt: spendStore.lastListedAt)
+                isCatchingUp = list.isCatchUp
+                let sessions = try await api.sessions(token: token, identity: owner, updatedAfter: list.start)
                 guard !Task.isCancelled else { return }
                 apply(sessions, isFirstPoll: isFirstPoll)
                 isFirstPoll = false
-                recordSpend(of: sessions, coversWholeWindow: coversSpendHistory)
+                recordSpend(of: sessions, isCatchUp: isCatchingUp, now: now)
                 interval = Self.pollInterval(following: tracked)
                 try await refreshConversations(token: token, identity: owner)
-            } catch DevinCloudAPIError.incompleteList where !spendStore.isBackfilled {
-                // More sessions in a month than can be listed: follow the last day's at once, and
-                // let spend build up from here on.
-                spendStore.skipBackfill()
+            } catch DevinCloudAPIError.incompleteList where isCatchingUp {
+                // More sessions to catch up on than can be listed: follow the last day's at once,
+                // and let spend build up from here on.
+                spendStore.skipCatchUp(at: now)
                 continue
             } catch DevinCloudAPIError.tokenRejected {
                 guard !Task.isCancelled else { return }
@@ -167,17 +165,29 @@ final class DevinCloudService {
         }
     }
 
-    func recordSpend(of sessions: [DevinCloudSession], coversWholeWindow: Bool) {
+    /// Where a session list starts. It reaches back a day before the last list notchi read, so spend
+    /// from while it was quit, asleep or offline isn't missed, and never past what the cost
+    /// dashboard shows. A list that has more than the usual day to cover is a catch-up.
+    nonisolated static func sessionList(at now: Date, lastListedAt: Date?) -> (start: Date, isCatchUp: Bool) {
+        let historyStart = now.addingTimeInterval(-spendHistoryWindow)
+        guard let lastListedAt else { return (historyStart, true) }
+        return (
+            max(historyStart, lastListedAt.addingTimeInterval(-liveSessionWindow)),
+            now.timeIntervalSince(lastListedAt) > liveSessionWindow
+        )
+    }
+
+    func recordSpend(of sessions: [DevinCloudSession], isCatchUp: Bool, now: Date) {
         spendStore.record(
             sessions,
-            coversWholeWindow: coversWholeWindow,
-            now: Date(),
+            isCatchUp: isCatchUp,
+            now: now,
             calendar: .autoupdatingCurrent,
             windowDays: Self.spendHistoryDays
         )
         // A working session's total moves on every poll, and the cost store reads the ledger on its
-        // own timer; only the month filled in after connecting is worth showing at once.
-        if coversWholeWindow {
+        // own timer; only spend caught up on after time away is worth showing at once.
+        if isCatchUp {
             onSpendChanged()
         }
     }

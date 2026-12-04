@@ -21,6 +21,7 @@ nonisolated struct DevinCloudSession: Decodable, Equatable, Sendable {
     /// Seconds since 1970; moves whenever the session gets a message.
     var updatedAt: Int?
     var createdAt: Int?
+    var isArchived: Bool?
     /// The agent mode, e.g. "fusion".
     var mode: String?
     /// Dollars spent so far, not counting child sessions. Devin reports it on Teams plans only, as
@@ -35,6 +36,7 @@ nonisolated struct DevinCloudSession: Decodable, Equatable, Sendable {
         case pullRequests = "pull_requests"
         case updatedAt = "updated_at"
         case createdAt = "created_at"
+        case isArchived = "is_archived"
         case mode = "devin_mode"
         case onDemandUsage = "on_demand_usage"
     }
@@ -106,8 +108,9 @@ nonisolated extension DevinCloudSession {
     private static let userTurnDetails: Set<String> = ["waiting_for_user", "waiting_for_approval", "finished"]
     private static let openPullRequestState = "open"
 
-    /// nil once Devin has suspended or ended the session.
+    /// nil once Devin has suspended or ended the session, or its owner has archived it.
     var activity: DevinCloudActivity? {
+        guard isArchived != true else { return nil }
         if Self.startingStatuses.contains(status) {
             return .working
         }

@@ -16,13 +16,23 @@ nonisolated struct DevinCloudSpendLedger: Codable, Equatable, Sendable {
     /// Stands in for the mode of a session Devin gives none.
     static let unknownMode = "devin"
     private static let nanosPerDollar = 1_000_000_000.0
+    // Kept to the hour, so a poll that finds nothing new doesn't change the ledger and rewrite its file.
+    private static let listTimeGranularity: TimeInterval = 3600
 
     var version = Self.currentVersion
     var sessions: [String: SessionSpend] = [:]
     /// Spend by day and Devin mode. `requestCount` counts sessions; there are no token counts.
     var buckets: DayModelBuckets = [:]
-    /// false until a whole window of sessions has been read once; later polls list only the last day's.
-    var isBackfilled = false
+    /// The Devin user and organization the spend belongs to.
+    var owner: String?
+    /// When Devin's sessions were last listed, to the hour. A list reaches back from here, so spend
+    /// from while notchi wasn't running isn't missed; nil until the first list.
+    var lastListedAt: Date?
+
+    /// Sessions that spent on or after the given day, each counted once however many days it spent on.
+    func sessionCount(since day: String) -> Int {
+        sessions.values.filter { $0.lastSpendDay.map { $0 >= day } ?? false }.count
+    }
 
     /// A session seen for the first time puts its whole total on the day it was created, the closest
     /// guess Devin's API allows; after that only what it adds is recorded, on the day it's noticed.
@@ -55,6 +65,9 @@ nonisolated struct DevinCloudSpendLedger: Codable, Equatable, Sendable {
         let windowStartDay = DailyCostReport.dayKey(windowStart, calendar: calendar)
         buckets = buckets.filter { $0.key >= windowStartDay }
         sessions = sessions.filter { $0.value.lastSeenDay >= windowStartDay }
+        if lastListedAt.map({ now.timeIntervalSince($0) >= Self.listTimeGranularity }) ?? true {
+            lastListedAt = now
+        }
     }
 
     private mutating func add(_ costNanos: Int, on day: String, mode: String, countingSession: Bool) {
@@ -93,21 +106,33 @@ nonisolated final class DevinCloudSpendStore: Sendable {
         withState { $0.ledger.buckets }
     }
 
-    var isBackfilled: Bool {
-        withState { $0.ledger.isBackfilled }
+    var lastListedAt: Date? {
+        withState { $0.ledger.lastListedAt }
     }
 
-    func record(_ listed: [DevinCloudSession], coversWholeWindow: Bool, now: Date, calendar: Calendar, windowDays: Int) {
-        // The month read once after connecting is saved at once; it isn't read again.
-        update(savingAt: coversWholeWindow ? nil : now) { ledger in
-            ledger.record(listed, now: now, calendar: calendar, windowDays: windowDays)
-            ledger.isBackfilled = ledger.isBackfilled || coversWholeWindow
+    func sessionCount(since day: String) -> Int {
+        withState { $0.ledger.sessionCount(since: day) }
+    }
+
+    /// Starts an empty ledger when the token belongs to someone else, so two accounts' spend never mix.
+    func setOwner(_ owner: String) {
+        update { ledger in
+            guard ledger.owner != owner else { return }
+            ledger = DevinCloudSpendLedger()
+            ledger.owner = owner
         }
     }
 
-    /// For an account with more sessions in a window than can be listed: spend then builds up from now on.
-    func skipBackfill() {
-        update { $0.isBackfilled = true }
+    /// `isCatchUp` marks a list that reached back further than usual, which is saved at once.
+    func record(_ listed: [DevinCloudSession], isCatchUp: Bool, now: Date, calendar: Calendar, windowDays: Int) {
+        update(savingAt: isCatchUp ? nil : now) { ledger in
+            ledger.record(listed, now: now, calendar: calendar, windowDays: windowDays)
+        }
+    }
+
+    /// For an account with more sessions to catch up on than can be listed: spend then builds up from now on.
+    func skipCatchUp(at now: Date) {
+        update { $0.lastListedAt = now }
     }
 
     func clear() {
@@ -121,8 +146,8 @@ nonisolated final class DevinCloudSpendStore: Sendable {
             let isSaveDue = routineChangeTime.map { time in
                 state.savedAt.map { time.timeIntervalSince($0) >= Self.minimumSaveInterval } ?? true
             } ?? true
-            guard isSaveDue, state.ledger != state.saved else { return }
-            Self.save(state.ledger, to: url)
+            // A write that fails leaves the ledger unsaved, so the next change tries again.
+            guard isSaveDue, state.ledger != state.saved, Self.save(state.ledger, to: url) else { return }
             state.saved = state.ledger
             state.savedAt = routineChangeTime ?? Date()
         }
@@ -148,8 +173,10 @@ nonisolated final class DevinCloudSpendStore: Sendable {
         return ledger
     }
 
-    private static func save(_ ledger: DevinCloudSpendLedger, to url: URL) {
+    /// True when the ledger reached the file.
+    private static func save(_ ledger: DevinCloudSpendLedger, to url: URL) -> Bool {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(ledger).write(to: url, options: .atomic)
+        guard let data = try? JSONEncoder().encode(ledger) else { return false }
+        return (try? data.write(to: url, options: .atomic)) != nil
     }
 }
