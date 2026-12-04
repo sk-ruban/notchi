@@ -69,7 +69,7 @@ final class SessionStore {
         }
     }
 
-    static let islandSessionLimit = 7
+    static let islandSessionLimit = 5
 
     /// The sessions that get a sprite on the island: the selected one, those waiting on the user, the busy ones, then the most recent.
     var islandSessions: [SessionData] {
