@@ -102,21 +102,31 @@ struct CostDashboardView: View {
     private static let statSpacing: CGFloat = 12
     private static let statValueBaseSize: CGFloat = 15
 
-    private static func statItems(
+    static func statItems(
         _ r: DailyCostReport,
         selected: DailyCostReport.DayEntry?
     ) -> [(title: String, value: String)] {
-        [
+        let countsSessions = r.countsSessions
+        let dayCount: (title: String, value: String) = countsSessions
+            ? (
+                selected == nil ? String(localized: "Today's sessions") : String(localized: "Sessions"),
+                CostStatFormatter.tokens(selected?.requestCount ?? r.todayRequestCount)
+            )
+            : (
+                selected.map { dayTokensTitle(dayLabel: dayFormatter.string(from: $0.date)) } ?? String(localized: "Today's toks"),
+                CostStatFormatter.tokens(selected?.totalTokens ?? r.todayTokens)
+            )
+        let windowCount: (title: String, value: String) = countsSessions
+            ? (String(localized: "30d sessions"), CostStatFormatter.tokens(r.windowRequestCount))
+            : (String(localized: "30d toks"), CostStatFormatter.tokens(r.windowTokens))
+        return [
             (
                 selected.map { dayFormatter.string(from: $0.date) } ?? String(localized: "Today"),
                 CostStatFormatter.usd(selected?.costUSD ?? r.todayCostUSD)
             ),
-            (
-                selected.map { dayTokensTitle(dayLabel: dayFormatter.string(from: $0.date)) } ?? String(localized: "Today's toks"),
-                CostStatFormatter.tokens(selected?.totalTokens ?? r.todayTokens)
-            ),
+            dayCount,
             (String(localized: "30d"), CostStatFormatter.usd(r.windowCostUSD)),
-            (String(localized: "30d toks"), CostStatFormatter.tokens(r.windowTokens)),
+            windowCount,
             (
                 String(localized: "Top model"),
                 (selected.map(\.topModel) ?? r.topModel).map(CostStatFormatter.modelName) ?? "—"

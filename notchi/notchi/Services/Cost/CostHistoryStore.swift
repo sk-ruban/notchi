@@ -8,6 +8,8 @@ final class CostHistoryStore {
     // The isolated-deinit back-deploy shim aborts on macOS 15; this deinit only releases stored properties.
     nonisolated deinit {}
 
+    nonisolated static let defaultWindowDays = 30
+
     private(set) var report: DailyCostReport?
     private(set) var buckets: DayModelBuckets = [:]
     private(set) var isScanning = false
@@ -27,7 +29,7 @@ final class CostHistoryStore {
     private let pricingClock: PricingRefreshClock
     private var needsRescan = false
 
-    init(windowDays: Int = 30, calendar: Calendar = .autoupdatingCurrent, provider: CostProvider = .claude,
+    init(windowDays: Int = defaultWindowDays, calendar: Calendar = .autoupdatingCurrent, provider: CostProvider = .claude,
          scanProvider: @escaping @Sendable (Date) async -> DayModelBuckets) {
         self.windowDays = windowDays
         self.calendar = calendar
@@ -37,12 +39,13 @@ final class CostHistoryStore {
         self.pricingClock = PricingRefreshClock()
     }
 
-    convenience init(windowDays: Int = 30, calendar: Calendar = .autoupdatingCurrent,
+    convenience init(windowDays: Int = defaultWindowDays, calendar: Calendar = .autoupdatingCurrent,
                      provider: CostProvider = .claude,
                      pricing: PricingCatalog,
                      pricingClock: PricingRefreshClock = PricingRefreshClock(),
                      projectsRoots: [URL],
-                     cacheURL: URL) {
+                     cacheURL: URL,
+                     additionalBuckets: (@Sendable () -> DayModelBuckets)? = nil) {
         let scan = Self.makeScan(provider: provider, projectsRoots: projectsRoots,
                                  pricing: pricing, windowDays: windowDays, calendar: calendar)
         // Only this store uses its cache file, so after the first load it keeps the latest cache in memory,
@@ -63,7 +66,9 @@ final class CostHistoryStore {
                 let updated = scanned
                 let isSaved = updated == saved || CostUsageCacheStore.save(updated, to: cacheURL)
                 caches.withLock { $0 = (updated, isSaved ? updated : saved) }
-                return updated.buckets
+                // Spend that no log on this Mac records is added after the cache, which holds only the scan.
+                guard let additional = additionalBuckets?(), !additional.isEmpty else { return updated.buckets }
+                return DailyCostReport.merged([updated.buckets, additional])
             }.value
         }
     }
@@ -202,13 +207,14 @@ extension CostHistoryStore {
     static let sharedDevin = makeStore(
         provider: .devin, pricing: pricingCatalog(for: .devin),
         projectsRoots: [homeURL(".local/share/devin/cli")],
-        cacheFile: "devin.json")
+        cacheFile: "devin.json",
+        additionalBuckets: { DevinCloudSpendStore.shared.buckets })
 
     private static func homeURL(_ sub: String) -> URL {
         URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(sub, isDirectory: true)
     }
 
-    private static func cacheURL(_ file: String) -> URL {
+    nonisolated static func cacheURL(_ file: String) -> URL {
         if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
             return cachesDir.appendingPathComponent("CostUsage/\(file)")
         }
@@ -221,9 +227,11 @@ extension CostHistoryStore {
 
     private static func makeStore(provider: CostProvider, pricing: PricingCatalog,
                                   pricingClock: PricingRefreshClock = PricingRefreshClock(),
-                                  projectsRoots: [URL], cacheFile: String) -> CostHistoryStore {
+                                  projectsRoots: [URL], cacheFile: String,
+                                  additionalBuckets: (@Sendable () -> DayModelBuckets)? = nil) -> CostHistoryStore {
         CostHistoryStore(provider: provider, pricing: pricing, pricingClock: pricingClock,
-                         projectsRoots: projectsRoots, cacheURL: cacheURL(cacheFile))
+                         projectsRoots: projectsRoots, cacheURL: cacheURL(cacheFile),
+                         additionalBuckets: additionalBuckets)
     }
 }
 

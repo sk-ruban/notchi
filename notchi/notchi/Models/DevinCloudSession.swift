@@ -20,6 +20,12 @@ nonisolated struct DevinCloudSession: Decodable, Equatable, Sendable {
     var pullRequests: [PullRequest]?
     /// Seconds since 1970; moves whenever the session gets a message.
     var updatedAt: Int?
+    var createdAt: Int?
+    /// The agent mode, e.g. "fusion".
+    var mode: String?
+    /// Dollars spent so far, not counting child sessions. Devin reports it on Teams plans only, as
+    /// spend beyond the plan's quota.
+    var onDemandUsage: Double?
 
     enum CodingKeys: String, CodingKey {
         case id = "session_id"
@@ -28,6 +34,9 @@ nonisolated struct DevinCloudSession: Decodable, Equatable, Sendable {
         case parentSessionId = "parent_session_id"
         case pullRequests = "pull_requests"
         case updatedAt = "updated_at"
+        case createdAt = "created_at"
+        case mode = "devin_mode"
+        case onDemandUsage = "on_demand_usage"
     }
 }
 

@@ -66,6 +66,10 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
     var windowTokens: Int { entries.reduce(0) { $0 + $1.totalTokens } }
     var todayCostUSD: Double { entries.last?.costUSD ?? 0 }
     var todayTokens: Int { entries.last?.totalTokens ?? 0 }
+    var windowRequestCount: Int { entries.reduce(0) { $0 + $1.requestCount } }
+    var todayRequestCount: Int { entries.last?.requestCount ?? 0 }
+    /// Devin cloud spend comes per session with no token counts, and its requests are sessions.
+    var countsSessions: Bool { windowTokens == 0 && windowRequestCount > 0 }
 
     static func dayKey(_ date: Date, calendar: Calendar) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)

@@ -568,10 +568,12 @@ struct UsageDetailView: View {
         }
     }
 
-    private static func breakdownDetail(_ report: DailyCostReport) -> String {
+    static func breakdownDetail(_ report: DailyCostReport) -> String {
         var parts = [
             CostStatFormatter.usd(report.windowCostUSD),
-            String(localized: "\(CostStatFormatter.tokens(report.windowTokens)) toks"),
+            report.countsSessions
+                ? String(localized: "\(report.windowRequestCount) sessions")
+                : String(localized: "\(CostStatFormatter.tokens(report.windowTokens)) toks"),
         ]
         if let topModel = report.topModel {
             parts.append(CostStatFormatter.modelName(topModel))
