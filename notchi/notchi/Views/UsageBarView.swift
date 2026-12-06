@@ -20,7 +20,10 @@ struct UsageBarView: View {
     var onReload: (() -> Void)?
     var onOpenDetail: (() -> Void)?
 
+    private static let reloadButtonFadeDuration = 0.15
+
     @State private var isPulsing = false
+    @State private var isHovering = false
 
     init(
         usage: QuotaPeriod?,
@@ -80,8 +83,8 @@ struct UsageBarView: View {
     }
 
     /// Takes the recovery button's place while nothing is wrong: usage that loads fine can still be
-    /// another login's, and only the user knows they switched.
-    var shouldShowReloadButton: Bool {
+    /// another login's, and only the user knows they switched. Shown on hover, since a switch is rare.
+    var isReloadAvailable: Bool {
         onReload != nil && recoveryAction == .none
     }
 
@@ -236,8 +239,9 @@ struct UsageBarView: View {
                         }
                         if shouldShowRecoveryButton {
                             recoveryButton
-                        } else if shouldShowReloadButton {
+                        } else if isReloadAvailable && isHovering {
                             reloadButton
+                                .transition(.opacity)
                         }
                     }
                     .padding(.bottom, 1)
@@ -251,6 +255,9 @@ struct UsageBarView: View {
         .padding(.top, compact ? 0 : 5)
         .contentShape(Rectangle())
         .onTapGesture { onOpenDetail?() }
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: Self.reloadButtonFadeDuration)) { isHovering = hovering }
+        }
     }
 
     private var recoveryButton: some View {
