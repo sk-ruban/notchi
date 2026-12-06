@@ -198,6 +198,32 @@ final class KeychainManagerTests: XCTestCase {
         XCTAssertEqual(recorder.sawMainThread, false)
     }
 
+    // A reload while /usr/bin/security is still reading: the old login must not be cached afterwards.
+    func testReadFinishingAfterForgettingCredentialReadsLeavesTheNewLoginToBeRead() {
+        KeychainManager._setSecurityCLIReadOverrideForTesting {
+            KeychainManager.forgetCredentialReads()
+            return ["claudeAiOauth": ["accessToken": "old-login-token"]]
+        }
+        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "new-login-token"]] }
+
+        XCTAssertEqual(KeychainManager.getOAuthCredentials(allowInteraction: false)?.accessToken, "new-login-token")
+    }
+
+    func testCLIFailureFinishingAfterForgettingCredentialReadsStartsNoBackoff() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        KeychainManager._setNowOverrideForTesting { now }
+        KeychainManager._setSecurityFrameworkReadOverrideForTesting { _ in nil }
+        KeychainManager._setSecurityCLIReadOverrideForTesting {
+            KeychainManager.forgetCredentialReads()
+            return nil
+        }
+        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "new-login-token"]] }
+
+        XCTAssertEqual(KeychainManager.getOAuthCredentials(allowInteraction: false)?.accessToken, "new-login-token")
+    }
+
     // The service caches the refreshed token itself, after checking the login wasn't reloaded meanwhile.
     func testLiveSilentTokenRefreshLeavesTheCachedTokenToTheService() async {
         KeychainManager._setSecurityCLIReadOverrideForTesting {

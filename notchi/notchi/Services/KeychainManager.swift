@@ -22,6 +22,8 @@ nonisolated enum KeychainManager {
     private static let credentialReadLock = NSLock()
     private nonisolated(unsafe) static var recentCredentialCacheEntries: [String: ClaudeCredentialCacheEntry] = [:]
     private nonisolated(unsafe) static var lastSecurityCLIFailureAt: [String: Date] = [:]
+    /// Bumped per login by `forgetCredentialReads`, so a read still running then can't store what it found.
+    private nonisolated(unsafe) static var credentialReadGenerations: [String: UInt64] = [:]
 
     private struct ClaudeCredentialCacheEntry {
         let credentials: ClaudeOAuthCredentials
@@ -115,16 +117,17 @@ nonisolated enum KeychainManager {
         if let cached = recentCredentialCache(for: service, at: now) {
             return cached.credentials
         }
+        let generation = credentialReadLock.withLock { credentialReadGenerations[service, default: 0] }
 
         // Primary: /usr/bin/security CLI (avoids ACL dialog)
         if shouldAttemptSecurityCLI(service: service, at: now) {
             if let json = readClaudeCodeKeychainViaCLI(service: service),
                let credentials = decodeClaudeOAuthCredentials(from: json) {
-                cacheRecentCredential(credentials, for: service, at: now)
+                cacheRecentCredential(credentials, for: service, at: now, generation: generation)
                 clearSecurityCLIBackoff(service: service)
                 return credentials
             }
-            recordSecurityCLIFailure(service: service, at: now)
+            recordSecurityCLIFailure(service: service, at: now, generation: generation)
         }
 
         // Fallback: Security.framework using the caller's interaction policy.
@@ -132,7 +135,7 @@ nonisolated enum KeychainManager {
               let credentials = decodeClaudeOAuthCredentials(from: json) else {
             return nil
         }
-        cacheRecentCredential(credentials, for: service, at: now)
+        cacheRecentCredential(credentials, for: service, at: now, generation: generation)
         return credentials
     }
 
@@ -204,13 +207,16 @@ nonisolated enum KeychainManager {
     private static func cacheRecentCredential(
         _ credentials: ClaudeOAuthCredentials,
         for service: String,
-        at now: Date
+        at now: Date,
+        generation: UInt64
     ) {
         credentialReadLock.lock()
-        recentCredentialCacheEntries[service] = ClaudeCredentialCacheEntry(
-            credentials: credentials,
-            resolvedAt: now
-        )
+        if credentialReadGenerations[service, default: 0] == generation {
+            recentCredentialCacheEntries[service] = ClaudeCredentialCacheEntry(
+                credentials: credentials,
+                resolvedAt: now
+            )
+        }
         credentialReadLock.unlock()
     }
 
@@ -231,9 +237,11 @@ nonisolated enum KeychainManager {
         return false
     }
 
-    private static func recordSecurityCLIFailure(service: String, at now: Date) {
+    private static func recordSecurityCLIFailure(service: String, at now: Date, generation: UInt64) {
         credentialReadLock.lock()
-        lastSecurityCLIFailureAt[service] = now
+        if credentialReadGenerations[service, default: 0] == generation {
+            lastSecurityCLIFailureAt[service] = now
+        }
         credentialReadLock.unlock()
     }
 
@@ -249,6 +257,7 @@ nonisolated enum KeychainManager {
         credentialReadLock.lock()
         recentCredentialCacheEntries[service] = nil
         lastSecurityCLIFailureAt[service] = nil
+        credentialReadGenerations[service, default: 0] &+= 1
         credentialReadLock.unlock()
     }
 
@@ -282,6 +291,7 @@ nonisolated enum KeychainManager {
         credentialReadLock.lock()
         recentCredentialCacheEntries = [:]
         lastSecurityCLIFailureAt = [:]
+        credentialReadGenerations = [:]
         credentialReadLock.unlock()
         taskSecurityCLIReadOverride = nil
         taskSecurityFrameworkReadOverride = nil
