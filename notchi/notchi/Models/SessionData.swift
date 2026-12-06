@@ -54,6 +54,18 @@ final class SessionData: Identifiable {
     private(set) var gitPullRequest: GitPullRequest?
     private(set) var pendingQuestions: [PendingQuestion] = []
     private(set) var pendingQuestionResponseContext: PendingQuestionResponseContext?
+    /// The subagent whose card is pending; nil when the card is the session's own.
+    private(set) var pendingQuestionAgentId: String?
+    private(set) var subagents: [String: Subagent] = [:]
+    /// Subagents that finished since the last prompt, kept for the activity feed.
+    private var finishedSubagents: [String: Subagent] = [:]
+    /// Every subagent that finished, with the call that started it. Hooks run as separate processes, so a
+    /// finished subagent's last tool event can land after its stop; being listed here keeps it from coming
+    /// back, and gives it its name again if it's continued after the feed was cleared.
+    @ObservationIgnored private var finishedSubagentSpawns: [String: SubagentSpawn] = [:]
+    @ObservationIgnored private var pendingSubagentSpawns: [SubagentSpawn] = []
+    /// Agent calls whose result named their subagent before its start event arrived.
+    @ObservationIgnored private var linkedSubagentSpawns: [String: SubagentSpawn] = [:]
     private(set) var currentSpinnerVerb: String
     private(set) var claudeProcessId: Int?
     /// Raw `CLAUDE_CONFIG_DIR` the session ran with; nil for the default Claude account.
@@ -61,6 +73,10 @@ final class SessionData: Identifiable {
     /// The session's Claude config directory on disk; nil when unknown.
     private(set) var claudeConfigDirectory: URL?
     private(set) var devinProcessId: Int?
+    /// Set for a session on Devin's servers, which has no local process or folder.
+    private(set) var devinCloudSession: DevinCloudSessionInfo?
+    /// The prompt `showConversation` last put in the feed.
+    @ObservationIgnored private var conversationPromptId: String?
     private(set) var codexProcessId: Int?
     private(set) var codexOrigin: CodexOrigin?
     private(set) var hostBundleIdentifier: String?
@@ -74,12 +90,21 @@ final class SessionData: Identifiable {
     private var sleepTimer: Task<Void, Never>?
 
     private static let maxEvents = 20
+    // A denied or failed call starts no subagent, so only Stop would otherwise drain it.
+    static let maxPendingSubagentSpawns = 32
+    private static let maxFinishedSubagents = 32
     private static let storedPromptMaxLength = 2000
-    private static let maxAssistantMessages = 10
-    private static let sleepDelay: Duration = .seconds(300)
+    static let maxAssistantMessages = 10
+    static let defaultSleepDelay: Duration = .seconds(300)
+    static var sleepDelay = defaultSleepDelay
 
     var projectName: String {
-        Self.projectName(forDirectory: cwd)
+        devinCloudSession == nil ? Self.projectName(forDirectory: cwd) : DevinCloudSessionInfo.providerName
+    }
+
+    /// The name its provider gave the session, shown in place of the project.
+    var providerSessionName: String? {
+        claudeSessionName ?? devinCloudSession?.title
     }
 
     // T3 Code runs project-less threads in `<base>/scratch/<date>-<prompt words>-<id>`, where <id> is the
@@ -275,12 +300,18 @@ final class SessionData: Identifiable {
         lastActivity = Date()
     }
 
+    private nonisolated static let taskNotificationMarker = "<task-notification>"
     private nonisolated static let harnessInjectedPromptMarkers = [
-        "<task-notification>",
+        taskNotificationMarker,
         "<system-reminder>",
         "[SYSTEM NOTIFICATION",
         "<agent-message",
     ]
+
+    /// Claude's wake-up when background work, like a subagent, finishes.
+    nonisolated static func isTaskNotificationPrompt(_ prompt: String?) -> Bool {
+        prompt?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(taskNotificationMarker) == true
+    }
 
     nonisolated static func isHarnessInjectedPrompt(_ prompt: String?) -> Bool {
         guard let trimmed = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) else { return false }
@@ -403,6 +434,11 @@ final class SessionData: Identifiable {
         devinProcessId = processId
     }
 
+    func updateDevinCloudSession(_ info: DevinCloudSessionInfo) {
+        devinCloudSession = info
+        gitPullRequest = info.pullRequest
+    }
+
     private static func isValidProcessId(_ processId: Int) -> Bool {
         processId > 0 && processId <= Int(pid_t.max)
     }
@@ -469,50 +505,295 @@ final class SessionData: Identifiable {
 
     func setPendingQuestions(
         _ questions: [PendingQuestion],
-        responseContext: PendingQuestionResponseContext? = nil
+        responseContext: PendingQuestionResponseContext? = nil,
+        agentId: String? = nil
     ) {
         pendingQuestions = questions
         pendingQuestionResponseContext = responseContext
+        pendingQuestionAgentId = agentId
         lastActivity = Date()
     }
 
     func clearPendingQuestions() {
         pendingQuestions = []
         pendingQuestionResponseContext = nil
+        pendingQuestionAgentId = nil
     }
 
-    func recordPreToolUse(tool: String?, toolInput: [String: Any]?, toolUseId: String?) {
-        let description = SessionEvent.deriveDescription(tool: tool, toolInput: toolInput)
+    /// The subagent whose card is pending, while it's still tracked; a card left by a vanished one counts as the session's own.
+    var pendingQuestionLiveAgentId: String? {
+        pendingQuestionAgentId.flatMap { subagents[$0] == nil ? nil : $0 }
+    }
+
+    /// True while a card is pending that `agentId` raised (nil: the session's own agent).
+    func isPendingQuestion(ownedBy agentId: String?) -> Bool {
+        !pendingQuestions.isEmpty && pendingQuestionLiveAgentId == agentId
+    }
+
+    /// notchi answered or dismissed the card; `relayed` says whether its agent received the answer.
+    /// A subagent's answer doesn't wake a parent whose own turn already ended.
+    func resolvePendingQuestion(relayed: Bool) {
+        let owner = pendingQuestionLiveAgentId
+        clearPendingQuestions()
+        guard let owner else {
+            updateTask(relayed ? .working : .idle)
+            return
+        }
+        if relayed {
+            subagents[owner]?.task = .working
+        }
+        updateTask(isProcessing ? .working : .idle)
+    }
+
+    /// Records a tool call in the activity of the subagent that made it, or in the session's own (nil).
+    func recordPreToolUse(tool: String?, toolInput: [String: Any]?, toolUseId: String?, agentId: String? = nil) {
         let event = SessionEvent(
             timestamp: Date(),
             type: "PreToolUse",
             tool: tool,
             status: .running,
             toolUseId: toolUseId,
-            description: description
+            description: SessionEvent.deriveDescription(tool: tool, toolInput: toolInput)
         )
-        recentEvents.append(event)
-        trimEvents()
+        updateEvents(ofAgent: agentId) { $0.append(event) }
+    }
+
+    func recordPostToolUse(tool: String?, toolUseId: String?, success: Bool, agentId: String? = nil) {
+        let status: ToolStatus = success ? .success : .error
+        updateEvents(ofAgent: agentId) { events in
+            if let toolUseId,
+               let index = events.lastIndex(where: { $0.toolUseId == toolUseId && $0.status == .running }) {
+                events[index].status = status
+            } else {
+                events.append(SessionEvent(
+                    timestamp: Date(),
+                    type: "PostToolUse",
+                    tool: tool,
+                    status: status,
+                    toolUseId: toolUseId,
+                    description: nil
+                ))
+            }
+        }
+    }
+
+    /// Moves tool calls that turned out to be a subagent's out of the session's own activity.
+    func moveToolCalls(_ toolUseIds: Set<String>, toSubagent agentId: String) {
+        let moved = recentEvents.filter { $0.toolUseId.map(toolUseIds.contains) ?? false }
+        guard !moved.isEmpty, feedSubagent(id: agentId) != nil else { return }
+
+        let movedIds = Set(moved.map(\.id))
+        recentEvents.removeAll { movedIds.contains($0.id) }
+        updateEvents(ofAgent: agentId) { events in
+            for event in moved {
+                // The call itself may have moved before its result arrived.
+                if let index = events.firstIndex(where: { $0.toolUseId == event.toolUseId }) {
+                    events[index].status = event.status
+                } else {
+                    events.append(event)
+                }
+            }
+        }
+    }
+
+    private func updateEvents(ofAgent agentId: String?, _ update: (inout [SessionEvent]) -> Void) {
+        func updateAndTrim(_ events: inout [SessionEvent]) {
+            update(&events)
+            events.removeFirst(max(0, events.count - Self.maxEvents))
+        }
+
+        if let agentId {
+            if var subagent = subagents[agentId] {
+                updateAndTrim(&subagent.events)
+                subagents[agentId] = subagent
+            } else if var subagent = finishedSubagents[agentId] {
+                updateAndTrim(&subagent.events)
+                finishedSubagents[agentId] = subagent
+            }
+        } else {
+            updateAndTrim(&recentEvents)
+        }
         lastActivity = Date()
     }
 
-    func recordPostToolUse(tool: String?, toolUseId: String?, success: Bool) {
-        if let toolUseId,
-           let index = recentEvents.lastIndex(where: { $0.toolUseId == toolUseId && $0.status == .running }) {
-            recentEvents[index].status = success ? .success : .error
-        } else {
-            let event = SessionEvent(
-                timestamp: Date(),
-                type: "PostToolUse",
-                tool: tool,
-                status: success ? .success : .error,
-                toolUseId: toolUseId,
-                description: nil
-            )
-            recentEvents.append(event)
-            trimEvents()
+    var activeSubagents: [Subagent] {
+        Self.inStartOrder(subagents.values)
+    }
+
+    /// The running subagents and those that finished since the last prompt.
+    var feedSubagents: [Subagent] {
+        Self.inStartOrder(Array(subagents.values) + finishedSubagents.values)
+    }
+
+    func feedSubagent(id: String) -> Subagent? {
+        subagents[id] ?? finishedSubagents[id]
+    }
+
+    /// Reconciling can add several at once; the id keeps their order, and so their places, stable.
+    private static func inStartOrder(_ subagents: some Sequence<Subagent>) -> [Subagent] {
+        subagents.sorted { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+    }
+
+    func recordSubagentSpawn(toolUseId: String?, type: String?, description: String?) {
+        pendingSubagentSpawns.append(SubagentSpawn(toolUseId: toolUseId, type: type, description: description))
+        if pendingSubagentSpawns.count > Self.maxPendingSubagentSpawns {
+            pendingSubagentSpawns.removeFirst()
         }
+    }
+
+    /// Links a parent's Agent call to the subagent its result names, fixing a label matched by order.
+    func linkSubagentSpawn(toolUseId: String?, agentId: String, type: String?, description: String?) {
+        let spawn = SubagentSpawn(toolUseId: toolUseId, type: type, description: description)
+        if let toolUseId {
+            pendingSubagentSpawns.removeAll { $0.toolUseId == toolUseId }
+        }
+        if let previousLabel = subagents[agentId]?.label {
+            subagents[agentId]?.adopt(spawn)
+            relabelPendingQuestion(ofSubagent: agentId, previousLabel: previousLabel)
+        } else if finishedSubagentSpawns[agentId] != nil {
+            // A foreground agent's result lands after it ended.
+            finishedSubagentSpawns[agentId] = spawn
+            finishedSubagents[agentId]?.adopt(spawn)
+        } else {
+            linkedSubagentSpawns[agentId] = spawn
+        }
+    }
+
+    /// A start event is authoritative, so it also resumes an agent continued under an id that finished before.
+    /// Claude continues an agent by messaging it, so there's no new Agent call to match to a resumed one.
+    func startSubagent(id: String, type: String?) {
+        let finishedSpawn = finishedSubagentSpawns.removeValue(forKey: id)
+        guard var resumed = finishedSubagents.removeValue(forKey: id) else {
+            if let finishedSpawn {
+                linkedSubagentSpawns[id] = finishedSpawn
+            }
+            trackSubagent(id: id, type: type)
+            return
+        }
+        resumed.task = .working
+        resumed.startedAt = Date()
+        resumed.finishedAt = nil
+        subagents[id] = resumed
         lastActivity = Date()
+    }
+
+    func updateSubagentTask(id: String, type: String?, task: NotchiTask) {
+        trackSubagent(id: id, type: type)
+        subagents[id]?.task = task
+        lastActivity = Date()
+    }
+
+    func finishSubagent(id: String) {
+        linkedSubagentSpawns.removeValue(forKey: id)
+        guard var subagent = subagents.removeValue(forKey: id) else {
+            // A repeated stop, or the first notchi hears of it.
+            finishedSubagentSpawns[id] = finishedSubagentSpawns[id]
+                ?? SubagentSpawn(toolUseId: nil, type: nil, description: nil)
+            return
+        }
+        finishedSubagentSpawns[id] = SubagentSpawn(
+            toolUseId: subagent.spawnToolUseId,
+            type: subagent.type,
+            description: subagent.description
+        )
+        subagent.finishedAt = Date()
+        finishedSubagents[id] = subagent
+        if finishedSubagents.count > Self.maxFinishedSubagents,
+           let oldest = finishedSubagents.values.min(by: { ($0.finishedAt ?? .distantPast) < ($1.finishedAt ?? .distantPast) }) {
+            finishedSubagents.removeValue(forKey: oldest.id)
+        }
+    }
+
+    /// Keeps only the subagents the provider still reports running, adding any notchi never saw start.
+    func reconcileSubagents(running: [RunningSubagent]) {
+        let runningIds = Set(running.map(\.id))
+        for id in subagents.keys where !runningIds.contains(id) {
+            finishSubagent(id: id)
+        }
+        // The running list can be a moment behind a SubagentStop notchi already handled.
+        for reported in running where finishedSubagentSpawns[reported.id] == nil {
+            if subagents[reported.id] == nil {
+                subagents[reported.id] = Subagent(
+                    id: reported.id,
+                    type: reported.agentType,
+                    description: reported.description,
+                    task: .working,
+                    startedAt: Date()
+                )
+            } else if subagents[reported.id]?.description == nil {
+                subagents[reported.id]?.description = reported.description
+            }
+        }
+    }
+
+    /// Spawns still unmatched when the parent stops never started a subagent.
+    func clearSubagentSpawns() {
+        pendingSubagentSpawns = []
+        linkedSubagentSpawns = [:]
+    }
+
+    /// Drops the running subagents without counting them as finished, so any still alive can reappear.
+    func clearSubagents() {
+        subagents = [:]
+        clearSubagentSpawns()
+    }
+
+    private func trackSubagent(id: String, type: String?) {
+        guard subagents[id] == nil, finishedSubagentSpawns[id] == nil else { return }
+        var subagent = Subagent(id: id, type: type, task: .working, startedAt: Date())
+        if let spawn = linkedSubagentSpawns.removeValue(forKey: id) ?? takePendingSubagentSpawn(type: type) {
+            subagent.adopt(spawn)
+        }
+        subagents[id] = subagent
+        lastActivity = Date()
+    }
+
+    /// Takes the oldest spawn of the same type, since parallel spawns of one type start in call order;
+    /// a spawn that named no type matches whatever default its subagent reports.
+    private func takePendingSubagentSpawn(type: String?) -> SubagentSpawn? {
+        guard let index = pendingSubagentSpawns.firstIndex(where: { $0.type == type })
+            ?? pendingSubagentSpawns.firstIndex(where: { $0.type == nil }) else { return nil }
+        return pendingSubagentSpawns.remove(at: index)
+    }
+
+    /// A subagent's permission card is headed by its label, so a corrected label moves onto the card too.
+    private func relabelPendingQuestion(ofSubagent agentId: String, previousLabel: String) {
+        guard pendingQuestionAgentId == agentId, let label = subagents[agentId]?.label else { return }
+        pendingQuestions = pendingQuestions.map { question in
+            guard question.header == previousLabel else { return question }
+            return PendingQuestion(question: question.question, header: label, options: question.options)
+        }
+    }
+
+    /// Replaces the feed with the newest exchange of a Devin cloud session, whose conversation
+    /// arrives whole from Devin's API in place of hook events. A new prompt restarts its timer.
+    func showConversation(promptId: String?, prompt: String?, replies: [AssistantMessage]) {
+        if promptId != conversationPromptId {
+            conversationPromptId = promptId
+            recordUserPrompt(prompt)
+        }
+        let replies = Array(replies.suffix(Self.maxAssistantMessages))
+        guard recentAssistantMessages.map(\.id) != replies.map(\.id) else { return }
+        recentAssistantMessages = replies
+        lastActivity = Date()
+    }
+
+    /// Replaces what a Devin cloud subagent, running or finished, shows of its own conversation.
+    func showSubagentConversation(id: String, prompt: String?, replies: [AssistantMessage]) {
+        let replies = Array(replies.suffix(Self.maxAssistantMessages))
+        let replyIds = replies.map(\.id)
+        // Asked on every poll; an unchanged conversation must not redraw the panel.
+        func shows(_ subagent: Subagent) -> Bool {
+            subagent.prompt == prompt && subagent.replies.map(\.id) == replyIds
+        }
+        if let subagent = subagents[id], !shows(subagent) {
+            subagents[id]?.prompt = prompt
+            subagents[id]?.replies = replies
+        }
+        if let subagent = finishedSubagents[id], !shows(subagent) {
+            finishedSubagents[id]?.prompt = prompt
+            finishedSubagents[id]?.replies = replies
+        }
     }
 
     func recordAssistantMessages(_ messages: [AssistantMessage]) {
@@ -529,6 +810,7 @@ final class SessionData: Identifiable {
 
     func clearRecentEvents() {
         recentEvents = []
+        finishedSubagents = [:]
     }
 
     func resetSleepTimer() {
@@ -548,12 +830,6 @@ final class SessionData: Identifiable {
         sleepTimer?.cancel()
         sleepTimer = nil
         isProcessing = false
-    }
-
-    private func trimEvents() {
-        while recentEvents.count > Self.maxEvents {
-            recentEvents.removeFirst()
-        }
     }
 }
 

@@ -54,7 +54,7 @@ struct DevinProviderAdapter: AgentProviderAdapter {
             event: event,
             status: envelope.status,
             tool: envelope.tool.map { Self.notchiToolNamesByDevinToolName[$0] ?? $0 },
-            toolInput: envelope.toolInput,
+            toolInput: Self.toolInput(of: envelope),
             toolUseId: envelope.toolUseId,
             userPrompt: prompt.text,
             userPromptHasAttachments: prompt.hasAttachments,
@@ -62,7 +62,14 @@ struct DevinProviderAdapter: AgentProviderAdapter {
             userPromptHasOtherAttachments: prompt.hasOtherAttachments,
             interactive: envelope.interactive,
             devinProcessId: envelope.devinProcessId,
-            lastAssistantMessage: envelope.lastAssistantMessage
+            lastAssistantMessage: envelope.lastAssistantMessage,
+            spawnedAgentId: envelope.spawnedAgentId
         )
+    }
+
+    /// Devin titles its subagents where Claude describes them.
+    nonisolated private static func toolInput(of envelope: AgentHookEnvelope) -> [String: AnyCodable]? {
+        guard envelope.tool == "run_subagent", let title = envelope.toolInput?["title"] else { return envelope.toolInput }
+        return envelope.toolInput?.merging(["description": title]) { _, title in title }
     }
 }

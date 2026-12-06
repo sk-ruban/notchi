@@ -219,6 +219,126 @@ final class ConversationParserTests: XCTestCase {
         XCTAssertEqual(result.events[2].toolUseId, "call-approval")
     }
 
+    func testParseIncrementalReadsTheCommandFromACodexScript() async throws {
+        let expectedCommand = #"grep -n "a b" notes.md"#
+        let events = try await parseCodexEvents([
+            codexScriptCall(id: "call-1", #"const r = await tools.exec_command({cmd:"grep -n \"a b\" notes.md"}); text(r.output);"#),
+            codexScriptOutput(id: "call-1", "Script completed"),
+        ])
+
+        XCTAssertEqual(events.map(\.event), [.preToolUse, .postToolUse])
+        XCTAssertEqual(events.map(\.toolUseId), ["call-1", "call-1"])
+        XCTAssertEqual(events.last?.status, "processing")
+        XCTAssertEqual(events.first?.toolInput?["command"]?.value as? String, expectedCommand)
+    }
+
+    func testParseIncrementalReadsABacktickQuotedCommandFromACodexScript() async throws {
+        let expectedCommand = "ls -la"
+        let events = try await parseCodexEvents([
+            codexScriptCall(id: "call-1", "const r = await tools.exec_command({ workdir: \"/tmp\", cmd: `ls -la` });"),
+        ])
+
+        XCTAssertEqual(events.first?.toolInput?["command"]?.value as? String, expectedCommand)
+    }
+
+    func testParseIncrementalUnescapesABacktickQuotedCommandFromACodexScript() async throws {
+        let expectedCommand = "echo `date` \\d\nls"
+        let events = try await parseCodexEvents([
+            codexScriptCall(id: "call-1", #"await tools.exec_command({cmd: `echo \`date\` \\d\nls`});"#),
+        ])
+
+        XCTAssertEqual(events.first?.toolInput?["command"]?.value as? String, expectedCommand)
+    }
+
+    func testParseIncrementalIgnoresApprovalSettingsInsideACodexCommandsText() async throws {
+        let events = try await parseCodexEvents([
+            codexScriptCall(id: "call-1", #"await tools.exec_command({"cmd": `echo 'sandbox_permissions:"require_escalated"'`});"#),
+        ])
+
+        XCTAssertEqual(events.map(\.event), [.preToolUse])
+    }
+
+    func testParseIncrementalMarksAFailedCodexScriptAsAnError() async throws {
+        let events = try await parseCodexEvents([
+            codexScriptCall(id: "call-1", #"await tools.exec_command({cmd:"false"});"#),
+            codexScriptOutput(id: "call-1", "Script failed"),
+        ])
+
+        XCTAssertEqual(events.last?.status, "error")
+    }
+
+    func testParseIncrementalEmitsPermissionRequestForAnApprovalGatedCodexScript() async throws {
+        let expectedJustification = "Delete the test file?"
+        let events = try await parseCodexEvents([
+            codexScriptCall(id: "call-1", #"await tools.exec_command({cmd:"rm a.txt",sandbox_permissions:"require_escalated",justification:"Delete the test file?"});"#),
+        ])
+
+        XCTAssertEqual(events.map(\.event), [.preToolUse, .permissionRequest])
+        XCTAssertEqual(events.last?.toolInput?["justification"]?.value as? String, expectedJustification)
+    }
+
+    private func codexScriptCall(id: String, _ script: String) -> [String: Any] {
+        ["type": "response_item", "payload": ["type": "custom_tool_call", "name": "exec", "call_id": id, "input": script]]
+    }
+
+    private func codexScriptOutput(id: String, _ firstLine: String) -> [String: Any] {
+        ["type": "response_item", "payload": [
+            "type": "custom_tool_call_output",
+            "call_id": id,
+            "output": [["type": "input_text", "text": "\(firstLine)\nWall time 0.1 seconds\nOutput:\n"], ["type": "input_text", "text": "2"]],
+        ]]
+    }
+
+    private func parseCodexEvents(_ records: [[String: Any]]) async throws -> [ParsedSessionEvent] {
+        let sessionKey = ProviderSessionKey(provider: .codex, rawSessionId: "codex-\(UUID().uuidString)")
+        let transcript = tempDirectoryURL.appendingPathComponent("\(UUID().uuidString).jsonl")
+        let lines = try records.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) + "\n" }
+        try lines.joined().write(to: transcript, atomically: true, encoding: .utf8)
+
+        let result = await ConversationParser.shared.parseIncremental(sessionKey: sessionKey, transcriptPath: transcript.path)
+        await ConversationParser.shared.resetState(for: sessionKey)
+        return result.events
+    }
+
+    func testParseIncrementalReportsCodexSubagentsThatStartedOrWereContinued() async throws {
+        let expectedSubagents = [
+            CodexSubagent(threadId: "thread-1", name: "Count txt"),
+            CodexSubagent(threadId: "thread-2", name: "Count md"),
+        ]
+
+        let subagents = try await parseCodexSubagentActivity(afterMarkingPosition: true)
+
+        XCTAssertEqual(subagents, expectedSubagents)
+    }
+
+    func testParseIncrementalSkipsEarlierCodexSubagentsWhenCatchingUpOnASession() async throws {
+        let subagents = try await parseCodexSubagentActivity(afterMarkingPosition: false)
+
+        XCTAssertEqual(subagents, [])
+    }
+
+    private func parseCodexSubagentActivity(afterMarkingPosition marksPosition: Bool) async throws -> [CodexSubagent] {
+        let sessionKey = ProviderSessionKey(provider: .codex, rawSessionId: "codex-\(UUID().uuidString)")
+        let transcript = tempDirectoryURL.appendingPathComponent("\(UUID().uuidString).jsonl")
+        if marksPosition {
+            await ConversationParser.shared.markCurrentPosition(sessionKey: sessionKey, transcriptPath: transcript.path)
+        }
+        let activities = [
+            ("started", "thread-1", "/root/count_txt"),
+            ("completed", "thread-1", "/root/count_txt"),
+            ("interacted", "thread-2", "/root/count_md"),
+            ("interrupted", "thread-2", "/root/count_md"),
+        ]
+        let lines = activities.map { kind, threadId, path in
+            #"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"SubAgentActivity","kind":"\#(kind)","agent_thread_id":"\#(threadId)","agent_path":"\#(path)"}}}"# + "\n"
+        }
+        try lines.joined().write(to: transcript, atomically: true, encoding: .utf8)
+
+        let result = await ConversationParser.shared.parseIncremental(sessionKey: sessionKey, transcriptPath: transcript.path)
+        await ConversationParser.shared.resetState(for: sessionKey)
+        return result.subagents
+    }
+
     func testParseIncrementalMarksCodexTurnAbortedAsInterrupted() async throws {
         let sessionKey = ProviderSessionKey(provider: .codex, rawSessionId: "codex-\(UUID().uuidString)")
         let transcriptPath = tempDirectoryURL

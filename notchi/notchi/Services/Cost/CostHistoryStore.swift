@@ -2,11 +2,20 @@ import Foundation
 import Observation
 import os
 
+/// Spend that no log on this Mac records, such as Devin's cloud sessions.
+nonisolated struct AdditionalSpend: Sendable {
+    let buckets: @Sendable () -> DayModelBuckets
+    /// Distinct sessions that spent on or after the given day.
+    let sessionCount: @Sendable (_ sinceDay: String) -> Int
+}
+
 @MainActor
 @Observable
 final class CostHistoryStore {
     // The isolated-deinit back-deploy shim aborts on macOS 15; this deinit only releases stored properties.
     nonisolated deinit {}
+
+    nonisolated static let defaultWindowDays = 30
 
     private(set) var report: DailyCostReport?
     private(set) var buckets: DayModelBuckets = [:]
@@ -25,9 +34,10 @@ final class CostHistoryStore {
     private let pricingRetryInterval: TimeInterval = 24 * 60 * 60
     private let pricingCatalog: PricingCatalog?
     private let pricingClock: PricingRefreshClock
+    private let windowSessionCount: (@Sendable (String) -> Int)?
     private var needsRescan = false
 
-    init(windowDays: Int = 30, calendar: Calendar = .autoupdatingCurrent, provider: CostProvider = .claude,
+    init(windowDays: Int = defaultWindowDays, calendar: Calendar = .autoupdatingCurrent, provider: CostProvider = .claude,
          scanProvider: @escaping @Sendable (Date) async -> DayModelBuckets) {
         self.windowDays = windowDays
         self.calendar = calendar
@@ -35,21 +45,23 @@ final class CostHistoryStore {
         self.scanProvider = scanProvider
         self.pricingCatalog = nil
         self.pricingClock = PricingRefreshClock()
+        self.windowSessionCount = nil
     }
 
-    convenience init(windowDays: Int = 30, calendar: Calendar = .autoupdatingCurrent,
+    convenience init(windowDays: Int = defaultWindowDays, calendar: Calendar = .autoupdatingCurrent,
                      provider: CostProvider = .claude,
                      pricing: PricingCatalog,
                      pricingClock: PricingRefreshClock = PricingRefreshClock(),
                      projectsRoots: [URL],
-                     cacheURL: URL) {
+                     cacheURL: URL,
+                     additionalSpend: AdditionalSpend? = nil) {
         let scan = Self.makeScan(provider: provider, projectsRoots: projectsRoots,
                                  pricing: pricing, windowDays: windowDays, calendar: calendar)
         // Only this store uses its cache file, so after the first load it keeps the latest cache in memory,
         // along with the copy last written, to write the file only when the two differ.
         let caches = OSAllocatedUnfairLock<(latest: CostUsageCache, saved: CostUsageCache)?>(initialState: nil)
         self.init(windowDays: windowDays, calendar: calendar, provider: provider, pricingCatalog: pricing,
-                  pricingClock: pricingClock) { now in
+                  pricingClock: pricingClock, windowSessionCount: additionalSpend?.sessionCount) { now in
             await Task.detached(priority: .utility) {
                 let sig = pricing.signature()
                 let timeZoneID = calendar.timeZone.identifier
@@ -63,7 +75,9 @@ final class CostHistoryStore {
                 let updated = scanned
                 let isSaved = updated == saved || CostUsageCacheStore.save(updated, to: cacheURL)
                 caches.withLock { $0 = (updated, isSaved ? updated : saved) }
-                return updated.buckets
+                // Added after the cache, which holds only the scan.
+                guard let additional = additionalSpend?.buckets(), !additional.isEmpty else { return updated.buckets }
+                return DailyCostReport.merged([updated.buckets, additional])
             }.value
         }
     }
@@ -90,6 +104,7 @@ final class CostHistoryStore {
 
     init(windowDays: Int, calendar: Calendar, provider: CostProvider, pricingCatalog: PricingCatalog,
          pricingClock: PricingRefreshClock = PricingRefreshClock(),
+         windowSessionCount: (@Sendable (String) -> Int)? = nil,
          scanProvider: @escaping @Sendable (Date) async -> DayModelBuckets) {
         self.windowDays = windowDays
         self.calendar = calendar
@@ -97,6 +112,7 @@ final class CostHistoryStore {
         self.scanProvider = scanProvider
         self.pricingCatalog = pricingCatalog
         self.pricingClock = pricingClock
+        self.windowSessionCount = windowSessionCount
     }
 
     func start() {
@@ -151,9 +167,11 @@ final class CostHistoryStore {
         let windowStart = calendar.date(byAdding: .day, value: -(windowDays - 1),
                                         to: calendar.startOfDay(for: now))!
         self.buckets = buckets
-        report = DailyCostReport.make(
+        var report = DailyCostReport.make(
             provider: provider, buckets: buckets,
             windowStart: windowStart, today: now, calendar: calendar)
+        report.windowSessionCount = windowSessionCount?(DailyCostReport.dayKey(windowStart, calendar: calendar))
+        self.report = report
         lastScan = now
     }
 
@@ -202,13 +220,16 @@ extension CostHistoryStore {
     static let sharedDevin = makeStore(
         provider: .devin, pricing: pricingCatalog(for: .devin),
         projectsRoots: [homeURL(".local/share/devin/cli")],
-        cacheFile: "devin.json")
+        cacheFile: "devin.json",
+        additionalSpend: AdditionalSpend(
+            buckets: { DevinCloudSpendStore.shared.buckets },
+            sessionCount: { DevinCloudSpendStore.shared.sessionCount(since: $0) }))
 
     private static func homeURL(_ sub: String) -> URL {
         URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(sub, isDirectory: true)
     }
 
-    private static func cacheURL(_ file: String) -> URL {
+    nonisolated static func cacheURL(_ file: String) -> URL {
         if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
             return cachesDir.appendingPathComponent("CostUsage/\(file)")
         }
@@ -221,9 +242,11 @@ extension CostHistoryStore {
 
     private static func makeStore(provider: CostProvider, pricing: PricingCatalog,
                                   pricingClock: PricingRefreshClock = PricingRefreshClock(),
-                                  projectsRoots: [URL], cacheFile: String) -> CostHistoryStore {
+                                  projectsRoots: [URL], cacheFile: String,
+                                  additionalSpend: AdditionalSpend? = nil) -> CostHistoryStore {
         CostHistoryStore(provider: provider, pricing: pricing, pricingClock: pricingClock,
-                         projectsRoots: projectsRoots, cacheURL: cacheURL(cacheFile))
+                         projectsRoots: projectsRoots, cacheURL: cacheURL(cacheFile),
+                         additionalSpend: additionalSpend)
     }
 }
 

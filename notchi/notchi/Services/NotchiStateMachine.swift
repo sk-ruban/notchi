@@ -29,6 +29,15 @@ final class NotchiStateMachine {
     private var codexThreadMetadataAutoRefreshEnabled = true
     private var processMissCounts: [ProviderSessionKey: Int] = [:]
     private var fileWatchers: [ProviderSessionKey: (source: DispatchSourceFileSystemObject, fd: Int32)] = [:]
+    private struct FollowedCodexSubagent {
+        let parentKey: ProviderSessionKey
+        let name: String?
+        let transcriptPath: String
+        var isRunning = true
+    }
+
+    /// Codex subagents whose transcripts are followed, by the subagent's own thread.
+    private var followedCodexSubagents: [ProviderSessionKey: FollowedCodexSubagent] = [:]
     var handleClaudeUsageResumeTrigger: (ClaudeUsageResumeTrigger) -> Void = { trigger in
         ClaudeUsageServices.shared.handleClaudeResumeTrigger(trigger)
     }
@@ -37,11 +46,34 @@ final class NotchiStateMachine {
     var analyzeEmotion: @MainActor (String) async -> (emotion: String, intensity: Double)? = { prompt in
         await EmotionAnalyzer.shared.analyze(prompt)
     }
+    var readDevinSubagents: @Sendable (String, Date) -> [DevinSubagent] = {
+        DevinSubagentReader.subagents(ofSession: $0, activeSince: $1)
+    }
+    var devinSubagentCheckInterval = NotchiStateMachine.defaultDevinSubagentCheckInterval
+
+    private struct FollowedDevinSession {
+        let startedAt = Date()
+        /// Checks in a row that found nothing new.
+        var quietChecks = 0
+        var finishedIds: Set<String> = []
+        /// Names the session itself can lose: on Stop, or by being dismissed.
+        var spawnsById: [String: SubagentSpawn] = [:]
+        var task: Task<Void, Never>?
+    }
+
+    private var followedDevinSessions: [ProviderSessionKey: FollowedDevinSession] = [:]
     var onCodexSessionsEnded: () -> Void = {
         Task { await CodexUsageService.shared.refreshFromAPI() }
     }
 
     private static let syncDebounce: Duration = .milliseconds(100)
+    private static let defaultDevinSubagentCheckInterval: Duration = .seconds(1)
+    /// A subagent takes a moment to reach Devin's database after it's asked for.
+    private static let maxQuietDevinChecksWithNoneRunning = 5
+    /// A subagent's next tool call or its end comes with a hook event, which starts the checks again.
+    private static let maxQuietDevinChecksWhileRunning = 60
+    private static let codexSubagentLookupAttempts = 10
+    private static let codexSubagentLookupInterval: Duration = .milliseconds(250)
     private static let waitingClearGuard: TimeInterval = 2.0
     private static let processMonitorInterval: Duration = .seconds(2)
     private static let codexThreadMetadataActiveMonitorInterval: Duration = .seconds(5)
@@ -104,6 +136,12 @@ final class NotchiStateMachine {
            ![.userPromptSubmitted, .stop, .sessionEnded].contains(event.event) {
             startFileWatcher(sessionKey: event.sessionKey, transcriptPath: transcriptPath)
         }
+        if isNewSession {
+            resumeFollowingCodexSubagents(of: event.sessionKey)
+        }
+        if let followed = followedDevinSessions[event.sessionKey], followed.task == nil {
+            followDevinSubagents(of: event.sessionKey)
+        }
         refreshProcessMonitoring()
         refreshCodexThreadMetadataMonitoring()
         scheduleInitialCodexThreadMetadataRefreshIfNeeded(for: event)
@@ -148,6 +186,9 @@ final class NotchiStateMachine {
             }
 
         case .preToolUse:
+            if event.provider == .devin, let tool = event.tool, SessionEvent.subagentSpawnTools.contains(tool) {
+                followDevinSubagents(of: event.sessionKey)
+            }
             if isDone {
                 SoundService.shared.playNotificationSound(sessionKey: event.sessionKey, isInteractive: session.isInteractive)
             }
@@ -158,6 +199,14 @@ final class NotchiStateMachine {
             }
 
         case .postToolUse:
+            if event.provider == .devin, let agentId = event.spawnedAgentId {
+                followDevinSubagents(of: event.sessionKey)
+                followedDevinSessions[event.sessionKey]?.spawnsById[agentId] = SubagentSpawn(
+                    toolUseId: event.toolUseId,
+                    type: nil,
+                    description: event.toolInput?["description"]?.value as? String
+                )
+            }
             if let transcriptPath {
                 scheduleFileSync(sessionKey: event.sessionKey, transcriptPath: transcriptPath)
             }
@@ -198,6 +247,10 @@ final class NotchiStateMachine {
             stopTrackingSession(event.sessionKey)
             return
 
+        case .subagentStarted, .subagentStop:
+            // Not a "done" moment: the parent turn carries on, and its own Stop plays the sound.
+            break
+
         default:
             if isDone && session.task != .idle {
                 SoundService.shared.playNotificationSound(sessionKey: event.sessionKey, isInteractive: session.isInteractive)
@@ -232,10 +285,33 @@ final class NotchiStateMachine {
                 transcriptPath: transcriptPath
             )
 
+            let followed = followedCodexSubagents[sessionKey]
+            for subagent in result.subagents {
+                followCodexSubagent(subagent, of: followed?.parentKey ?? sessionKey, transcriptPath: transcriptPath)
+            }
+            if let followed {
+                // Named every time, because a dismissed session comes back without its subagents.
+                sessionStore.session(for: followed.parentKey)?.linkSubagentSpawn(
+                    toolUseId: nil,
+                    agentId: sessionKey.rawSessionId,
+                    type: nil,
+                    description: followed.name
+                )
+                applyParsedSessionEvents(result.events, for: followed.parentKey, agentId: sessionKey.rawSessionId)
+                let lastTurnChange = result.events.last { $0.event == .subagentStarted || $0.event == .subagentStop }
+                if lastTurnChange?.event == .subagentStop {
+                    followedCodexSubagents[sessionKey]?.isRunning = false
+                    stopFileWatcher(sessionKey: sessionKey)
+                }
+                pendingSyncTasks.removeValue(forKey: sessionKey)
+                return
+            }
+
             applyParsedSessionEvents(result.events, for: sessionKey)
 
             if !result.messages.isEmpty {
                 sessionStore.recordAssistantMessages(result.messages, for: sessionKey)
+                sessionStore.session(for: sessionKey)?.resetSleepTimer()
             }
 
             applyReplyUsage(result, for: sessionKey)
@@ -249,6 +325,135 @@ final class NotchiStateMachine {
 
             pendingSyncTasks.removeValue(forKey: sessionKey)
         }
+    }
+
+    /// Codex sends no subagent hooks, but each subagent writes its own transcript. A subagent's
+    /// subagents belong to the same session.
+    private func followCodexSubagent(
+        _ subagent: CodexSubagent,
+        of parentKey: ProviderSessionKey,
+        transcriptPath: String,
+        attempts: Int = codexSubagentLookupAttempts
+    ) {
+        guard sessionStore.session(for: parentKey) != nil else { return }
+        guard let subagentPath = ConversationParser.codexTranscriptPath(
+            threadId: subagent.threadId,
+            inSessionsOf: transcriptPath
+        ) else {
+            // The parent can name a subagent just before its transcript exists.
+            guard attempts > 1 else {
+                logger.warning("No transcript found for a Codex subagent")
+                return
+            }
+            Task {
+                try? await Task.sleep(for: Self.codexSubagentLookupInterval)
+                followCodexSubagent(subagent, of: parentKey, transcriptPath: transcriptPath, attempts: attempts - 1)
+            }
+            return
+        }
+
+        let subagentKey = ProviderSessionKey(provider: .codex, rawSessionId: subagent.threadId)
+        followedCodexSubagents[subagentKey] = FollowedCodexSubagent(
+            parentKey: parentKey,
+            name: subagent.name,
+            transcriptPath: subagentPath
+        )
+        startFileWatcher(sessionKey: subagentKey, transcriptPath: subagentPath)
+        scheduleFileSync(sessionKey: subagentKey, transcriptPath: subagentPath)
+    }
+
+    private func resumeFollowingCodexSubagents(of parentKey: ProviderSessionKey) {
+        for (subagentKey, followed) in followedCodexSubagents where followed.parentKey == parentKey && followed.isRunning {
+            startFileWatcher(sessionKey: subagentKey, transcriptPath: followed.transcriptPath)
+            scheduleFileSync(sessionKey: subagentKey, transcriptPath: followed.transcriptPath)
+        }
+    }
+
+    /// Checks Devin's database while a session's subagents are busy.
+    private func followDevinSubagents(of sessionKey: ProviderSessionKey) {
+        var followed = followedDevinSessions[sessionKey] ?? FollowedDevinSession()
+        followed.quietChecks = 0
+        if followed.task == nil {
+            let startedAt = followed.startedAt
+            followed.task = Task { await checkDevinSubagents(of: sessionKey, activeSince: startedAt) }
+        }
+        followedDevinSessions[sessionKey] = followed
+    }
+
+    private func checkDevinSubagents(of sessionKey: ProviderSessionKey, activeSince startedAt: Date) async {
+        let read = readDevinSubagents
+        var previous: [DevinSubagent] = []
+
+        while true {
+            let subagents = await Task.detached { read(sessionKey.rawSessionId, startedAt) }.value
+            guard !Task.isCancelled else { return }
+            guard let session = sessionStore.session(for: sessionKey) else {
+                followedDevinSessions.removeValue(forKey: sessionKey)
+                return
+            }
+
+            for subagent in subagents {
+                updateDevinSubagent(subagent, in: session)
+            }
+
+            let quietChecks = subagents == previous ? (followedDevinSessions[sessionKey]?.quietChecks ?? 0) + 1 : 0
+            followedDevinSessions[sessionKey]?.quietChecks = quietChecks
+            previous = subagents
+            if session.subagents.isEmpty, quietChecks >= Self.maxQuietDevinChecksWithNoneRunning {
+                followedDevinSessions.removeValue(forKey: sessionKey)
+                return
+            }
+            if quietChecks >= Self.maxQuietDevinChecksWhileRunning {
+                followedDevinSessions[sessionKey]?.task = nil
+                return
+            }
+
+            try? await Task.sleep(for: devinSubagentCheckInterval)
+            guard !Task.isCancelled else { return }
+        }
+    }
+
+    private func updateDevinSubagent(_ subagent: DevinSubagent, in session: SessionData) {
+        guard var followed = followedDevinSessions[session.sessionKey] else { return }
+
+        let isNewlyFinished = subagent.isFinished && !followed.finishedIds.contains(subagent.id)
+        if session.subagents[subagent.id] == nil, !subagent.isFinished || isNewlyFinished {
+            if let spawn = followed.spawnsById[subagent.id] {
+                session.linkSubagentSpawn(
+                    toolUseId: spawn.toolUseId,
+                    agentId: subagent.id,
+                    type: spawn.type,
+                    description: spawn.description
+                )
+            }
+            applyDevinSubagentEvent(.subagentStarted, agentId: subagent.id, to: session.sessionKey)
+        }
+        if let running = session.subagents[subagent.id] {
+            followed.spawnsById[subagent.id] = SubagentSpawn(
+                toolUseId: running.spawnToolUseId,
+                type: running.type,
+                description: running.description
+            )
+        }
+
+        session.moveToolCalls(subagent.toolUseIds, toSubagent: subagent.id)
+
+        if isNewlyFinished {
+            followed.finishedIds.insert(subagent.id)
+            applyDevinSubagentEvent(.subagentStop, agentId: subagent.id, to: session.sessionKey)
+        } else if !subagent.isFinished {
+            followed.finishedIds.remove(subagent.id)
+        }
+        followedDevinSessions[session.sessionKey] = followed
+    }
+
+    private func applyDevinSubagentEvent(_ event: NormalizedAgentEvent, agentId: String, to sessionKey: ProviderSessionKey) {
+        let parsed = ParsedSessionEvent(
+            id: "\(event.rawValue)-\(agentId)",
+            event: event,
+            status: "processing"
+        )
+        applyParsedSessionEvents([parsed], for: sessionKey, agentId: agentId)
     }
 
     private func applyReplyUsage(_ result: ParseResult, for sessionKey: ProviderSessionKey) {
@@ -295,7 +500,11 @@ final class NotchiStateMachine {
         }
     }
 
-    func applyParsedSessionEvents(_ events: [ParsedSessionEvent], for sessionKey: ProviderSessionKey) {
+    func applyParsedSessionEvents(
+        _ events: [ParsedSessionEvent],
+        for sessionKey: ProviderSessionKey,
+        agentId: String? = nil
+    ) {
         guard !events.isEmpty,
               let session = sessionStore.session(for: sessionKey) else { return }
 
@@ -313,10 +522,12 @@ final class NotchiStateMachine {
                     toolUseId: event.toolUseId,
                     userPrompt: nil,
                     permissionMode: nil,
-                    interactive: session.isInteractive
+                    interactive: session.isInteractive,
+                    agentId: agentId
                 )
             )
         }
+        session.resetSleepTimer()
     }
 
     func reconcileFileSyncResult(_ result: ParseResult, for sessionKey: ProviderSessionKey, hasActiveWatcher: Bool) {
@@ -330,6 +541,11 @@ final class NotchiStateMachine {
             session.updateProcessingState(isProcessing: true)
         }
 
+        // An interrupt may stop Claude's subagents without a SubagentStop, whatever the parent shows (a background
+        // agent's card keeps it waiting); live ones reappear on their next event. Codex's record their own end.
+        if result.interrupted, session.provider == .claude {
+            session.clearSubagents()
+        }
         if result.interrupted && session.task == .working {
             session.updateTask(.idle)
             session.updateProcessingState(isProcessing: false)
@@ -418,7 +634,20 @@ final class NotchiStateMachine {
     private func stopTrackingSession(_ sessionKey: ProviderSessionKey, keepingTranscriptPosition: Bool = false) {
         pendingSessionStartTimes.removeValue(forKey: sessionKey)
         codexThreadMetadataImmediateRefreshKeys.remove(sessionKey)
+        for (subagentKey, followed) in followedCodexSubagents where followed.parentKey == sessionKey {
+            stopTrackingSession(subagentKey, keepingTranscriptPosition: keepingTranscriptPosition)
+            // A dismissed session's subagents are followed again if it comes back.
+            if !keepingTranscriptPosition {
+                followedCodexSubagents.removeValue(forKey: subagentKey)
+            }
+        }
         stopFileWatcher(sessionKey: sessionKey)
+        followedDevinSessions[sessionKey]?.task?.cancel()
+        followedDevinSessions[sessionKey]?.task = nil
+        // A dismissed session's subagents are followed again if it comes back.
+        if !keepingTranscriptPosition {
+            followedDevinSessions.removeValue(forKey: sessionKey)
+        }
         pendingSyncTasks.removeValue(forKey: sessionKey)?.cancel()
         pendingPositionMarks.removeValue(forKey: sessionKey)?.cancel()
         emotionAnalysisTasks.removeValue(forKey: sessionKey)?.cancel()
@@ -677,7 +906,7 @@ final class NotchiStateMachine {
         codexCompactionSignalRefreshTask = nil
     }
 
-    private nonisolated static func defaultProcessAlive(_ processId: Int) -> Bool {
+    nonisolated static func defaultProcessAlive(_ processId: Int) -> Bool {
         guard processId > 0, processId <= Int(Int32.max) else { return false }
 
         errno = 0
@@ -690,6 +919,8 @@ final class NotchiStateMachine {
             ClaudeUsageServices.shared.handleClaudeResumeTrigger(trigger)
         }
         isProcessAlive = Self.defaultProcessAlive
+        readDevinSubagents = { DevinSubagentReader.subagents(ofSession: $0, activeSince: $1) }
+        devinSubagentCheckInterval = Self.defaultDevinSubagentCheckInterval
         analyzeEmotion = { prompt in
             await EmotionAnalyzer.shared.analyze(prompt)
         }

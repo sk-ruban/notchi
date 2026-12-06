@@ -8,6 +8,7 @@ enum NormalizedAgentEvent: String, CaseIterable, Codable, Sendable {
     case permissionRequest = "PermissionRequest"
     case preCompact = "PreCompact"
     case stop = "Stop"
+    case subagentStarted = "SubagentStart"
     case subagentStop = "SubagentStop"
     case sessionEnded = "SessionEnd"
 
@@ -74,6 +75,10 @@ struct AgentHookEnvelope: Decodable, Sendable {
     let devinProcessId: Int?
     let hasAttachments: Bool?
     let lastAssistantMessage: String?
+    let agentId: String?
+    let agentType: String?
+    let spawnedAgentId: String?
+    let runningSubagents: [RunningSubagent]?
 
     enum CodingKeys: String, CodingKey {
         case provider
@@ -93,6 +98,10 @@ struct AgentHookEnvelope: Decodable, Sendable {
         case devinProcessId = "devin_process_id"
         case hasAttachments = "has_attachments"
         case lastAssistantMessage = "last_assistant_message"
+        case agentId = "agent_id"
+        case agentType = "agent_type"
+        case spawnedAgentId = "spawned_agent_id"
+        case runningSubagents = "running_subagents"
     }
 
     nonisolated init(from decoder: Decoder) throws {
@@ -118,6 +127,22 @@ struct AgentHookEnvelope: Decodable, Sendable {
         devinProcessId = try container.decodeIfPresent(Int.self, forKey: .devinProcessId)
         hasAttachments = try container.decodeIfPresent(Bool.self, forKey: .hasAttachments)
         lastAssistantMessage = try container.decodeIfPresent(String.self, forKey: .lastAssistantMessage)
+        agentId = try container.decodeIfPresent(String.self, forKey: .agentId)
+        agentType = try container.decodeIfPresent(String.self, forKey: .agentType)
+        spawnedAgentId = try container.decodeIfPresent(String.self, forKey: .spawnedAgentId)
+        runningSubagents = try container.decodeIfPresent([RunningSubagent].self, forKey: .runningSubagents)
+    }
+}
+
+nonisolated struct RunningSubagent: Decodable, Equatable, Sendable {
+    let id: String
+    let agentType: String?
+    let description: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case agentType = "agent_type"
+        case description
     }
 }
 
@@ -146,6 +171,15 @@ struct HookEvent: Sendable {
     let devinProcessId: Int?
     let lastAssistantMessage: String?
     let interactionRequestId: String?
+    /// Set when a subagent fired the event; nil for the session's own agent.
+    let agentId: String?
+    let agentType: String?
+    /// The subagent a parent's Agent tool call started, read from that call's result.
+    let spawnedAgentId: String?
+    /// Subagents still running when the parent stopped; nil when the provider doesn't report them.
+    let runningSubagents: [RunningSubagent]?
+    /// Set when the session runs on Devin's servers and notchi follows it through Devin's API.
+    let devinCloudSession: DevinCloudSessionInfo?
 
     nonisolated var sessionId: String {
         sessionKey.stableId
@@ -178,7 +212,12 @@ struct HookEvent: Sendable {
         codexOrigin: CodexOrigin? = nil,
         devinProcessId: Int? = nil,
         lastAssistantMessage: String? = nil,
-        interactionRequestId: String? = nil
+        interactionRequestId: String? = nil,
+        agentId: String? = nil,
+        agentType: String? = nil,
+        spawnedAgentId: String? = nil,
+        runningSubagents: [RunningSubagent]? = nil,
+        devinCloudSession: DevinCloudSessionInfo? = nil
     ) {
         self.provider = provider
         self.sessionKey = ProviderSessionKey(provider: provider, rawSessionId: rawSessionId)
@@ -203,6 +242,11 @@ struct HookEvent: Sendable {
         self.devinProcessId = devinProcessId
         self.lastAssistantMessage = lastAssistantMessage
         self.interactionRequestId = interactionRequestId
+        self.agentId = agentId
+        self.agentType = agentType
+        self.spawnedAgentId = spawnedAgentId
+        self.runningSubagents = runningSubagents
+        self.devinCloudSession = devinCloudSession
     }
 }
 

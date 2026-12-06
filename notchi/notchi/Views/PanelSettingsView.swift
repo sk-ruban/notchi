@@ -129,6 +129,8 @@ struct PanelSettingsView: View {
             EmotionAnalysisSettingsView()
         case .claudeAccount(let id):
             ClaudeAccountSettingsView(accountId: id)
+        case .devinCloud:
+            DevinCloudSettingsView()
         }
     }
 
@@ -212,6 +214,7 @@ struct PanelSettingsView: View {
                 )
             }
             hookProviderRow(for: .devin, status: devinHooksStatus)
+            devinCloudRow
         }
         .padding(.vertical, SettingsLayout.pickerInset)
         .background(TerminalColors.subtleBackground)
@@ -229,6 +232,46 @@ struct PanelSettingsView: View {
             toggle: { toggleHooks(for: provider) },
             open: nil
         )
+    }
+
+    /// Cloud sessions come from Devin's API, not hooks, so the row opens its token screen and has no switch.
+    private var devinCloudRow: some View {
+        Button(action: { path.append(.devinCloud) }) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(AgentProvider.devin.accentColor)
+                    .frame(width: Self.providerDotSize * SettingsLayout.scale, height: Self.providerDotSize * SettingsLayout.scale)
+
+                Text(verbatim: DevinCloudSessionInfo.providerName)
+                    .panelFont(size: 11)
+                    .foregroundColor(TerminalColors.primaryText)
+                    .lineLimit(1)
+
+                Spacer()
+
+                statusBadge(devinCloudBadge)
+
+                Image(systemName: "chevron.right")
+                    .panelFont(size: 9, weight: .semibold)
+                    .foregroundColor(TerminalColors.dimmedText)
+                    .frame(width: Self.providerChevronWidth * SettingsLayout.scale)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, SettingsLayout.pickerOptionHorizontalPadding)
+        .padding(.vertical, SettingsLayout.pickerOptionVerticalPadding)
+    }
+
+    private var devinCloudBadge: StatusBadge {
+        switch DevinCloudService.shared.connection {
+        case .connected:
+            StatusBadge(text: PanelUsageBadgeState.connected.text, color: PanelUsageBadgeState.connected.color)
+        case .disconnected:
+            StatusBadge(text: PanelUsageBadgeState.setup.text, color: PanelUsageBadgeState.setup.color)
+        case .tokenRejected:
+            StatusBadge(text: String(localized: "Error"), color: TerminalColors.red)
+        }
     }
 
     /// Each Claude config folder is its own provider entry, like Codex and Devin.

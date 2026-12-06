@@ -30,6 +30,7 @@ struct EmotionAnalysisSettingsView: View {
     @State private var customModelInput = ""
     @State private var setupLinkShakePhase: CGFloat = 0
     @State private var hasClaudeCodeFallback = false
+    @State private var autoTestTask: Task<Void, Never>?
     @FocusState private var isAPIKeyFocused: Bool
     @FocusState private var isBaseURLFocused: Bool
     @FocusState private var isCustomModelFocused: Bool
@@ -76,8 +77,12 @@ struct EmotionAnalysisSettingsView: View {
         .onAppear {
             savedApiKeyInput = apiKeyInput
             hasClaudeCodeFallback = EmotionAnalysisCredentials.shared.claudeSettingsConfig() != nil
+            if hasApiKey {
+                testEmotionAnalysis()
+            }
         }
         .onDisappear {
+            autoTestTask?.cancel()
             saveApiKey(for: provider)
             saveBaseURL(for: provider)
         }
@@ -86,6 +91,7 @@ struct EmotionAnalysisSettingsView: View {
         .onChange(of: apiKeyInput) { _, _ in
             resetTestState()
             resetCatalogState()
+            scheduleAutoTest()
         }
         .onChange(of: baseURLInput) { _, _ in
             resetTestState()
@@ -99,7 +105,10 @@ struct EmotionAnalysisSettingsView: View {
             saveBaseURL(for: provider)
         }
         .onChange(of: isAPIKeyFocused) { _, focused in
-            guard focused else { return }
+            guard focused else {
+                saveApiKey(for: provider)
+                return
+            }
             withAnimation(.linear(duration: 0.28)) {
                 setupLinkShakePhase += 1
             }
@@ -193,16 +202,17 @@ struct EmotionAnalysisSettingsView: View {
             }
             .frame(minWidth: 220, maxWidth: 300)
 
-            Button(action: {
-                blurAPIKeyField()
-                saveApiKey(for: provider)
-            }) {
-                Image(systemName: hasApiKey ? "checkmark.circle.fill" : "arrow.right.circle")
+            Button(action: clearApiKey) {
+                Image(systemName: "xmark.circle.fill")
                     .panelFont(size: 14)
-                    .foregroundColor(hasApiKey ? TerminalColors.green : TerminalColors.dimmedText)
+                    .foregroundColor(TerminalColors.dimmedText)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Save API key"))
+            .help(String(localized: "Clear API key"))
+            .accessibilityLabel(String(localized: "Clear API key"))
+            // Hidden rather than removed so the field doesn't jump when it empties.
+            .opacity(apiKeyInput.isEmpty ? 0 : 1)
+            .disabled(apiKeyInput.isEmpty)
         }
     }
 
@@ -276,7 +286,11 @@ struct EmotionAnalysisSettingsView: View {
 
     private var testSection: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button(action: testEmotionAnalysis) {
+            Button(action: {
+                autoTestTask?.cancel()
+                blurAPIKeyField()
+                testEmotionAnalysis()
+            }) {
                 SettingsRowView(icon: "bolt.horizontal", title: "Test") {
                     testStatusView
                 }
@@ -474,6 +488,8 @@ struct EmotionAnalysisSettingsView: View {
         customModelInput = ""
         resetTestState()
         resetCatalogState()
+        // Both providers can hold the same key, which leaves `apiKeyInput` unchanged and its onChange silent.
+        scheduleAutoTest()
     }
 
     private func selectModel(_ newModel: EmotionAnalysisModel) {
@@ -551,13 +567,32 @@ struct EmotionAnalysisSettingsView: View {
         AppSettings.setApiBaseURL(baseURLInput, for: provider)
     }
 
+    private func clearApiKey() {
+        apiKeyInput = ""
+        isAPIKeyFocused = true
+    }
+
+    /// Each edit restarts the wait, so only the key the field settles on is tested.
+    private func scheduleAutoTest() {
+        autoTestTask?.cancel()
+        guard hasApiKey else {
+            autoTestTask = nil
+            return
+        }
+        autoTestTask = Task { @MainActor in
+            try? await Task.sleep(for: SettingsLayout.apiKeyCheckDelay)
+            guard !Task.isCancelled else { return }
+            testEmotionAnalysis()
+        }
+    }
+
     private func openAPIKeyPage() {
         blurAPIKeyField()
         NSWorkspace.shared.open(provider.apiKeyURL)
     }
 
+    /// Doesn't blur the key field, so an automatic test doesn't take the cursor away mid-edit.
     private func testEmotionAnalysis() {
-        blurAPIKeyField()
         guard !isTesting else { return }
         testState = .testing
 

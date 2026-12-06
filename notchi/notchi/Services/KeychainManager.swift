@@ -16,6 +16,7 @@ nonisolated enum KeychainManager {
     private static let notchiService = "com.ruban.notchi"
     private static let anthropicApiKeyAccount = "anthropicApiKey"
     private static let openAIApiKeyAccount = "openAIApiKey"
+    private static let devinCloudTokenAccount = "devinCloudToken"
     private static let recentCredentialCacheTTL: TimeInterval = 5
     private static let securityCLIBackoffInterval: TimeInterval = 60
     private static let securityCLITimeout: TimeInterval = 2
@@ -85,6 +86,21 @@ nonisolated enum KeychainManager {
             return saveString(key, service: notchiService, account: openAIApiKeyAccount)
         }
         return deleteItem(service: notchiService, account: openAIApiKeyAccount)
+    }
+
+    // MARK: - Devin Cloud Token
+
+    static func getDevinCloudToken() -> String? {
+        readString(service: notchiService, account: devinCloudTokenAccount, allowInteraction: false)
+    }
+
+    /// Returns whether the Keychain accepted the change.
+    @discardableResult
+    static func setDevinCloudToken(_ token: String?) -> Bool {
+        if let token, !token.isEmpty {
+            return saveString(token, service: notchiService, account: devinCloudTokenAccount)
+        }
+        return deleteItem(service: notchiService, account: devinCloudTokenAccount)
     }
 
     // MARK: - Cached OAuth Token

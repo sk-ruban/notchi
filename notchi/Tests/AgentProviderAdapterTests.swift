@@ -105,6 +105,29 @@ final class AgentProviderAdapterTests: XCTestCase {
         XCTAssertEqual(event?.claudeProcessId, 12345)
     }
 
+    func testClaudeAdapterCarriesSubagentFieldsIntoTheHookEvent() throws {
+        let expectedRunning = [RunningSubagent(id: "agent-2", agentType: "Explore", description: "Count md files")]
+        let data = try JSONSerialization.data(withJSONObject: [
+            "session_id": "claude-session",
+            "cwd": "/tmp",
+            "event": "SubagentStart",
+            "status": "running_tool",
+            "agent_id": "agent-1",
+            "agent_type": "Explore",
+            "spawned_agent_id": "agent-3",
+            "running_subagents": [["id": "agent-2", "agent_type": "Explore", "description": "Count md files"]],
+        ])
+        let envelope = try JSONDecoder().decode(AgentHookEnvelope.self, from: data)
+
+        let event = ClaudeProviderAdapter().normalize(envelope)
+
+        XCTAssertEqual(event?.event, .subagentStarted)
+        XCTAssertEqual(event?.agentId, "agent-1")
+        XCTAssertEqual(event?.agentType, "Explore")
+        XCTAssertEqual(event?.spawnedAgentId, "agent-3")
+        XCTAssertEqual(event?.runningSubagents, expectedRunning)
+    }
+
     func testClaudeAdapterLeavesCodexStylePreambleIntact() throws {
         let prompt = """
         # Files mentioned by the user:
@@ -545,6 +568,19 @@ final class AgentProviderAdapterTests: XCTestCase {
 
             XCTAssertEqual(DevinProviderAdapter().normalize(envelope)?.tool, notchiTool, devinTool)
         }
+    }
+
+    func testDevinAdapterDescribesASubagentByItsTitle() throws {
+        let expectedDescription = "Count txt files"
+        let data = try JSONSerialization.data(withJSONObject: [
+            "provider": "devin", "session_id": "devin-session", "cwd": "/tmp", "event": "PostToolUse", "status": "processing",
+            "tool": "run_subagent", "tool_input": ["title": "Count txt files", "task": "Count them"], "spawned_agent_id": "5dd889ff",
+        ])
+
+        let event = DevinProviderAdapter().normalize(try JSONDecoder().decode(AgentHookEnvelope.self, from: data))
+
+        XCTAssertEqual(event?.spawnedAgentId, "5dd889ff")
+        XCTAssertEqual(event?.toolInput?["description"]?.value as? String, expectedDescription)
     }
 
     func testDevinAdapterCarriesLastAssistantMessageOnStop() throws {

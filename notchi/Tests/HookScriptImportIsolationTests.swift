@@ -294,6 +294,69 @@ final class HookScriptImportIsolationTests: XCTestCase {
         XCTAssertEqual(envelope.interactive, false)
     }
 
+    func testClaudeHookForwardsTheSubagentThatFiredAnEvent() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-subagent-tool",
+            payload: #"{"hook_event_name":"PreToolUse","session_id":"claude-subagent-tool","tool_name":"Bash","tool_use_id":"t1","agent_id":"a925e7f0f08007ab6","agent_type":"Explore"}"#
+        )
+
+        XCTAssertEqual(envelope.agentId, "a925e7f0f08007ab6")
+        XCTAssertEqual(envelope.agentType, "Explore")
+    }
+
+    func testClaudeHookDropsTheAgentTypeOfAMainSessionRunningAsAnAgent() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-main-agent",
+            payload: #"{"hook_event_name":"PreToolUse","session_id":"claude-main-agent","tool_name":"Bash","tool_use_id":"t1","agent_type":"security-reviewer"}"#
+        )
+
+        XCTAssertNil(envelope.agentType)
+    }
+
+    func testClaudeHookForwardsTheSubagentAnAgentCallStarted() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-agent-result",
+            payload: #"{"hook_event_name":"PostToolUse","session_id":"claude-agent-result","tool_name":"Agent","tool_use_id":"t1","tool_input":{"description":"Count txt files","subagent_type":"Explore"},"tool_response":{"isAsync":true,"status":"async_launched","agentId":"a925e7f0f08007ab6"}}"#
+        )
+
+        XCTAssertEqual(envelope.spawnedAgentId, "a925e7f0f08007ab6")
+    }
+
+    func testClaudeHookForwardsOnlyTheSubagentsAmongTheStillRunningBackgroundTasks() async throws {
+        try skipUnlessStdlibPythonRuns()
+        let expectedRunning = [RunningSubagent(id: "adff7a3ac860c1eb8", agentType: "Explore", description: "Count md files")]
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-stop-background",
+            payload: #"{"hook_event_name":"Stop","session_id":"claude-stop-background","background_tasks":[{"id":"adff7a3ac860c1eb8","type":"subagent","status":"running","description":"Count md files","agent_type":"Explore"},{"id":"bash-1","type":"shell","status":"running","description":"npm run dev"}]}"#
+        )
+
+        XCTAssertEqual(envelope.runningSubagents, expectedRunning)
+    }
+
+    func testClaudeHookSkipsMalformedBackgroundTasksAndKeepsTheValidSubagent() async throws {
+        try skipUnlessStdlibPythonRuns()
+        let expectedRunning = [RunningSubagent(id: "adff7a3ac860c1eb8", agentType: nil, description: "Count md files")]
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-stop-malformed",
+            payload: #"{"hook_event_name":"Stop","session_id":"claude-stop-malformed","background_tasks":["junk",{"type":"subagent"},{"type":"subagent","id":7},{"id":"adff7a3ac860c1eb8","type":"subagent","description":"Count md files","agent_type":42}]}"#
+        )
+
+        XCTAssertEqual(envelope.runningSubagents, expectedRunning)
+    }
+
     func testClaudeHookKeepsTheStartOfLongToolInputTextAndFieldsNotchiReadsWhole() async throws {
         try skipUnlessStdlibPythonRuns()
         let filePath = "/tmp/project/notes.md"
@@ -312,6 +375,18 @@ final class HookScriptImportIsolationTests: XCTestCase {
         XCTAssertEqual(envelope.toolInput?["file_path"]?.value as? String, filePath)
         XCTAssertEqual(envelope.toolInput?["command"]?.value as? String, longCommand)
         XCTAssertEqual(envelope.toolInput?["content"]?.value as? String, String(longContent.prefix(Self.maxToolInputTextLength)))
+    }
+
+    func testDevinHookForwardsTheSubagentARunSubagentCallStarted() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-devin-hook",
+            sessionId: "devin-subagent",
+            payload: #"{"hook_event_name":"PostToolUse","session_id":"devin-subagent","tool_name":"run_subagent","tool_use_id":"t1","tool_response":{"success":true,"output":"Background subagent started with agent_id=5dd889ff. You can wait for it."}}"#
+        )
+
+        XCTAssertEqual(envelope.spawnedAgentId, "5dd889ff")
     }
 
     func testDevinHookKeepsTheStartOfLongToolInputText() async throws {

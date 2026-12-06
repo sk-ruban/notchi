@@ -5,6 +5,7 @@ nonisolated struct ParseResult: Sendable {
     let messages: [AssistantMessage]
     let interrupted: Bool
     let events: [ParsedSessionEvent]
+    let subagents: [CodexSubagent]
     /// Speed of the newest Claude reply in this chunk; nil when no reply reported one.
     let isFastMode: Bool?
     /// Context the newest main-thread Claude reply was sent with; nil when no reply reported usage.
@@ -16,6 +17,7 @@ nonisolated struct ParseResult: Sendable {
         messages: [AssistantMessage],
         interrupted: Bool,
         events: [ParsedSessionEvent] = [],
+        subagents: [CodexSubagent] = [],
         isFastMode: Bool? = nil,
         contextTokens: Int? = nil,
         peakContextTokens: Int? = nil
@@ -23,19 +25,26 @@ nonisolated struct ParseResult: Sendable {
         self.messages = messages
         self.interrupted = interrupted
         self.events = events
+        self.subagents = subagents
         self.isFastMode = isFastMode
         self.contextTokens = contextTokens
         self.peakContextTokens = peakContextTokens
     }
 }
 
+/// A Codex subagent its parent's transcript says has started or been given more to do.
+nonisolated struct CodexSubagent: Equatable, Sendable {
+    let threadId: String
+    let name: String?
+}
+
 nonisolated struct ParsedSessionEvent: Sendable {
     let id: String
     let event: NormalizedAgentEvent
     let status: String
-    let tool: String?
-    let toolInput: [String: AnyCodable]?
-    let toolUseId: String?
+    var tool: String? = nil
+    var toolInput: [String: AnyCodable]? = nil
+    var toolUseId: String? = nil
 }
 
 nonisolated private struct CodexToolCall: Sendable {
@@ -66,6 +75,8 @@ actor ConversationParser {
     private var seenMessageIds: [String: Set<String>] = [:]
     private var seenEventIds: [String: Set<String>] = [:]
     private var codexToolCallsById: [String: [String: CodexToolCall]] = [:]
+    /// Where a Codex subagent's own records begin; its transcript opens with a copy of its parent's.
+    private var codexSubagentHistoryStart: [String: Int] = [:]
     private var extendedWindowSearchedStateKeys: Set<String> = []
 
     private static let emptyResult = ParseResult(messages: [], interrupted: false, events: [])
@@ -112,6 +123,7 @@ actor ConversationParser {
             return Self.emptyResult
         }
 
+        let isCatchingUp = lastFileOffset[stateKey] == nil
         var currentOffset = lastFileOffset[stateKey] ?? 0
 
         if fileSize < currentOffset {
@@ -143,6 +155,7 @@ actor ConversationParser {
 
         var messages: [AssistantMessage] = []
         var events: [ParsedSessionEvent] = []
+        var subagents: [CodexSubagent] = []
         var interrupted = false
         var isFastMode: Bool?
         var contextTokens: Int?
@@ -181,6 +194,21 @@ actor ConversationParser {
                     continue
                 }
 
+                if let historyStart = Self.codexSubagentHistoryStart(from: json) {
+                    codexSubagentHistoryStart[stateKey] = historyStart
+                }
+                if let historyStart = codexSubagentHistoryStart[stateKey] {
+                    guard let ordinal = json["ordinal"] as? Int, ordinal >= historyStart else { continue }
+                    if let event = Self.parseCodexSubagentLifecycle(from: json) {
+                        events.append(event)
+                    }
+                }
+                // Catching up on a session notchi never saw start would replay every subagent it ever had.
+                if !isCatchingUp || codexSubagentHistoryStart[stateKey] != nil,
+                   let subagent = Self.parseCodexSubagentActivity(from: json) {
+                    subagents.append(subagent)
+                }
+
                 if !interrupted && Self.isCodexTurnAborted(json) {
                     interrupted = true
                 }
@@ -211,6 +239,7 @@ actor ConversationParser {
             messages: messages,
             interrupted: interrupted,
             events: events,
+            subagents: subagents,
             isFastMode: isFastMode,
             contextTokens: contextTokens,
             peakContextTokens: peakContextTokens
@@ -223,6 +252,7 @@ actor ConversationParser {
         seenMessageIds.removeValue(forKey: stateKey)
         seenEventIds.removeValue(forKey: stateKey)
         codexToolCallsById.removeValue(forKey: stateKey)
+        codexSubagentHistoryStart.removeValue(forKey: stateKey)
         extendedWindowSearchedStateKeys.remove(stateKey)
     }
 
@@ -402,6 +432,69 @@ actor ConversationParser {
         return payload["type"] as? String == "turn_aborted"
     }
 
+    private static func codexSubagentHistoryStart(from json: [String: Any]) -> Int? {
+        // The copied history has its parent's session_meta too; only the first record is the subagent's.
+        guard json["type"] as? String == "session_meta", json["ordinal"] as? Int == 0 else { return nil }
+        return (json["payload"] as? [String: Any])?["subagent_history_start_ordinal"] as? Int
+    }
+
+    /// A subagent's turn starting or ending, from its own transcript.
+    private static func parseCodexSubagentLifecycle(from json: [String: Any]) -> ParsedSessionEvent? {
+        guard json["type"] as? String == "event_msg",
+              let payload = json["payload"] as? [String: Any] else { return nil }
+
+        let event: NormalizedAgentEvent
+        switch payload["type"] as? String {
+        case "task_started": event = .subagentStarted
+        case "task_complete", "turn_aborted": event = .subagentStop
+        default: return nil
+        }
+        return ParsedSessionEvent(
+            id: "\(event.rawValue)-\(payload["turn_id"] as? String ?? "")",
+            event: event,
+            status: "processing"
+        )
+    }
+
+    private static func parseCodexSubagentActivity(from json: [String: Any]) -> CodexSubagent? {
+        guard let payload = json["payload"] as? [String: Any],
+              payload["type"] as? String == "item_completed",
+              let item = payload["item"] as? [String: Any],
+              item["type"] as? String == "SubAgentActivity",
+              let kind = item["kind"] as? String, ["started", "interacted"].contains(kind),
+              let threadId = item["agent_thread_id"] as? String else {
+            return nil
+        }
+
+        // Codex names subagents by path, e.g. "/root/count_txt".
+        let name = (item["agent_path"] as? String)?
+            .split(separator: "/").last?
+            .replacingOccurrences(of: "_", with: " ")
+        return CodexSubagent(threadId: threadId, name: name.map { $0.prefix(1).uppercased() + $0.dropFirst() })
+    }
+
+    /// Finds a thread's transcript in the same sessions folder as `transcriptPath`. Codex files transcripts
+    /// by the day they were created, which the thread's id (a UUIDv7) starts with.
+    nonisolated static func codexTranscriptPath(threadId: String, inSessionsOf transcriptPath: String) -> String? {
+        guard let milliseconds = UInt64(threadId.replacingOccurrences(of: "-", with: "").prefix(12), radix: 16) else {
+            return nil
+        }
+        let created = Calendar(identifier: .gregorian).dateComponents(
+            [.year, .month, .day],
+            from: Date(timeIntervalSince1970: Double(milliseconds) / 1000)
+        )
+        guard let year = created.year, let month = created.month, let day = created.day else { return nil }
+
+        // sessions/<year>/<month>/<day>/<transcript>
+        var sessionsFolder = URL(fileURLWithPath: transcriptPath)
+        for _ in 0..<4 {
+            sessionsFolder.deleteLastPathComponent()
+        }
+        let dayFolder = sessionsFolder.appendingPathComponent(String(format: "%04d/%02d/%02d", year, month, day))
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: dayFolder.path)) ?? []
+        return files.first { $0.hasSuffix("-\(threadId).jsonl") }.map { dayFolder.appendingPathComponent($0).path }
+    }
+
     private static func parseCodexSessionEvents(
         from json: [String: Any],
         toolCallsById: inout [String: CodexToolCall]
@@ -414,7 +507,7 @@ actor ConversationParser {
         }
 
         switch payloadType {
-        case "function_call":
+        case "function_call", "custom_tool_call":
             guard let callID = payload["call_id"] as? String,
                   let toolCall = parseCodexToolCall(from: payload) else {
                 return []
@@ -443,13 +536,13 @@ actor ConversationParser {
             }
             return events
 
-        case "function_call_output":
+        case "function_call_output", "custom_tool_call_output":
             guard let callID = payload["call_id"] as? String,
                   let toolCall = toolCallsById.removeValue(forKey: callID) else {
                 return []
             }
 
-            let output = payload["output"] as? String ?? ""
+            let output = codexToolOutputText(payload["output"])
             return [ParsedSessionEvent(
                 id: "tool-end-\(callID)",
                 event: .postToolUse,
@@ -483,9 +576,62 @@ actor ConversationParser {
                 requiresApproval: arguments?["sandbox_permissions"] as? String == "require_escalated"
             )
 
+        // Newer Codex versions run commands from a short script: `tools.exec_command({cmd:"ls"})`.
+        case "exec":
+            guard let script = payload["input"] as? String, script.contains("tools.exec_command") else { return nil }
+            let arguments = codexScriptArguments(in: script)
+            let input = ["command": arguments["cmd"], "justification": arguments["justification"]]
+                .compactMapValues { $0.map { AnyCodable($0) } }
+            return CodexToolCall(
+                tool: "Bash",
+                input: input.isEmpty ? nil : input,
+                requiresApproval: arguments["sandbox_permissions"] == "require_escalated"
+            )
+
         default:
             return nil
         }
+    }
+
+    /// The string arguments in a Codex script, keeping the first of each name. Matching every string whole
+    /// keeps text inside a command from being read as an argument.
+    private static func codexScriptArguments(in script: String) -> [String: String] {
+        let string = #/
+            (?: ["']? (?<name> \w+ ) ["']? \s* : \s* )?
+            (?<literal>
+                "  [^"\\\n]* (?: \\. [^"\\\n]* )* "
+              | '  [^'\\\n]* (?: \\. [^'\\\n]* )* '
+              | `  [^`\\]*   (?: \\. [^`\\]*   )* `
+            )
+        /#.dotMatchesNewlines()
+
+        return script.matches(of: string).reduce(into: [:]) { arguments, match in
+            guard let name = match.output.name.map(String.init), arguments[name] == nil else { return }
+            arguments[name] = unescapedScriptString(match.output.literal)
+        }
+    }
+
+    private static func unescapedScriptString(_ literal: Substring) -> String {
+        if let decoded = try? JSONSerialization.jsonObject(with: Data(literal.utf8), options: .fragmentsAllowed) as? String {
+            return decoded
+        }
+
+        // Only double-quoted strings can be JSON.
+        return String(literal.dropFirst().dropLast()).replacing(#/\\(.)/#.dotMatchesNewlines()) { match in
+            switch match.output.1 {
+            case "n": "\n"
+            case "t": "\t"
+            default: String(match.output.1)
+            }
+        }
+    }
+
+    /// Function calls output plain text; scripts output a list of text parts.
+    private static func codexToolOutputText(_ output: Any?) -> String {
+        if let parts = output as? [[String: Any]] {
+            return parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
+        }
+        return output as? String ?? ""
     }
 
     private static func parseCodexExecArguments(from arguments: String?) -> [String: Any]? {
@@ -499,6 +645,10 @@ actor ConversationParser {
     }
 
     private static func isSuccessfulCodexToolOutput(_ output: String) -> Bool {
+        if output.hasPrefix("Script failed") || output.hasPrefix("aborted") {
+            return false
+        }
+
         if let match = output.firstMatch(of: /Process exited with code (\d+)/) {
             return match.1 == "0"
         }
