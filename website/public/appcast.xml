@@ -10,6 +10,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <language>en</language>
         <!-- Items will be added by generate_appcast -->
         <item>
+            <title>1.3.3</title>
+            <pubDate>Sun, 06 Dec 2026 07:40:16 +0000</pubDate>
+            <sparkle:version>23</sparkle:version>
+            <sparkle:shortVersionString>1.3.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:releaseNotesLink sparkle:edSignature="TOe38Dxn89Db6kwfpehS4eTRO5VFALAf8aEkfYJ4kWV2PUYSYuZ/pO9esiSd317L/LBTyZXzbWZOPwXBJFZhDQ==" sparkle:length="2167">https://updates.notchi.app/sparkle-notes/Notchi-1.3.3.md</sparkle:releaseNotesLink>
+            <enclosure url="https://github.com/sk-ruban/notchi/releases/download/v1.3.3/Notchi-1.3.3.dmg" length="6918181" type="application/octet-stream" sparkle:edSignature="iifV0xl0Q5HPuF2Ju0ld07SIfdUHeYDxhu4UkjqZUXvkkDdzQi18a0XVwIxFkhEW8nH7pH7ta2bx9IjbXYN3Cg=="/>
+        </item>
+        <item>
             <title>1.3.2</title>
             <pubDate>Fri, 27 Nov 2026 09:25:46 +0000</pubDate>
             <sparkle:version>22</sparkle:version>
@@ -26,15 +35,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <sparkle:releaseNotesLink sparkle:edSignature="4+qxaYU5zzj8X0oM2ceaSLzW1v0aKSaumFEDFPUM8qaQ28TdEqlJcOp7fiodIRfshUQjSKsf7LVSTJlR1I0qBA==" sparkle:length="1912">https://updates.notchi.app/sparkle-notes/Notchi-1.3.1.md</sparkle:releaseNotesLink>
             <enclosure url="https://github.com/sk-ruban/notchi/releases/download/v1.3.1/Notchi-1.3.1.dmg" length="6243929" type="application/octet-stream" sparkle:edSignature="pv3r7Az07HRt4WgA78IScahxxJ9BrTQYJG53fISHQ/bQIVJ1RLgZEp126auD2zXiUn4Ls7dLH0VHWfxH3Vu6BA=="/>
-        </item>
-        <item>
-            <title>1.3.0</title>
-            <pubDate>Fri, 20 Nov 2026 09:39:45 +0000</pubDate>
-            <sparkle:version>20</sparkle:version>
-            <sparkle:shortVersionString>1.3.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:releaseNotesLink sparkle:edSignature="Mlb7zvXmylypO3DBlHaEzMQOzQ0LpyQX8aYeQyemNzJDUgHZUbwwzmZWugn2t44K6wIqO9/i/aYirZ8rfIRzCA==" sparkle:length="2203">https://updates.notchi.app/sparkle-notes/Notchi-1.3.0.md</sparkle:releaseNotesLink>
-            <enclosure url="https://github.com/sk-ruban/notchi/releases/download/v1.3.0/Notchi-1.3.0.dmg" length="5948043" type="application/octet-stream" sparkle:edSignature="bfFja4+ZDQ2ruvj6g9yY9YbLnHcwiIPb7p8sHuZov0DdOi4xpmuJOsqp6I6oI0RvM2GT+1VSmihpCqYD5KoBAQ=="/>
         </item>
         <item>
             <title>1.0.4</title>
@@ -69,6 +69,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 3qNSP8vYaJgSaS/7pyvxyy2mxruLn4Du2DZU5JU21k0SDrXopE/nB+fGakmyBo31iwuOiyj3oJMRmlTfldwDCQ==
+edSignature: t93zbVreZJGN6VukL0+DU5atWORmBzk6vUMCrI6gkBLIoixqDuorRf76frLC3C0KiCk68nL8vWZECc+3Jr2IDQ==
 length: 6034
 -->
