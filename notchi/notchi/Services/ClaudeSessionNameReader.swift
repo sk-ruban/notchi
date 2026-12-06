@@ -24,8 +24,7 @@ enum ClaudeSessionNameReader {
     }
 
     /// Finds a session's registry by its id when its process id isn't known yet: a session that was
-    /// already running when Notchi launched only reports its process id on its next prompt, and
-    /// until then it would show as `project #N` and take a look keyed by its folder.
+    /// already running when Notchi launched only reports its process id on its next prompt.
     nonisolated static func name(forSessionId sessionId: String, in configDirectory: URL?) -> String? {
         name(forSessionId: sessionId, in: configDirectory ?? ClaudeConfigDirectoryResolver.resolve().directoryURL)
     }
@@ -35,8 +34,12 @@ enum ClaudeSessionNameReader {
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
             return nil
         }
+        // A crashed process can leave a stale registry with the same session id, so only trust running ones.
         for url in files where url.pathExtension == "json" {
-            guard let json = registry(at: url), json["sessionId"] as? String == sessionId else { continue }
+            guard let processId = Int(url.deletingPathExtension().lastPathComponent),
+                  NotchiStateMachine.defaultProcessAlive(processId),
+                  let json = registry(at: url),
+                  json["sessionId"] as? String == sessionId else { continue }
             return userSetName(in: json)
         }
         return nil

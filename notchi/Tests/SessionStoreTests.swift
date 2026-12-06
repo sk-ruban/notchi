@@ -7,6 +7,7 @@ final class SessionStoreTests: XCTestCase {
         try await super.setUp()
         // Keep session tests away from the real Claude config folders.
         SessionStore.shared.setClaudeAccountObserverForTesting { _, _ in }
+        SessionStore.shared.setClaudeSessionNameBySessionIdResolverForTesting { _, _ in nil }
         // Keep the real last-used mascot preference out of tests.
         SessionStore.shared.setLastUsedProviderRecorderForTesting { _ in }
     }
@@ -596,6 +597,7 @@ final class SessionStoreTests: XCTestCase {
 
         _ = store.process(makeEvent(sessionId: sessionId, event: .preToolUse, status: "running_tool"))
         _ = store.process(makeEvent(sessionId: sessionId, event: .postToolUse, status: "processing"))
+        _ = await waitUntil(timeout: 1) { lookups.value >= 1 }
         _ = await waitUntil(timeout: 0.3) { lookups.value > 1 }
 
         XCTAssertEqual(lookups.value, 1)

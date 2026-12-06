@@ -677,7 +677,7 @@ final class NotchiStateMachine {
         codexCompactionSignalRefreshTask = nil
     }
 
-    private nonisolated static func defaultProcessAlive(_ processId: Int) -> Bool {
+    nonisolated static func defaultProcessAlive(_ processId: Int) -> Bool {
         guard processId > 0, processId <= Int(Int32.max) else { return false }
 
         errno = 0
