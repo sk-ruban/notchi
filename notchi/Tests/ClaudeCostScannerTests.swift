@@ -67,6 +67,22 @@ final class ClaudeCostScannerTests: XCTestCase {
         XCTAssertEqual(second.buckets["2026-06-24"]?["claude-opus-4"]?.requestCount, 1)
     }
 
+    func testReplyCopiedIntoAResumedSessionLogInALaterScanIsCountedOnce() throws {
+        let copied = line(msgId: "m1", reqId: "r1", input: 100, output: 0)
+        let url = try writeFile([copied])
+        let s = scanner(root: url.deletingLastPathComponent().deletingLastPathComponent())
+        let now = ISO8601DateFormatter().date(from: "2026-06-24T12:00:00Z")!
+        let first = s.scan(cache: CostUsageCache(version: CostUsageCache.currentVersion, files: [:], buckets: [:]), now: now)
+
+        let resumed = url.deletingLastPathComponent().appendingPathComponent("resumed.jsonl")
+        try (copied + "\n").data(using: .utf8)!.write(to: resumed)
+        // The app saves the cache between scans, and a relaunch starts a new scanner.
+        let saved = try JSONDecoder().decode(CostUsageCache.self, from: JSONEncoder().encode(first))
+        let second = scanner(root: url.deletingLastPathComponent().deletingLastPathComponent()).scan(cache: saved, now: now)
+
+        XCTAssertEqual(second.buckets["2026-06-24"]?["claude-opus-4"]?.input, 100)
+    }
+
     func testAppendedLinesAddWithoutRecountingViaOffset() throws {
         let url = try writeFile([line(msgId: "m1", reqId: "r1", input: 100, output: 0)])
         let root = url.deletingLastPathComponent().deletingLastPathComponent()
