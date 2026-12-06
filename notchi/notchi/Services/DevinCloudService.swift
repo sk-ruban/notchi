@@ -17,9 +17,11 @@ final class DevinCloudService {
         case tokenRejected
     }
 
-    enum ConnectError: Error {
+    enum ConnectError: Error, Equatable {
         case tokenNotSaved
         case tokenNotRemoved
+        /// The caller no longer wanted the token by the time Devin accepted it.
+        case tokenReplaced
     }
 
     private(set) var connection: Connection = .disconnected
@@ -95,9 +97,11 @@ final class DevinCloudService {
     }
 
     /// Checks the token with Devin before saving it; throws `DevinCloudAPIError` when Devin refuses it or can't be reached.
-    func connect(token: String) async throws {
+    /// `isStillWanted` is asked once Devin accepts it, so a token replaced while Devin checked it isn't saved.
+    func connect(token: String, isStillWanted: () -> Bool = { true }) async throws {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
         let identity = try await api.identity(token: token)
+        guard isStillWanted() else { throw ConnectError.tokenReplaced }
         guard saveToken(token) else { throw ConnectError.tokenNotSaved }
         stopPolling()
         startPolling(token: token, identity: identity)

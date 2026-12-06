@@ -21,6 +21,9 @@ enum SettingsLayout {
     static let basePickerRowHeight: CGFloat = 28
     static let basePickerRowSpacing: CGFloat = 4
     static let pickerMaxVisibleRows = 6
+    /// How long an API key field waits after the last edit before checking the key, so a paste is checked
+    /// almost at once but typing doesn't send half a key.
+    static let apiKeyCheckDelay: Duration = .milliseconds(750)
 
     static func pickerViewportHeight(rowCount: Int, scale: CGFloat) -> CGFloat? {
         guard rowCount > pickerMaxVisibleRows else { return nil }
