@@ -25,7 +25,15 @@ enum CostStatFormatter {
     private static let gptPrefix = "GPT-"
     private static let longestPrefixedGptName = "GPT-5.5"
 
+    /// Devin cloud spend is keyed by agent mode, not model; these are the modes the generic rules below misname.
+    private static let devinModeNames: [String: String] = [
+        DevinCloudSpendLedger.unknownMode: String(localized: "Preview"),
+        "normal": "Agent",
+        "fast-ultra": "Fast Ultra",
+    ]
+
     static func modelName(_ raw: String) -> String {
+        if let devinModeName = devinModeNames[raw] { return devinModeName }
         var s = raw
         if let slash = s.lastIndex(of: "/") { s = String(s[s.index(after: slash)...]) }
         if s.lowercased().hasPrefix("gpt") {

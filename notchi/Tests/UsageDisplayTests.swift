@@ -149,6 +149,31 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertEqual(CostStatFormatter.modelName("gpt-5"), "GPT-5")
     }
 
+    func testDevinSessionWithNoModeIsNamedPreview() {
+        // Devin leaves the mode empty for a research-preview agent, which the ledger records as `unknownMode`.
+        XCTAssertEqual(CostStatFormatter.modelName(DevinCloudSpendLedger.unknownMode), "Preview")
+    }
+
+    func testDevinNormalModeIsNamedAgent() {
+        XCTAssertEqual(CostStatFormatter.modelName("normal"), "Agent")
+    }
+
+    func testDevinFastUltraModeCapitalizesBothWords() {
+        XCTAssertEqual(CostStatFormatter.modelName("fast-ultra"), "Fast Ultra")
+    }
+
+    func testSingleWordDevinModesAreCapitalized() {
+        XCTAssertEqual(CostStatFormatter.modelName("fusion"), "Fusion")
+        XCTAssertEqual(CostStatFormatter.modelName("fast"), "Fast")
+        XCTAssertEqual(CostStatFormatter.modelName("lite"), "Lite")
+        XCTAssertEqual(CostStatFormatter.modelName("ultra"), "Ultra")
+    }
+
+    func testDevinSwe2ModesShareTheCliModelsName() {
+        // The CLI logs models with the same ids, and their spend lands in the same report.
+        XCTAssertEqual(CostStatFormatter.modelName("swe-2-high"), "SWE-2")
+    }
+
     func testClaudeNamesAreUnaffectedByGptShortening() {
         XCTAssertEqual(CostStatFormatter.modelName("claude-opus-4-8"), "Opus 4.8")
         XCTAssertEqual(CostStatFormatter.modelName("claude-fable-5"), "Fable 5")
