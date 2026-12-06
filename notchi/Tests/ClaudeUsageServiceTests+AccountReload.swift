@@ -380,6 +380,62 @@ extension ClaudeUsageServiceTests {
         XCTAssertEqual(login.cachedToken, LoginSwitchStub.newToken)
     }
 
+    private static let freshTokenAfterRefresh = "refreshed-token"
+    private static let oldLoginRefreshedToken = "old-account-refreshed-token"
+    private static let expiredAt = Date(timeIntervalSince1970: 10)
+    private static let afterExpiry = Date(timeIntervalSince1970: 20)
+
+    /// A background poll whose stored token has expired, so it refreshes silently before fetching.
+    private func makeExpiredOldLoginPoll(
+        login: LoginSwitchStub,
+        refreshedToken: String,
+        refreshGate: HeldUsageResponseGate? = nil
+    ) -> (ClaudeUsageService, () async -> Void) {
+        var dependencies = makeLoginSwitchDependencies(login: login)
+        dependencies.now = { Self.afterExpiry }
+        dependencies.refreshAccessTokenSilently = {
+            await refreshGate?.hold()
+            return refreshedToken
+        }
+        let service = ClaudeUsageService(dependencies: dependencies)
+        let expiredOldCredentials = makeCredentials(
+            accessToken: LoginSwitchStub.oldToken,
+            expiresAt: Self.expiredAt,
+            scopes: ["user:profile"]
+        )
+        return (service, { await service.performFetch(with: LoginSwitchStub.oldToken, cachedCredentials: expiredOldCredentials) })
+    }
+
+    func testSilentRefreshCachesTheFreshToken() async {
+        let login = LoginSwitchStub()
+        let (_, poll) = makeExpiredOldLoginPoll(login: login, refreshedToken: Self.freshTokenAfterRefresh)
+
+        await poll()
+
+        XCTAssertEqual(login.cachedToken, Self.freshTokenAfterRefresh)
+    }
+
+    func testOldLoginRefreshFinishingAfterAReloadLeavesTheNewLoginCached() async {
+        let login = LoginSwitchStub()
+        let refreshGate = HeldUsageResponseGate()
+        let (service, poll) = makeExpiredOldLoginPoll(
+            login: login,
+            refreshedToken: Self.oldLoginRefreshedToken,
+            refreshGate: refreshGate
+        )
+        let oldAccountPoll = Task { await poll() }
+        await refreshGate.waitForHeldResponse()
+        login.claudeCodeToken = LoginSwitchStub.newToken
+
+        service.reloadAccount()
+        await settleReload()
+        refreshGate.release()
+        await oldAccountPoll.value
+        await settleReload()
+
+        XCTAssertEqual(login.cachedToken, LoginSwitchStub.newToken)
+    }
+
     func testReloadingOneAccountLeavesAnotherAccountsUsageOnScreen() async {
         let reloaded = await makeServiceAfterLoginSwitch(login: LoginSwitchStub())
         let other = await makeServiceAfterLoginSwitch(login: LoginSwitchStub())

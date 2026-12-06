@@ -621,6 +621,7 @@ final class ClaudeUsageService {
                         let freshToken = await dependencies.refreshAccessTokenSilently()
                         guard loginGeneration == login else { return .handled }
                         if let freshToken, freshToken != accessToken {
+                            dependencies.cacheOAuthToken(freshToken)
                             cachedToken = freshToken
                             consecutiveRateLimits = 0
                             logger.info("Token refreshed after persistent OAuth 429 responses")
@@ -946,6 +947,7 @@ final class ClaudeUsageService {
                 let freshToken = await dependencies.refreshAccessTokenSilently()
                 guard loginGeneration == login else { return .handled }
                 if let freshToken, freshToken != effectiveAccessToken {
+                    dependencies.cacheOAuthToken(freshToken)
                     cachedToken = freshToken
                     consecutiveRateLimits = 0
                     logger.info("Token refreshed silently from local credential preflight")
@@ -995,6 +997,7 @@ final class ClaudeUsageService {
         let freshToken = await dependencies.refreshAccessTokenSilently()
         guard loginGeneration == login else { return }
         if let freshToken, freshToken != currentToken {
+            dependencies.cacheOAuthToken(freshToken)
             cachedToken = freshToken
             consecutiveRateLimits = 0
             await performFetch(

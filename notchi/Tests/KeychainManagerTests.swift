@@ -198,6 +198,18 @@ final class KeychainManagerTests: XCTestCase {
         XCTAssertEqual(recorder.sawMainThread, false)
     }
 
+    // The service caches the refreshed token itself, after checking the login wasn't reloaded meanwhile.
+    func testLiveSilentTokenRefreshLeavesTheCachedTokenToTheService() async {
+        KeychainManager._setSecurityCLIReadOverrideForTesting {
+            ["claudeAiOauth": ["accessToken": "cli-token"]]
+        }
+        KeychainManager.cacheOAuthToken("token-a")
+
+        _ = await ClaudeUsageServiceDependencies.live.refreshAccessTokenSilently()
+
+        XCTAssertEqual(KeychainManager.getCachedOAuthToken(), "token-a")
+    }
+
     private func makeCredentialPayload(
         accessToken: String,
         expiresAt: Any? = nil,

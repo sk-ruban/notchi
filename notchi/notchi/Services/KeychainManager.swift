@@ -44,12 +44,9 @@ nonisolated enum KeychainManager {
         return "\(claudeCodeService)-\(hex.prefix(configDirHashLength))"
     }
 
+    /// Leaves caching to the caller, which first checks the login wasn't reloaded during the read.
     static func refreshAccessTokenSilently(service: String = claudeCodeService) -> String? {
-        guard let credentials = getOAuthCredentials(service: service, allowInteraction: false) else {
-            return nil
-        }
-        cacheOAuthToken(credentials.accessToken, service: service)
-        return credentials.accessToken
+        getOAuthCredentials(service: service, allowInteraction: false)?.accessToken
     }
 
     // MARK: - Anthropic API Key
