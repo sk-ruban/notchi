@@ -492,6 +492,41 @@
         }
       }
     },
+    "Clear API key" : {
+      "comment" : "Tooltip and VoiceOver label for the button that empties the API key field.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API キーを消去"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "API 키 지우기"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa khóa API"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除 API 密钥"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除 API 金鑰"
+          }
+        }
+      }
+    },
     "Close" : {
       "comment" : "VoiceOver label for the button that closes the panel.",
       "localizations" : {
@@ -2030,41 +2065,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "難過"
-          }
-        }
-      }
-    },
-    "Save API key" : {
-      "comment" : "VoiceOver label for the button that saves the typed API key.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "API キーを保存"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "API 키 저장"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lưu khóa API"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "保存 API 密钥"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "儲存 API 金鑰"
           }
         }
       }

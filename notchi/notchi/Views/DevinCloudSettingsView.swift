@@ -14,6 +14,7 @@ struct DevinCloudSettingsView: View {
 
     @State private var tokenInput = ""
     @State private var connectState: ConnectState = .idle
+    @State private var autoConnectTask: Task<Void, Never>?
     @FocusState private var isTokenFocused: Bool
 
     private static let tokenPlaceholder = "cog_..."
@@ -60,6 +61,15 @@ struct DevinCloudSettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onChange(of: tokenInput) { _, _ in
+            if connectState != .connecting {
+                connectState = .idle
+            }
+            scheduleAutoConnect()
+        }
+        .onDisappear {
+            autoConnectTask?.cancel()
+        }
     }
 
     @ViewBuilder
@@ -83,7 +93,11 @@ struct DevinCloudSettingsView: View {
                     .background(Color.white.opacity(0.06))
                     .cornerRadius(6)
                     .focused($isTokenFocused)
-                    .onSubmit(connect)
+                    .onSubmit {
+                        autoConnectTask?.cancel()
+                        isTokenFocused = false
+                        connect()
+                    }
 
                 if tokenInput.isEmpty {
                     Text(verbatim: Self.tokenPlaceholder)
@@ -95,14 +109,17 @@ struct DevinCloudSettingsView: View {
             }
             .frame(minWidth: Self.tokenFieldMinWidth, maxWidth: Self.tokenFieldMaxWidth)
 
-            Button(action: connect) {
-                Image(systemName: "arrow.right.circle")
+            Button(action: clearToken) {
+                Image(systemName: "xmark.circle.fill")
                     .panelFont(size: 14)
-                    .foregroundColor(hasTokenInput ? TerminalColors.primaryText : TerminalColors.dimmedText)
+                    .foregroundColor(TerminalColors.dimmedText)
             }
             .buttonStyle(.plain)
-            .disabled(!hasTokenInput || connectState == .connecting)
-            .accessibilityLabel(String(localized: "Save API key"))
+            .help(String(localized: "Clear API key"))
+            .accessibilityLabel(String(localized: "Clear API key"))
+            // Hidden rather than removed so the field doesn't jump when it empties.
+            .opacity(tokenInput.isEmpty ? 0 : 1)
+            .disabled(tokenInput.isEmpty)
         }
     }
 
@@ -113,9 +130,29 @@ struct DevinCloudSettingsView: View {
         .buttonStyle(.plain)
     }
 
+    private func clearToken() {
+        tokenInput = ""
+        isTokenFocused = true
+    }
+
+    /// Each edit restarts the wait, so only the token the field settles on is tried.
+    private func scheduleAutoConnect() {
+        autoConnectTask?.cancel()
+        guard hasTokenInput else {
+            autoConnectTask = nil
+            return
+        }
+        autoConnectTask = Task { @MainActor in
+            try? await Task.sleep(for: SettingsLayout.apiKeyCheckDelay)
+            guard !Task.isCancelled else { return }
+            connect()
+        }
+    }
+
+    /// Doesn't blur the token field, so an automatic connect doesn't take the cursor away mid-edit.
+    /// Safe to run unasked: the service only saves a token Devin accepted.
     private func connect() {
         guard hasTokenInput, connectState != .connecting else { return }
-        isTokenFocused = false
         connectState = .connecting
         let token = tokenInput
         Task {
@@ -123,10 +160,14 @@ struct DevinCloudSettingsView: View {
                 try await service.connect(token: token)
                 tokenInput = ""
                 connectState = .idle
-            } catch DevinCloudAPIError.tokenRejected {
-                connectState = .tokenRejected
             } catch {
-                connectState = .failed
+                // The field changed while this token was being tried: drop its result and try the new one.
+                guard tokenInput == token else {
+                    connectState = .idle
+                    scheduleAutoConnect()
+                    return
+                }
+                connectState = (error as? DevinCloudAPIError) == .tokenRejected ? .tokenRejected : .failed
             }
         }
     }
