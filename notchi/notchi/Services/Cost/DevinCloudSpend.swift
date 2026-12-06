@@ -13,7 +13,8 @@ nonisolated struct DevinCloudSpendLedger: Codable, Equatable, Sendable {
     }
 
     static let currentVersion = 1
-    /// Stands in for the mode of a session Devin gives none.
+    /// Stands in for the mode of a session Devin gives none, which Devin documents as a research-preview agent.
+    /// Shown as "Preview"; it stays "devin" so ledgers already saved keep their buckets.
     static let unknownMode = "devin"
     private static let nanosPerDollar = 1_000_000_000.0
     // Kept to the hour, so a poll that finds nothing new doesn't change the ledger and rewrite its file.

@@ -1261,6 +1261,41 @@
         }
       }
     },
+    "Preview" : {
+      "comment" : "Devin cloud spend from sessions on a research-preview agent, which Devin's API gives no mode name.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プレビュー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미리 보기"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản xem trước"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "预览版"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預覽版"
+          }
+        }
+      }
+    },
     "Previous question" : {
       "comment" : "VoiceOver label for the button that shows the previous pending question.",
       "localizations" : {
