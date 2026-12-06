@@ -33,6 +33,7 @@ extension CostUsageCache {
         if logs.contains(where: { log in files[log.url.path].map { log.size < $0.size } ?? false }) {
             files = [:]
             buckets = [:]
+            dedupKeysByDay = nil
         }
     }
 
