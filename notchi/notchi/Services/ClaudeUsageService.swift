@@ -297,7 +297,10 @@ final class ClaudeUsageService {
     }
 
     private func recoverAccessTokenFromCredentials() async -> ClaudeUsageAccessTokenResolution? {
-        guard let silentCredentials = await dependencies.getOAuthCredentials(false) else {
+        let login = loginGeneration
+        // A read begun before a reload may return the old login; caching it would undo the reload.
+        guard let silentCredentials = await dependencies.getOAuthCredentials(false),
+              loginGeneration == login else {
             return nil
         }
         let recoveredToken = silentCredentials.accessToken
@@ -873,6 +876,7 @@ final class ClaudeUsageService {
         guard loginGeneration == login else { return }
         switch resolution {
         case let .retry(freshToken):
+            dependencies.cacheOAuthToken(freshToken)
             cachedToken = freshToken
             consecutiveRateLimits = 0
             await performFetch(
@@ -974,7 +978,6 @@ final class ClaudeUsageService {
 
         let credentialToken = credentials.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
         if !credentialToken.isEmpty, credentialToken != currentToken {
-            dependencies.cacheOAuthToken(credentialToken)
             logger.info("Recovered newer Claude Code credentials after OAuth 401")
             return .retry(credentialToken)
         }

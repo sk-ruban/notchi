@@ -30,6 +30,7 @@ final class LoginSwitchStub {
 extension ClaudeUsageServiceTests {
     private static let reloadSettleYields = 20
     private static let oneHeldCredentialRead = 1
+    private static let twoHeldCredentialReads = 2
     private static let selfHealInterval: TimeInterval = 300
 
     private func settleReload() async {
@@ -357,6 +358,26 @@ extension ClaudeUsageServiceTests {
         let service = await reloadWhileAnOldAccountPollIsInFlight(login: LoginSwitchStub(), oldStatusCode: 500)
 
         XCTAssertFalse(service.isUsageStale)
+    }
+
+    // A credential read begun before the reload returns the old login only after the new one is cached.
+    func testOldLoginReadFinishingAfterAReloadLeavesTheNewLoginCached() async {
+        let login = LoginSwitchStub()
+        let gate = CredentialReadGate()
+        var dependencies = makeLoginSwitchDependencies(login: login)
+        dependencies.getOAuthCredentials = { _ in await gate.read() }
+        let service = ClaudeUsageService(dependencies: dependencies)
+        service.startPolling()
+        await gate.waitForHeldReads(Self.oneHeldCredentialRead)
+
+        service.reloadAccount()
+        await gate.waitForHeldReads(Self.twoHeldCredentialReads)
+        gate.releaseNewest(returning: makeCredentials(accessToken: LoginSwitchStub.newToken, scopes: ["user:profile"]))
+        await settleReload()
+        gate.release(returning: makeCredentials(accessToken: LoginSwitchStub.oldToken, scopes: ["user:profile"]))
+        await settleReload()
+
+        XCTAssertEqual(login.cachedToken, LoginSwitchStub.newToken)
     }
 
     func testReloadingOneAccountLeavesAnotherAccountsUsageOnScreen() async {
