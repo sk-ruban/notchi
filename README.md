@@ -48,7 +48,7 @@ If Codex shows **Needs Approval**, open **Settings → Agent Hooks → Codex**.
 
 <img src="assets/codex-setup.png" alt="Codex hook approval setup in Notchi" width="400">
 
-Click **Open in Terminal**, enter `/hooks`, and approve the three Notchi hooks. Then **start a new Codex chat and send a message**.
+Click **Open in Terminal**, enter `/hooks` and approve `notchi-codex-hook.sh` under **SessionStart**, **UserPromptSubmit** and **Stop**. Then **start a new Codex chat and send a message**.
 
 ## How it works
 

@@ -7409,36 +7409,36 @@
         }
       }
     },
-    "Run **/hooks** and approve all 3 Notchi hooks" : {
+    "Run **/hooks** and approve `notchi-codex-hook.sh` under **SessionStart**, **UserPromptSubmit** and **Stop**" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "**/hooks** を実行して Notchi の 3 つのフックをすべて承認"
+            "value" : "**/hooks** を実行し、**SessionStart**、**UserPromptSubmit**、**Stop** の `notchi-codex-hook.sh` を承認"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "**/hooks**를 실행하고 Notchi 후크 3개를 모두 승인"
+            "value" : "**/hooks**를 실행하고 **SessionStart**, **UserPromptSubmit**, **Stop**의 `notchi-codex-hook.sh`를 승인"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chạy **/hooks** và phê duyệt cả 3 hook của Notchi"
+            "value" : "Chạy **/hooks** và phê duyệt `notchi-codex-hook.sh` trong **SessionStart**, **UserPromptSubmit** và **Stop**"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "运行 **/hooks** 并批准全部 3 个 Notchi 钩子"
+            "value" : "运行 **/hooks**，批准 **SessionStart**、**UserPromptSubmit** 和 **Stop** 中的 `notchi-codex-hook.sh`"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "執行 **/hooks** 並核准全部 3 個 Notchi 鉤子"
+            "value" : "執行 **/hooks**，核准 **SessionStart**、**UserPromptSubmit** 和 **Stop** 中的 `notchi-codex-hook.sh`"
           }
         }
       }
