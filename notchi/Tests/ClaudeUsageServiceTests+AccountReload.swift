@@ -321,6 +321,44 @@ extension ClaudeUsageServiceTests {
         XCTAssertEqual(credentialReads, 0)
     }
 
+    /// A poll is waiting on the old account's response when the user presses reload; the response
+    /// (status `oldStatusCode`) lands only after the new login's usage is on screen.
+    private func reloadWhileAnOldAccountPollIsInFlight(login: LoginSwitchStub, oldStatusCode: Int) async -> ClaudeUsageService {
+        let responseGate = HeldUsageResponseGate()
+        var dependencies = makeLoginSwitchDependencies(login: login)
+        dependencies.fetchUsage = { request in
+            let usage = login.usage(answering: request)
+            guard usage == LoginSwitchStub.newAccountUsage else {
+                await responseGate.hold()
+                return (self.makeSuccessPayload(utilization: Double(usage)), self.makeResponse(statusCode: oldStatusCode, url: request.url))
+            }
+            return (self.makeSuccessPayload(utilization: Double(usage)), self.makeResponse(statusCode: 200))
+        }
+        let service = ClaudeUsageService(dependencies: dependencies)
+        let oldAccountPoll = Task { await service.performFetch(with: LoginSwitchStub.oldToken, consultCredentialMetadata: false) }
+        await responseGate.waitForHeldResponse()
+        login.claudeCodeToken = LoginSwitchStub.newToken
+
+        service.reloadAccount()
+        await settleReload()
+        responseGate.release()
+        await oldAccountPoll.value
+        await settleReload()
+        return service
+    }
+
+    func testOldAccountsUsageArrivingAfterAReloadDoesNotReplaceTheNewAccountsUsage() async {
+        let service = await reloadWhileAnOldAccountPollIsInFlight(login: LoginSwitchStub(), oldStatusCode: 200)
+
+        XCTAssertEqual(service.currentUsage?.usagePercentage, LoginSwitchStub.newAccountUsage)
+    }
+
+    func testOldAccountsServerErrorArrivingAfterAReloadLeavesTheNewAccountsUsageFresh() async {
+        let service = await reloadWhileAnOldAccountPollIsInFlight(login: LoginSwitchStub(), oldStatusCode: 500)
+
+        XCTAssertFalse(service.isUsageStale)
+    }
+
     func testReloadingOneAccountLeavesAnotherAccountsUsageOnScreen() async {
         let reloaded = await makeServiceAfterLoginSwitch(login: LoginSwitchStub())
         let other = await makeServiceAfterLoginSwitch(login: LoginSwitchStub())
