@@ -224,6 +224,30 @@ final class KeychainManagerTests: XCTestCase {
         XCTAssertEqual(KeychainManager.getOAuthCredentials(allowInteraction: false)?.accessToken, "new-login-token")
     }
 
+    // The old read succeeds only after a read made since the reload has failed and backed off.
+    func testCLISuccessFinishingAfterForgettingCredentialReadsKeepsTheNewerBackoff() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let recorder = CLIReadRecorder()
+        KeychainManager._setNowOverrideForTesting { now }
+        KeychainManager._setSecurityFrameworkReadOverrideForTesting { _ in nil }
+        KeychainManager._setSecurityCLIReadOverrideForTesting {
+            guard !recorder.didStartOldRead else { return nil }
+            recorder.didStartOldRead = true
+            KeychainManager.forgetCredentialReads()
+            _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+            return ["claudeAiOauth": ["accessToken": "old-login-token"]]
+        }
+        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        KeychainManager._setSecurityCLIReadOverrideForTesting {
+            recorder.readsAfterBackoff += 1
+            return nil
+        }
+
+        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+
+        XCTAssertEqual(recorder.readsAfterBackoff, 0)
+    }
+
     // The service caches the refreshed token itself, after checking the login wasn't reloaded meanwhile.
     func testLiveSilentTokenRefreshLeavesTheCachedTokenToTheService() async {
         KeychainManager._setSecurityCLIReadOverrideForTesting {
@@ -390,4 +414,9 @@ extension KeychainManager {
         }
         return decodeClaudeOAuthCredentials(from: json)
     }
+}
+
+private final class CLIReadRecorder {
+    var didStartOldRead = false
+    var readsAfterBackoff = 0
 }

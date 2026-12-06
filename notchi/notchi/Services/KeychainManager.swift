@@ -124,7 +124,7 @@ nonisolated enum KeychainManager {
             if let json = readClaudeCodeKeychainViaCLI(service: service),
                let credentials = decodeClaudeOAuthCredentials(from: json) {
                 cacheRecentCredential(credentials, for: service, at: now, generation: generation)
-                clearSecurityCLIBackoff(service: service)
+                clearSecurityCLIBackoff(service: service, generation: generation)
                 return credentials
             }
             recordSecurityCLIFailure(service: service, at: now, generation: generation)
@@ -245,9 +245,11 @@ nonisolated enum KeychainManager {
         credentialReadLock.unlock()
     }
 
-    private static func clearSecurityCLIBackoff(service: String) {
+    private static func clearSecurityCLIBackoff(service: String, generation: UInt64) {
         credentialReadLock.lock()
-        lastSecurityCLIFailureAt[service] = nil
+        if credentialReadGenerations[service, default: 0] == generation {
+            lastSecurityCLIFailureAt[service] = nil
+        }
         credentialReadLock.unlock()
     }
 
