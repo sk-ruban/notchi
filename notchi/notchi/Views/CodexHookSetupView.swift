@@ -24,7 +24,7 @@ struct CodexHookSetupView: View {
                         Text("Open Codex in Terminal")
                     }
                     setupStep(2) {
-                        Text("Run **/hooks** and approve all 3 Notchi hooks")
+                        Text("Run **/hooks** and approve `notchi-codex-hook.sh` under **SessionStart**, **UserPromptSubmit** and **Stop**")
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     setupStep(3) {
