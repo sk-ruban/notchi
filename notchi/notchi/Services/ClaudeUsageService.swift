@@ -91,6 +91,8 @@ final class ClaudeUsageService {
     /// Bumped only when polling is stopped from outside, so a background fetch that finishes or fails
     /// during a connect's credential read can't cancel the connect.
     private var externalStopGeneration: UInt64 = 0
+    /// Bumped on a reload, so a request sent with the previous login drops its response, errors included.
+    private var loginGeneration: UInt64 = 0
     private var consecutiveRateLimits = 0
     private var cachedToken: String?
     private var preferHeadersFallback = false
@@ -119,6 +121,26 @@ final class ClaudeUsageService {
     }
 
     func connectAndStartPolling() {
+        connect(keepsRetryingWithoutLogin: false)
+    }
+
+    /// Forgets the login used so far and connects with the one Claude Code holds now. After `/login`
+    /// with another account the old token keeps answering, so polling alone never notices the switch.
+    func reloadAccount() {
+        guard !isLoading else { return }
+        // Loading from here, not from the connect's task, so a second press can't slip in before it.
+        isLoading = true
+        loginGeneration &+= 1
+        cachedToken = nil
+        consecutiveRateLimits = 0
+        dependencies.clearCachedOAuthToken()
+        dependencies.forgetCredentialReads()
+        clearUsage()
+        // Usage was on until this press, so a login that can't be read is retried, not switched off.
+        connect(keepsRetryingWithoutLogin: true)
+    }
+
+    private func connect(keepsRetryingWithoutLogin: Bool) {
         dependencies.setUsageEnabled(true)
         clearTransientState()
         clearOAuthBackoffState()
@@ -141,7 +163,7 @@ final class ClaudeUsageService {
             guard externalStopGeneration == stop else { return }
             guard let resolution else {
                 presentReconnectRequired(message: String(localized: "Claude authentication needs attention."))
-                if currentUsage != nil {
+                if currentUsage != nil || keepsRetryingWithoutLogin {
                     scheduleSelfHealRetry()
                 } else {
                     dependencies.setUsageEnabled(false)
@@ -275,7 +297,10 @@ final class ClaudeUsageService {
     }
 
     private func recoverAccessTokenFromCredentials() async -> ClaudeUsageAccessTokenResolution? {
-        guard let silentCredentials = await dependencies.getOAuthCredentials(false) else {
+        let login = loginGeneration
+        // A read begun before a reload may return the old login; caching it would undo the reload.
+        guard let silentCredentials = await dependencies.getOAuthCredentials(false),
+              loginGeneration == login else {
             return nil
         }
         let recoveredToken = silentCredentials.accessToken
@@ -461,7 +486,10 @@ final class ClaudeUsageService {
 
         defer { if userInitiated { isLoading = false } }
 
-        guard let userAgent = await resolveUserAgent() else {
+        let login = loginGeneration
+        let userAgentLookup = await resolveUserAgent()
+        guard loginGeneration == login else { return }
+        guard let userAgent = userAgentLookup else {
             presentReconnectRequired(message: String(localized: "Install Claude Code CLI to continue"))
             haltPolling()
             return
@@ -475,6 +503,7 @@ final class ClaudeUsageService {
                 allowPreflightRefreshRecovery: allowPreflightRefreshRecovery,
                 cachedCredentials: cachedCredentials
             )
+            guard loginGeneration == login else { return }
             switch preflight {
             case let .proceed(token):
                 effectiveAccessToken = token
@@ -569,9 +598,11 @@ final class ClaudeUsageService {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        let login = loginGeneration
 
         do {
             let (data, response) = try await dependencies.fetchUsage(request)
+            guard loginGeneration == login else { return .handled }
 
             guard let httpResponse = response as? HTTPURLResponse else {
                 presentRetryableIssue(
@@ -586,18 +617,21 @@ final class ClaudeUsageService {
                 if httpResponse.statusCode == 429 {
                     consecutiveRateLimits += 1
 
-                    if consecutiveRateLimits >= 3,
-                       let freshToken = await dependencies.refreshAccessTokenSilently(),
-                       freshToken != accessToken {
-                        cachedToken = freshToken
-                        consecutiveRateLimits = 0
-                        logger.info("Token refreshed after persistent OAuth 429 responses")
-                        await performFetch(
-                            with: freshToken,
-                            userInitiated: userInitiated,
-                            consultCredentialMetadata: false
-                        )
-                        return .handled
+                    if consecutiveRateLimits >= 3 {
+                        let freshToken = await dependencies.refreshAccessTokenSilently()
+                        guard loginGeneration == login else { return .handled }
+                        if let freshToken, freshToken != accessToken {
+                            dependencies.cacheOAuthToken(freshToken)
+                            cachedToken = freshToken
+                            consecutiveRateLimits = 0
+                            logger.info("Token refreshed after persistent OAuth 429 responses")
+                            await performFetch(
+                                with: freshToken,
+                                userInitiated: userInitiated,
+                                consultCredentialMetadata: false
+                            )
+                            return .handled
+                        }
                     }
 
                     let exponentialDelay = pollInterval * pow(2.0, Double(consecutiveRateLimits))
@@ -619,6 +653,7 @@ final class ClaudeUsageService {
                             userInitiated: userInitiated,
                             context: .oauthBackoffEntry
                         )
+                        guard loginGeneration == login else { return .handled }
                         if case .success = fallbackResult {
                             logger.info(
                                 "OAuth 429 entered headers refresh mode: refresh every \(Int(Self.headersFallbackRefreshInterval))s, OAuth probe in \(Int(Self.headersFallbackOAuthProbeInterval))s"
@@ -684,6 +719,7 @@ final class ClaudeUsageService {
             return .success
 
         } catch {
+            guard loginGeneration == login else { return .handled }
             presentRetryableIssue(
                 noUsageMessage: String(localized: "Network error, retrying in \(Int(pollInterval))s"),
                 staleMessage: String(localized: "Stale data")
@@ -716,9 +752,11 @@ final class ClaudeUsageService {
             "messages": [["role": "user", "content": "x"]],
         ]
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        let login = loginGeneration
 
         do {
             let (_, response) = try await dependencies.fetchUsage(request)
+            guard loginGeneration == login else { return .handled }
 
             guard let httpResponse = response as? HTTPURLResponse else {
                 switch context {
@@ -787,6 +825,7 @@ final class ClaudeUsageService {
             }
 
         } catch {
+            guard loginGeneration == login else { return .handled }
             switch context {
             case .activeFallbackRefresh:
                 return handleActiveHeadersFallbackMiss(logMessage: "Headers fetch failed during active fallback refresh: \(error.localizedDescription)")
@@ -806,7 +845,10 @@ final class ClaudeUsageService {
     }
 
     private func refreshActiveHeadersFallback(with accessToken: String) async {
-        guard let userAgent = await resolveUserAgent() else {
+        let login = loginGeneration
+        let userAgentLookup = await resolveUserAgent()
+        guard loginGeneration == login else { return }
+        guard let userAgent = userAgentLookup else {
             presentReconnectRequired(message: String(localized: "Install Claude Code CLI to continue"))
             haltPolling()
             return
@@ -829,9 +871,13 @@ final class ClaudeUsageService {
         preferHeadersFallback = false
         oauthRecheckCounter = 0
         dependencies.clearCachedOAuthToken()
+        let login = loginGeneration
 
-        switch await resolveAuthFailureResolution(after401With: currentToken) {
+        let resolution = await resolveAuthFailureResolution(after401With: currentToken)
+        guard loginGeneration == login else { return }
+        switch resolution {
         case let .retry(freshToken):
+            dependencies.cacheOAuthToken(freshToken)
             cachedToken = freshToken
             consecutiveRateLimits = 0
             await performFetch(
@@ -857,9 +903,11 @@ final class ClaudeUsageService {
         allowPreflightRefreshRecovery: Bool,
         cachedCredentials: ClaudeOAuthCredentials?
     ) async -> PreflightResult {
+        let login = loginGeneration
         var credentials = cachedCredentials
         if credentials == nil {
             credentials = await dependencies.getOAuthCredentials(false)
+            guard loginGeneration == login else { return .handled }
         }
         guard let credentials else {
             return .proceed(accessToken)
@@ -895,19 +943,22 @@ final class ClaudeUsageService {
                 return .proceed(effectiveAccessToken)
             }
 
-            if allowPreflightRefreshRecovery,
-               let freshToken = await dependencies.refreshAccessTokenSilently(),
-               freshToken != effectiveAccessToken {
-                cachedToken = freshToken
-                consecutiveRateLimits = 0
-                logger.info("Token refreshed silently from local credential preflight")
-                await performFetch(
-                    with: freshToken,
-                    userInitiated: userInitiated,
-                    consultCredentialMetadata: false,
-                    allowPreflightRefreshRecovery: false
-                )
-                return .handled
+            if allowPreflightRefreshRecovery {
+                let freshToken = await dependencies.refreshAccessTokenSilently()
+                guard loginGeneration == login else { return .handled }
+                if let freshToken, freshToken != effectiveAccessToken {
+                    dependencies.cacheOAuthToken(freshToken)
+                    cachedToken = freshToken
+                    consecutiveRateLimits = 0
+                    logger.info("Token refreshed silently from local credential preflight")
+                    await performFetch(
+                        with: freshToken,
+                        userInitiated: userInitiated,
+                        consultCredentialMetadata: false,
+                        allowPreflightRefreshRecovery: false
+                    )
+                    return .handled
+                }
             }
 
             presentWaitForClaudeCode(message: Self.waitForClaudeCodeMessage)
@@ -929,7 +980,6 @@ final class ClaudeUsageService {
 
         let credentialToken = credentials.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
         if !credentialToken.isEmpty, credentialToken != currentToken {
-            dependencies.cacheOAuthToken(credentialToken)
             logger.info("Recovered newer Claude Code credentials after OAuth 401")
             return .retry(credentialToken)
         }
@@ -942,9 +992,12 @@ final class ClaudeUsageService {
         cachedToken = nil
         clearOAuthBackoffState()
         dependencies.clearCachedOAuthToken()
+        let login = loginGeneration
 
-        if let freshToken = await dependencies.refreshAccessTokenSilently(),
-           freshToken != currentToken {
+        let freshToken = await dependencies.refreshAccessTokenSilently()
+        guard loginGeneration == login else { return }
+        if let freshToken, freshToken != currentToken {
+            dependencies.cacheOAuthToken(freshToken)
             cachedToken = freshToken
             consecutiveRateLimits = 0
             await performFetch(
@@ -1059,6 +1112,19 @@ final class ClaudeUsageService {
         statusMessage = nil
         isUsageStale = false
         recoveryAction = .none
+    }
+
+    /// Another login's numbers must not stay on screen, or come back from saved state, while its own load.
+    private func clearUsage() {
+        currentUsage = nil
+        currentWeeklyUsage = nil
+        currentModelUsage = nil
+        currentModelUsageName = nil
+        currentExtraUsage = nil
+        isUsingExtraUsage = false
+        lastObservedExtraUsageCredits = nil
+        extraUsageResetMarker = nil
+        dependencies.saveExtraUsageObservation(nil)
     }
 
     private func reconcileExtraUsageState(
@@ -1235,8 +1301,11 @@ final class ClaudeUsageService {
     }
 
     private func handleRetryDuringOAuthBackoff(with accessToken: String, remaining: TimeInterval) async {
+        let login = loginGeneration
         if !didAttemptHeadersFallbackInOAuthBackoff {
-            guard let userAgent = await resolveUserAgent() else {
+            let userAgentLookup = await resolveUserAgent()
+            guard loginGeneration == login else { return }
+            guard let userAgent = userAgentLookup else {
                 presentReconnectRequired(message: String(localized: "Install Claude Code CLI to continue"))
                 haltPolling()
                 return
@@ -1252,6 +1321,7 @@ final class ClaudeUsageService {
             if case .success = fallbackResult {
                 return
             }
+            guard loginGeneration == login else { return }
         }
 
         presentOAuthBackoffState(remaining: remaining)

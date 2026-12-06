@@ -570,6 +570,8 @@ struct ExpandedPanelView: View {
                     ClaudeUsageServices.shared.connectAndStartPolling()
                 } : nil,
                 onRetry: state.provider == .claude && state.isProviderSpecific ? { claudeUsageService.retryNow() } : nil,
+                // Only the account on the bar: reloading every account would blank numbers nobody doubted.
+                onReload: state.provider == .claude && state.isProviderSpecific ? { claudeUsageService.reloadAccount() } : nil,
                 onOpenDetail: hasUsageDetailData ? {
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
                         isActivityCollapsed = false

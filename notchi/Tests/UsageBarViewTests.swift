@@ -196,6 +196,39 @@ final class UsageBarViewTests: XCTestCase {
         XCTAssertFalse(retried)
     }
 
+    private func reloadableView(recoveryAction: ClaudeUsageRecoveryAction, onReload: (() -> Void)? = {}) -> UsageBarView {
+        UsageBarView(
+            usage: QuotaPeriod(utilization: 42, resetDate: Date(timeIntervalSince1970: 4_102_444_800)),
+            isLoading: false,
+            error: nil,
+            statusMessage: nil,
+            isStale: false,
+            recoveryAction: recoveryAction,
+            isEnabled: true,
+            onReload: onReload
+        )
+    }
+
+    func testReloadIsAvailableWhileUsageLoadsFine() {
+        XCTAssertTrue(reloadableView(recoveryAction: .none).isReloadAvailable)
+    }
+
+    func testReloadIsUnavailableWhileARecoveryButtonShows() {
+        for action in [ClaudeUsageRecoveryAction.retry, .reconnect] {
+            XCTAssertFalse(reloadableView(recoveryAction: action).isReloadAvailable, "\(action)")
+        }
+    }
+
+    // That state already says what clears it; a reload would only repeat the message.
+    func testReloadIsUnavailableInTheWaitForClaudeCodeState() {
+        XCTAssertFalse(reloadableView(recoveryAction: .waitForClaudeCode).isReloadAvailable)
+    }
+
+    // e.g. the bar showing Codex or Devin usage.
+    func testReloadIsUnavailableWithoutAReloadAction() {
+        XCTAssertFalse(reloadableView(recoveryAction: .none, onReload: nil).isReloadAvailable)
+    }
+
     func testExtraUsageIndicatorOnlyShowsWhenActivelyUsingExtraUsage() {
         let view = UsageBarView(
             usage: QuotaPeriod(utilization: 100, resetDate: Date(timeIntervalSince1970: 4_102_444_800)),
