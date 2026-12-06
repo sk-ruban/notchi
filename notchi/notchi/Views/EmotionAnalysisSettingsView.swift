@@ -488,6 +488,8 @@ struct EmotionAnalysisSettingsView: View {
         customModelInput = ""
         resetTestState()
         resetCatalogState()
+        // Both providers can hold the same key, which leaves `apiKeyInput` unchanged and its onChange silent.
+        scheduleAutoTest()
     }
 
     private func selectModel(_ newModel: EmotionAnalysisModel) {

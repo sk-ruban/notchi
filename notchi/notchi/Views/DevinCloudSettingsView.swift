@@ -74,7 +74,8 @@ struct DevinCloudSettingsView: View {
 
     @ViewBuilder
     private var failureBadge: some View {
-        if connectState == .tokenRejected || (connectState == .idle && service.connection == .tokenRejected) {
+        // The saved token's rejection stops applying once the user starts typing a replacement.
+        if connectState == .tokenRejected || (connectState == .idle && service.connection == .tokenRejected && tokenInput.isEmpty) {
             SettingsStatusBadge(text: String(localized: "Token rejected"), color: TerminalColors.red)
         } else if connectState == .failed {
             SettingsStatusBadge(text: String(localized: "Couldn't connect"), color: TerminalColors.red)
@@ -157,7 +158,7 @@ struct DevinCloudSettingsView: View {
         let token = tokenInput
         Task {
             do {
-                try await service.connect(token: token)
+                try await service.connect(token: token, isStillWanted: { tokenInput == token })
                 tokenInput = ""
                 connectState = .idle
             } catch {

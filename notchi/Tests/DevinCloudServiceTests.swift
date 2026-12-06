@@ -222,6 +222,34 @@ final class DevinCloudServiceTests: XCTestCase {
         XCTAssertEqual(savedTokens, expectedSavedTokens)
     }
 
+    func testConnectWithATokenReplacedWhileDevinCheckedItSavesNothing() async {
+        let expectedSavedTokens: [String?] = []
+        let service = makeService(identityStatus: 200)
+
+        try? await service.connect(token: "cog_old", isStillWanted: { false })
+
+        XCTAssertEqual(savedTokens, expectedSavedTokens)
+    }
+
+    func testConnectWithATokenReplacedWhileDevinCheckedItLeavesTheServiceDisconnected() async {
+        let service = makeService(identityStatus: 200)
+
+        try? await service.connect(token: "cog_old", isStillWanted: { false })
+
+        XCTAssertEqual(service.connection, .disconnected)
+    }
+
+    func testConnectWithATokenReplacedWhileDevinCheckedItThrowsTokenReplaced() async {
+        let service = makeService(identityStatus: 200)
+
+        do {
+            try await service.connect(token: "cog_old", isStillWanted: { false })
+            XCTFail("A replaced token should throw")
+        } catch {
+            XCTAssertEqual(error as? DevinCloudService.ConnectError, .tokenReplaced)
+        }
+    }
+
     func testConnectWithATokenDevinRejectsThrowsTokenRejected() async {
         let service = makeService(identityStatus: 401)
 
