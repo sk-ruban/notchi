@@ -50,7 +50,7 @@ jobs:
         run: ./scripts/test.sh all
 
       - name: Upload test result bundle
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: TestResults
