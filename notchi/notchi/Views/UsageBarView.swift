@@ -258,6 +258,12 @@ struct UsageBarView: View {
         .onHover { hovering in
             withAnimation(.easeInOut(duration: Self.reloadButtonFadeDuration)) { isHovering = hovering }
         }
+        // The button only appears on hover, so keyboard and VoiceOver users reach reload from here.
+        .accessibilityActions {
+            if isReloadAvailable {
+                Button(String(localized: "Reload usage")) { onReload?() }
+            }
+        }
     }
 
     private var recoveryButton: some View {
