@@ -419,4 +419,7 @@ extension KeychainManager {
 private final class CLIReadRecorder {
     var didStartOldRead = false
     var readsAfterBackoff = 0
+
+    // The isolated-deinit back-deploy shim aborts on macOS 15; this deinit only releases stored properties.
+    nonisolated deinit {}
 }
