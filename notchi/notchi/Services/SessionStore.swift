@@ -104,7 +104,11 @@ final class SessionStore {
 
     /// The sessions that get a sprite on the island: the selected one, those waiting on the user, the busy ones, then the most recent.
     var islandSessions: [SessionData] {
-        Self.islandSessions(from: fullSpriteSessions, selected: selectedSessionKey)
+        Self.islandSessions(
+            from: fullSpriteSessions,
+            selected: selectedSessionKey,
+            delegatesBySession: t3DelegatesByParentSession
+        )
     }
 
     /// How many sessions the island leaves out, for its "+N" marker.
@@ -115,12 +119,21 @@ final class SessionStore {
     static func islandSessions(
         from sessions: [SessionData],
         selected: ProviderSessionKey? = nil,
+        delegatesBySession: [String: [SessionData]] = [:],
         limit: Int = islandSessionLimit
     ) -> [SessionData] {
-        func relevanceRank(_ session: SessionData) -> Int {
+        func ownRank(_ session: SessionData) -> Int {
             if session.sessionKey == selected { return 0 }
             if session.task == .waiting { return 1 }
             return session.isProcessing ? 2 : 3
+        }
+        // A chat's delegates are minis beside its sprite, so the chat is as relevant as the most relevant of them.
+        let ranks = Dictionary(uniqueKeysWithValues: sessions.map { session in
+            let group = [session] + (delegatesBySession[session.id] ?? [])
+            return (session.id, group.map(ownRank).min() ?? ownRank(session))
+        })
+        func relevanceRank(_ session: SessionData) -> Int {
+            ranks[session.id] ?? ownRank(session)
         }
         let byRelevance = sessions.sorted { lhs, rhs in
             let lhsRank = relevanceRank(lhs)

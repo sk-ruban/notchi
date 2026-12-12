@@ -202,8 +202,9 @@ if t3_thread_id:
     output['t3_thread_id'] = t3_thread_id
 
 T3_DELEGATE_TOOL = 'mcp__t3-code__delegate_task'
-# How deep the result is searched; an MCP result nests its JSON a level or two down.
-T3_DELEGATE_RESULT_DEPTH = 4
+# How deep the result is searched. The deepest shape seen in the wild is a dict holding a list of text
+# blocks whose text is the JSON, five levels down.
+T3_DELEGATE_RESULT_DEPTH = 6
 
 def t3_delegated_thread_id(response, depth=T3_DELEGATE_RESULT_DEPTH):
     # The shape of an MCP tool's result isn't documented: the JSON has been seen as text, and may
