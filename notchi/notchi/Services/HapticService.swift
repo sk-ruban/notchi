@@ -7,9 +7,19 @@ final class HapticService {
 
     private static let hoverCooldown: TimeInterval = 0.12
 
+    private let isEnabled: () -> Bool
+    private let performPattern: (NSHapticFeedbackManager.FeedbackPattern) -> Void
     private var lastHoverClickAt: Date?
 
-    private init() {}
+    init(
+        isEnabled: @escaping () -> Bool = { AppSettings.isHapticFeedbackEnabled },
+        performPattern: @escaping (NSHapticFeedbackManager.FeedbackPattern) -> Void = { pattern in
+            NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
+        }
+    ) {
+        self.isEnabled = isEnabled
+        self.performPattern = performPattern
+    }
 
     func playHoverClick() {
         let now = Date()
@@ -20,18 +30,32 @@ final class HapticService {
 
         lastHoverClickAt = now
         // Alignment feedback reads like a light trackpad click on supported Macs.
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        perform(.alignment)
     }
 
     func playToggle() {
-        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        perform(.levelChange)
     }
 
     func playSessionSelection() {
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        perform(.alignment)
     }
 
     func playNavigationTap() {
-        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        perform(.alignment)
+    }
+
+    func playButtonPress() {
+        perform(.generic)
+    }
+
+    func playChartSelection() {
+        perform(.alignment)
+    }
+
+    // Every haptic goes through here, so the setting turns all of them off.
+    private func perform(_ pattern: NSHapticFeedbackManager.FeedbackPattern) {
+        guard isEnabled() else { return }
+        performPattern(pattern)
     }
 }

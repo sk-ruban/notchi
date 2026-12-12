@@ -18,6 +18,7 @@ struct AppSettings {
     private static let customNotificationSoundsKey = "customNotificationSounds"
     static let isMutedKey = "isMuted"
     static let quietWhenTerminalFocusedKey = "quietWhenTerminalFocused"
+    static let isHapticFeedbackEnabledKey = "isHapticFeedbackEnabled"
     private static let previousSoundKey = "previousNotificationSound"
     private static let previousSoundSelectionKey = "previousNotificationSoundSelection"
     private static let isUsageEnabledKey = "isUsageEnabled"
@@ -114,6 +115,7 @@ struct AppSettings {
             showGrassIslandKey: true,
             showGitBranchAndPullRequestKey: true,
             quietWhenTerminalFocusedKey: true,
+            isHapticFeedbackEnabledKey: true,
         ])
     }
 
@@ -122,6 +124,11 @@ struct AppSettings {
     static var quietWhenTerminalFocused: Bool {
         get { UserDefaults.standard.bool(forKey: quietWhenTerminalFocusedKey) }
         set { UserDefaults.standard.set(newValue, forKey: quietWhenTerminalFocusedKey) }
+    }
+
+    static var isHapticFeedbackEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: isHapticFeedbackEnabledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: isHapticFeedbackEnabledKey) }
     }
 
     static func sleepRetirement(fromRaw raw: String?) -> SleepRetirement {
