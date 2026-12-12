@@ -12,6 +12,12 @@ private enum T3Fixture {
     static let delegationB = T3Delegation(parentThreadId: parentThreadId, parentName: parentName, title: delegateTitleB)
     static let delegations = [delegateThreadA: delegationA, delegateThreadB: delegationB]
     static let waitingParentId = "t3-waiting-parent:\(parentThreadId)"
+    static let stopNoteAlone = "Note: Stop on this thread also stopped these delegated tasks before they finished. "
+        + "They will not report back on their own, so check them with task_status and start again what you still need:\n"
+        + "- Notchi mini sprite test E (task node:delegated-task:1)"
+    static let promptAfterStopNote = "sorry open the subagents again"
+    static let stopNotePrompt = stopNoteAlone + "\n\nUser message:\n" + promptAfterStopNote
+    static let promptMentioningUserMessage = "why does the log say\n\nUser message:\nhello"
 }
 
 @MainActor
@@ -311,6 +317,32 @@ final class T3DelegationTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(100))
 
         XCTAssertEqual(lookups.threadIds, [T3Fixture.delegateThreadA])
+    }
+
+    // MARK: - Stop note
+
+    func testPromptAfterAStopNoteIsRecordedWithoutTheNote() {
+        let session = makeSession("stopped", threadId: T3Fixture.parentThreadId)
+
+        session.recordUserPrompt(T3Fixture.stopNotePrompt)
+
+        XCTAssertEqual(session.lastUserPrompt, T3Fixture.promptAfterStopNote)
+    }
+
+    func testPromptThatOnlyMentionsAUserMessageIsRecordedWhole() {
+        let session = makeSession("plain", threadId: T3Fixture.parentThreadId)
+
+        session.recordUserPrompt(T3Fixture.promptMentioningUserMessage)
+
+        XCTAssertEqual(session.lastUserPrompt, T3Fixture.promptMentioningUserMessage)
+    }
+
+    func testStopNoteWithoutAUserMessageIsRecordedWhole() {
+        let session = makeSession("note-only", threadId: T3Fixture.parentThreadId)
+
+        session.recordUserPrompt(T3Fixture.stopNoteAlone)
+
+        XCTAssertEqual(session.lastUserPrompt, T3Fixture.stopNoteAlone)
     }
 
     // MARK: - Database reader
