@@ -415,7 +415,8 @@ struct UsageDetailView: View {
 
     /// Sits on the header line, so switching accounts never changes the page's height.
     private var claudeAccountPicker: some View {
-        HStack(spacing: 6) {
+        // The name and the All chip use different font sizes, so centring them leaves their bottoms uneven.
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             // The highlighted All chip already says it, so no label then.
             if !isShowingAllClaudeAccounts, let selected = selectedClaudeAccount {
                 Text(selected.name)
