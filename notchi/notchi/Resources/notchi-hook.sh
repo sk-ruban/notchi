@@ -195,6 +195,47 @@ if hook_event == 'PostToolUse' and tool in SUBAGENT_SPAWN_TOOLS:
     if spawned_agent_id:
         output['spawned_agent_id'] = spawned_agent_id
 
+# T3 Code runs each delegate as an agent session of its own; the thread id is all that ties it to
+# the chat that started it.
+t3_thread_id = text_or_none(os.environ.get('T3CODE_THREAD_ID'))
+if t3_thread_id:
+    output['t3_thread_id'] = t3_thread_id
+
+T3_DELEGATE_TOOL = 'mcp__t3-code__delegate_task'
+# How deep the result is searched; an MCP result nests its JSON a level or two down.
+T3_DELEGATE_RESULT_DEPTH = 4
+
+def t3_delegated_thread_id(response, depth=T3_DELEGATE_RESULT_DEPTH):
+    # The shape of an MCP tool's result isn't documented: the JSON has been seen as text, and may
+    # come as a dict or as a list of text blocks.
+    if depth == 0:
+        return None
+    if isinstance(response, str):
+        try:
+            return t3_delegated_thread_id(json.loads(response), depth - 1)
+        except ValueError:
+            return None
+    if isinstance(response, list):
+        for item in response:
+            found = t3_delegated_thread_id(item, depth - 1)
+            if found:
+                return found
+        return None
+    if isinstance(response, dict):
+        found = text_or_none(response.get('childThreadId'))
+        if found:
+            return found
+        for key in ('structuredContent', 'content', 'text'):
+            found = t3_delegated_thread_id(response.get(key), depth - 1)
+            if found:
+                return found
+    return None
+
+if hook_event == 'PostToolUse' and tool == T3_DELEGATE_TOOL:
+    delegated_thread_id = t3_delegated_thread_id(input_data.get('tool_response'))
+    if delegated_thread_id:
+        output['t3_delegated_thread_id'] = delegated_thread_id
+
 # Stop lists the subagents still running, so notchi can drop any whose SubagentStop it missed.
 background_tasks = input_data.get('background_tasks')
 if hook_event == 'Stop' and isinstance(background_tasks, list):

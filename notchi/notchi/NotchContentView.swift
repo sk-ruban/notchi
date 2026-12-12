@@ -457,6 +457,7 @@ struct NotchContentView: View {
                 if shouldRenderGrassIsland {
                     GrassIslandView(
                         sessions: sessionStore.islandSessions,
+                        delegatesBySession: sessionStore.t3DelegatesByParentSession,
                         selectedSessionId: sessionStore.selectedSessionId,
                         hoveredSessionId: hoveredSessionId,
                         handoffSessionId: spriteHandoff?.sessionId,
