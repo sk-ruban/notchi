@@ -58,11 +58,13 @@ extension NotchContentView {
         devinWeeklyUsage: QuotaPeriod? = nil,
         devinHasNoQuota: Bool = false,
         claudeIsUsingExtraUsage: Bool = false,
-        claudeExtraUsage: ExtraUsage? = nil
+        claudeExtraUsage: ExtraUsage? = nil,
+        claudeExtraUsageIsHeldOver: Bool = false
     ) -> CollapsedRingContent? {
         guard isUsageEnabled else { return nil }
         // The session ring is pinned at 100% while on extra usage, so the extra usage budget is the reading that still moves.
-        if provider == .claude, claudeIsUsingExtraUsage,
+        // Headers refreshes carry no extra usage amounts, so a held-over budget would read as fresh while spend continues.
+        if provider == .claude, claudeIsUsingExtraUsage, !claudeExtraUsageIsHeldOver,
            let extraUsageDisplay = UsageMetrics.extraUsageDisplay(claudeExtraUsage) {
             return .percentage(extraUsageDisplay.percentUsed)
         }

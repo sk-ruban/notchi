@@ -276,6 +276,23 @@ final class NotchContentViewTests: XCTestCase {
         )
     }
 
+    func testCollapsedRingContentShowsSessionPercentWhenExtraUsageAmountsAreHeldOver() {
+        XCTAssertEqual(
+            NotchContentView.collapsedRingContent(
+                isUsageEnabled: true,
+                provider: .claude,
+                claudeUsage: RingExtraUsageFixture.maxedSession,
+                codexSessionUsage: nil,
+                codexWeeklyUsage: nil,
+                codexHasUnlimitedCredits: false,
+                claudeIsUsingExtraUsage: true,
+                claudeExtraUsage: RingExtraUsageFixture.extraUsage,
+                claudeExtraUsageIsHeldOver: true
+            ),
+            .percentage(RingExtraUsageFixture.maxedSessionPercent)
+        )
+    }
+
     func testCollapsedRingContentIgnoresClaudeExtraUsageForCodexRing() {
         XCTAssertEqual(
             NotchContentView.collapsedRingContent(
