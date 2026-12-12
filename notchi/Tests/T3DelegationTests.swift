@@ -166,6 +166,53 @@ final class T3DelegationTests: XCTestCase {
         XCTAssertEqual(SessionStore.shared.islandSessions.map(\.id), ["claude:parent"])
     }
 
+    func testChatWithADelegateWaitingOnTheUserOutranksBusyChatsForAnIslandSprite() {
+        let busy = (0..<SessionStore.islandSessionLimit).map { index in
+            let session = makeSession("busy-\(index)", threadId: nil)
+            session.updateProcessingState(isProcessing: true)
+            return session
+        }
+        let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
+        let delegate = makeSession("delegate", threadId: T3Fixture.delegateThreadA)
+        delegate.updateTask(.waiting)
+
+        let island = SessionStore.islandSessions(
+            from: busy + [parent],
+            delegatesBySession: [parent.id: [delegate]]
+        )
+
+        XCTAssertEqual(island.first?.id, "claude:parent")
+    }
+
+    func testChatWithTheSelectedDelegateOutranksBusyChatsForAnIslandSprite() {
+        let busy = (0..<SessionStore.islandSessionLimit).map { index in
+            let session = makeSession("busy-\(index)", threadId: nil)
+            session.updateProcessingState(isProcessing: true)
+            return session
+        }
+        let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
+        let delegate = makeSession("delegate", threadId: T3Fixture.delegateThreadA)
+
+        let island = SessionStore.islandSessions(
+            from: busy + [parent],
+            selected: delegate.sessionKey,
+            delegatesBySession: [parent.id: [delegate]]
+        )
+
+        XCTAssertEqual(island.first?.id, "claude:parent")
+    }
+
+    func testMinisIncludeADelegatesOwnRunningSubagents() {
+        let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
+        parent.startSubagent(id: "parent-subagent", type: "Explore")
+        let delegate = makeSession("delegate", threadId: T3Fixture.delegateThreadA)
+        delegate.startSubagent(id: "delegate-subagent", type: "Explore")
+
+        let minis = IslandMini.minis(of: parent, delegates: [delegate])
+
+        XCTAssertEqual(minis.map(\.id), ["parent-subagent", "claude:delegate", "delegate-subagent"])
+    }
+
     func testDelegateShownAsAMiniIsNotCountedAsHiddenFromTheIsland() {
         _ = SessionStore.shared.process(makeDelegateCall(fromSession: "parent", title: T3Fixture.delegateTitleA))
         _ = SessionStore.shared.process(makeEvent(

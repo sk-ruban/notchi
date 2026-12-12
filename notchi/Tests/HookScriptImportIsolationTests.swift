@@ -386,6 +386,17 @@ final class HookScriptImportIsolationTests: XCTestCase {
         XCTAssertEqual(envelope.t3DelegatedThreadId, Self.t3DelegateThreadId)
     }
 
+    func testClaudeHookForwardsTheDelegateThreadFromAContentWrappedTextBlockResult() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-delegate-wrapped",
+            toolResponse: #"{"content":[{"type":"text","text":"{\"childThreadId\":\"\#(Self.t3DelegateThreadId)\"}"}]}"#
+        )
+
+        XCTAssertEqual(envelope.t3DelegatedThreadId, Self.t3DelegateThreadId)
+    }
+
     func testClaudeHookForwardsNoDelegateThreadForAResultThatIsNotJSON() async throws {
         try skipUnlessStdlibPythonRuns()
 

@@ -382,14 +382,20 @@ struct IslandMini: Identifiable {
     let id: String
     let state: NotchiState
 
+    /// A delegate has no full-size sprite of its own, so its subagents stand beside the chat too.
     static func minis(of session: SessionData, delegates: [SessionData]) -> [IslandMini] {
-        let subagents = session.activeSubagents.map { subagent in
+        subagentMinis(of: session) + delegates.flatMap { delegate in
+            [IslandMini(id: delegate.id, state: delegate.state)] + subagentMinis(of: delegate)
+        }
+    }
+
+    private static func subagentMinis(of session: SessionData) -> [IslandMini] {
+        session.activeSubagents.map { subagent in
             IslandMini(
                 id: subagent.id,
                 state: NotchiState(task: subagent.task, spriteFamily: session.provider.spriteFamily)
             )
         }
-        return subagents + delegates.map { IslandMini(id: $0.id, state: $0.state) }
     }
 }
 
