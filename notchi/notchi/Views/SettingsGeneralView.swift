@@ -9,6 +9,7 @@ struct SettingsGeneralView: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @AppStorage(AppSettings.expandOnHoverKey) private var expandOnHover = false
     @AppStorage(AppSettings.quietWhenTerminalFocusedKey) private var quietWhenTerminalFocused = true
+    @AppStorage(AppSettings.isHapticFeedbackEnabledKey) private var isHapticFeedbackEnabled = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
@@ -38,6 +39,13 @@ struct SettingsGeneralView: View {
             Button(action: { expandOnHover.toggle() }) {
                 SettingsRowView(icon: "cursorarrow.motionlines", title: "Expand on Hover") {
                     ToggleSwitch(isOn: expandOnHover)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button(action: { isHapticFeedbackEnabled.toggle() }) {
+                SettingsRowView(icon: "hand.tap", title: "Haptic Feedback") {
+                    ToggleSwitch(isOn: isHapticFeedbackEnabled)
                 }
             }
             .buttonStyle(.plain)

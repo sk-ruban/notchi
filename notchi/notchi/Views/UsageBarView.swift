@@ -318,7 +318,7 @@ private struct RecoveryButtonStyle: ButtonStyle {
             .animation(.spring(response: 0.28, dampingFraction: 0.45), value: configuration.isPressed)
             .onChange(of: configuration.isPressed) { _, pressed in
                 if pressed {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                    HapticService.shared.playButtonPress()
                 }
             }
     }
