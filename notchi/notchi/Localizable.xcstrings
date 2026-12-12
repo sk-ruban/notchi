@@ -1401,6 +1401,41 @@
         }
       }
     },
+    "Quiet When Terminal Is Focused" : {
+      "comment" : "Setting: stay silent when a session finishes replying while a terminal app is in front.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターミナル前面時は消音"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "터미널이 앞에 있을 때 무음"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tắt tiếng khi terminal đang mở phía trước"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "终端在前台时静音"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終端機在前景時靜音"
+          }
+        }
+      }
+    },
     "Reading %@" : {
       "comment" : "Tool activity; the argument is a file path.",
       "localizations" : {
