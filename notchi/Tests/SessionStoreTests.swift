@@ -1101,6 +1101,8 @@ final class SessionStoreTests: XCTestCase {
         XCTAssertTrue(SessionData.isHarnessInjectedPrompt("<task-notification>\nstuff"))
         XCTAssertTrue(SessionData.isHarnessInjectedPrompt("  <system-reminder>\nstuff"))
         XCTAssertTrue(SessionData.isHarnessInjectedPrompt("<agent-message from=\"a8e08302535266089\">\nstuff"))
+        XCTAssertTrue(SessionData.isHarnessInjectedPrompt("Delegated task node:delegated-task:1 (Review A) in child thread thread:1 [completed]:\ndone"))
+        XCTAssertFalse(SessionData.isHarnessInjectedPrompt("Delegated task results look wrong, check them"))
         XCTAssertFalse(SessionData.isHarnessInjectedPrompt("tell me about <task-notification> blocks"))
         XCTAssertFalse(SessionData.isHarnessInjectedPrompt("why does it say <agent-message from=\"x\"> here?"))
         XCTAssertFalse(SessionData.isHarnessInjectedPrompt(nil))

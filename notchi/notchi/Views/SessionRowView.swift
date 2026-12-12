@@ -5,15 +5,26 @@ struct SessionRowView: View {
     let title: String
     let isSelected: Bool
     let isHovered: Bool
+    /// A T3 Code delegate, listed under the chat that started it.
+    var isDelegate = false
     let onTap: () -> Void
     let onHover: (Bool) -> Void
     let onDelete: () -> Void
 
     @State private var isTrashHovered = false
 
+    private static let delegateIndent: CGFloat = 12
+
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 10) {
+                if isDelegate {
+                    Text(verbatim: "└")
+                        .panelFont(size: 11)
+                        .foregroundColor(TerminalColors.dimmedText)
+                        .accessibilityHidden(true)
+                }
+
                 stateIndicator
                     .frame(width: 5, height: 5)
 
@@ -56,6 +67,7 @@ struct SessionRowView: View {
                 .onHover { isTrashHovered = $0 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, isDelegate ? Self.delegateIndent : 0)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .contentShape(Rectangle())

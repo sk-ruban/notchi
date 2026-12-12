@@ -79,6 +79,8 @@ struct AgentHookEnvelope: Decodable, Sendable {
     let agentType: String?
     let spawnedAgentId: String?
     let runningSubagents: [RunningSubagent]?
+    let t3ThreadId: String?
+    let t3DelegatedThreadId: String?
 
     enum CodingKeys: String, CodingKey {
         case provider
@@ -102,6 +104,8 @@ struct AgentHookEnvelope: Decodable, Sendable {
         case agentType = "agent_type"
         case spawnedAgentId = "spawned_agent_id"
         case runningSubagents = "running_subagents"
+        case t3ThreadId = "t3_thread_id"
+        case t3DelegatedThreadId = "t3_delegated_thread_id"
     }
 
     nonisolated init(from decoder: Decoder) throws {
@@ -131,6 +135,8 @@ struct AgentHookEnvelope: Decodable, Sendable {
         agentType = try container.decodeIfPresent(String.self, forKey: .agentType)
         spawnedAgentId = try container.decodeIfPresent(String.self, forKey: .spawnedAgentId)
         runningSubagents = try container.decodeIfPresent([RunningSubagent].self, forKey: .runningSubagents)
+        t3ThreadId = try container.decodeIfPresent(String.self, forKey: .t3ThreadId)
+        t3DelegatedThreadId = try container.decodeIfPresent(String.self, forKey: .t3DelegatedThreadId)
     }
 }
 
@@ -178,6 +184,10 @@ struct HookEvent: Sendable {
     let spawnedAgentId: String?
     /// Subagents still running when the parent stopped; nil when the provider doesn't report them.
     let runningSubagents: [RunningSubagent]?
+    /// The T3 Code thread the session runs in; nil outside T3 Code.
+    let t3ThreadId: String?
+    /// The thread of the delegate a parent's T3 Code delegate call started, read from that call's result.
+    let t3DelegatedThreadId: String?
     /// Set when the session runs on Devin's servers and notchi follows it through Devin's API.
     let devinCloudSession: DevinCloudSessionInfo?
 
@@ -217,6 +227,8 @@ struct HookEvent: Sendable {
         agentType: String? = nil,
         spawnedAgentId: String? = nil,
         runningSubagents: [RunningSubagent]? = nil,
+        t3ThreadId: String? = nil,
+        t3DelegatedThreadId: String? = nil,
         devinCloudSession: DevinCloudSessionInfo? = nil
     ) {
         self.provider = provider
@@ -246,6 +258,8 @@ struct HookEvent: Sendable {
         self.agentType = agentType
         self.spawnedAgentId = spawnedAgentId
         self.runningSubagents = runningSubagents
+        self.t3ThreadId = t3ThreadId
+        self.t3DelegatedThreadId = t3DelegatedThreadId
         self.devinCloudSession = devinCloudSession
     }
 }

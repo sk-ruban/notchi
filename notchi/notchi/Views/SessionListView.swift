@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SessionListView: View {
-    let sessions: [SessionData]
+    let entries: [SessionListEntry]
     let titleForSession: (SessionData) -> String
     let selectedSessionId: String?
     @Binding var hoveredSessionId: String?
@@ -19,24 +19,31 @@ struct SessionListView: View {
 
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(sessions) { session in
-                        SessionRowView(
-                            session: session,
-                            title: titleForSession(session),
-                            isSelected: session.id == selectedSessionId,
-                            isHovered: session.id == hoveredSessionId,
-                            onTap: { onSelectSession(session.id) },
-                            onHover: { updateHover($0, sessionId: session.id) },
-                            onDelete: { onDeleteSession(session.id) }
-                        )
-
-                        ForEach(session.activeSubagents) { subagent in
-                            SubagentRowView(
-                                subagent: subagent,
-                                accentColor: session.provider.accentColor,
-                                onTap: { onSelectSubagent(session.id, subagent.id) },
-                                onHover: { updateHover($0, sessionId: session.id) }
+                    ForEach(entries) { entry in
+                        switch entry {
+                        case .session(let session, let isDelegate):
+                            SessionRowView(
+                                session: session,
+                                title: titleForSession(session),
+                                isSelected: session.id == selectedSessionId,
+                                isHovered: session.id == hoveredSessionId,
+                                isDelegate: isDelegate,
+                                onTap: { onSelectSession(session.id) },
+                                onHover: { updateHover($0, sessionId: session.id) },
+                                onDelete: { onDeleteSession(session.id) }
                             )
+
+                            ForEach(session.activeSubagents) { subagent in
+                                SubagentRowView(
+                                    subagent: subagent,
+                                    accentColor: session.provider.accentColor,
+                                    onTap: { onSelectSubagent(session.id, subagent.id) },
+                                    onHover: { updateHover($0, sessionId: session.id) }
+                                )
+                            }
+
+                        case .waitingParent(_, let name):
+                            WaitingParentRowView(name: name)
                         }
                     }
                 }

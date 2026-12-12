@@ -8836,6 +8836,41 @@
         }
       }
     },
+    "Waiting on subagents" : {
+      "comment" : "Shown under a chat's name in the session list while it is stopped waiting for the subagents it started in T3 Code.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サブエージェントを待機中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "하위 에이전트 대기 중"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chờ tác nhân phụ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待子代理"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在等待子代理"
+          }
+        }
+      }
+    },
     "Water" : {
       "localizations" : {
         "en" : {

@@ -116,6 +116,8 @@ final class AgentProviderAdapterTests: XCTestCase {
             "agent_type": "Explore",
             "spawned_agent_id": "agent-3",
             "running_subagents": [["id": "agent-2", "agent_type": "Explore", "description": "Count md files"]],
+            "t3_thread_id": "thread-1",
+            "t3_delegated_thread_id": "thread:delegated-task:2",
         ])
         let envelope = try JSONDecoder().decode(AgentHookEnvelope.self, from: data)
 
@@ -126,6 +128,8 @@ final class AgentProviderAdapterTests: XCTestCase {
         XCTAssertEqual(event?.agentType, "Explore")
         XCTAssertEqual(event?.spawnedAgentId, "agent-3")
         XCTAssertEqual(event?.runningSubagents, expectedRunning)
+        XCTAssertEqual(event?.t3ThreadId, "thread-1")
+        XCTAssertEqual(event?.t3DelegatedThreadId, "thread:delegated-task:2")
     }
 
     func testClaudeAdapterLeavesCodexStylePreambleIntact() throws {

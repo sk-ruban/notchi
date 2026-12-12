@@ -72,6 +72,8 @@ final class SessionData: Identifiable {
     private(set) var claudeConfigDir: String?
     /// The session's Claude config directory on disk; nil when unknown.
     private(set) var claudeConfigDirectory: URL?
+    /// The T3 Code thread the session runs in; nil outside T3 Code.
+    private(set) var t3ThreadId: String?
     private(set) var devinProcessId: Int?
     /// Set for a session on Devin's servers, which has no local process or folder.
     private(set) var devinCloudSession: DevinCloudSessionInfo?
@@ -306,6 +308,8 @@ final class SessionData: Identifiable {
         "<system-reminder>",
         "[SYSTEM NOTIFICATION",
         "<agent-message",
+        // T3 Code's wake-up when a delegate finishes.
+        "Delegated task node:",
     ]
 
     /// Claude's wake-up when background work, like a subagent, finishes.
@@ -382,6 +386,11 @@ final class SessionData: Identifiable {
 
     func updateGitBranch(_ branch: String?) {
         gitBranch = branch
+    }
+
+    func updateT3ThreadId(_ threadId: String?) {
+        guard let threadId, !threadId.isEmpty else { return }
+        t3ThreadId = threadId
     }
 
     func updateGitPullRequest(_ pullRequest: GitPullRequest?) {

@@ -143,6 +143,8 @@ struct GrassIslandView: View {
     @AppStorage(AppSettings.islandBackgroundKey) private var backgroundRaw = IslandBackground.grassland.rawValue
 
     let sessions: [SessionData]
+    /// T3 Code delegates by the session of the chat that started them, shown as minis beside it.
+    var delegatesBySession: [String: [SessionData]] = [:]
     var selectedSessionId: String?
     var hoveredSessionId: String?
     var handoffSessionId: String?
@@ -176,9 +178,10 @@ struct GrassIslandView: View {
                     }
 
                     // Above every full-size sprite, so a neighbor never hides a mini.
-                    let miniOffsets = miniOffsets(for: sorted, spriteSize: spriteSize)
-                    ForEach(Array(zip(sorted, miniOffsets)), id: \.0.id) { session, xOffsets in
-                        SubagentSprites(session: session, xOffsets: xOffsets, size: spriteSize * SubagentLayout.scale)
+                    let minis = sorted.map { IslandMini.minis(of: $0, delegates: delegatesBySession[$0.id] ?? []) }
+                    let miniOffsets = miniOffsets(for: sorted, miniCounts: minis.map(\.count), spriteSize: spriteSize)
+                    ForEach(Array(zip(sorted, zip(minis, miniOffsets))), id: \.0.id) { session, placed in
+                        MiniSprites(minis: placed.0, xOffsets: placed.1, size: spriteSize * SubagentLayout.scale)
                             .offset(
                                 x: SpriteLayout.xOffset(xPosition: session.spriteXPosition, totalWidth: geometry.size.width),
                                 y: session.spriteYOffset + SubagentLayout.forwardOffset
@@ -194,9 +197,9 @@ struct GrassIslandView: View {
         .allowsHitTesting(false)
     }
 
-    private func miniOffsets(for sessions: [SessionData], spriteSize: CGFloat) -> [[CGFloat]] {
+    private func miniOffsets(for sessions: [SessionData], miniCounts: [Int], spriteSize: CGFloat) -> [[CGFloat]] {
         SubagentLayout.xOffsets(
-            for: sessions.map { ($0.spriteXPosition, $0.subagents.count) },
+            for: zip(sessions, miniCounts).map { ($0.spriteXPosition, $1) },
             spriteSize: spriteSize,
             // The open panel's width, so minis don't change places while the panel animates open.
             islandWidth: NotchConstants.expandedPanelContentWidth * panelScale + NotchConstants.expandedPanelHorizontalPadding,
@@ -374,9 +377,25 @@ struct GrassSpriteMotion {
     }
 }
 
-/// A session's running subagents as minis, positioned relative to its sprite.
-private struct SubagentSprites: View {
-    let session: SessionData
+/// A mini beside a session's sprite: one of its subagents, or a T3 Code delegate it started.
+struct IslandMini: Identifiable {
+    let id: String
+    let state: NotchiState
+
+    static func minis(of session: SessionData, delegates: [SessionData]) -> [IslandMini] {
+        let subagents = session.activeSubagents.map { subagent in
+            IslandMini(
+                id: subagent.id,
+                state: NotchiState(task: subagent.task, spriteFamily: session.provider.spriteFamily)
+            )
+        }
+        return subagents + delegates.map { IslandMini(id: $0.id, state: $0.state) }
+    }
+}
+
+/// A session's minis, positioned relative to its sprite.
+private struct MiniSprites: View {
+    let minis: [IslandMini]
     let xOffsets: [CGFloat]
     let size: CGFloat
 
@@ -386,14 +405,13 @@ private struct SubagentSprites: View {
     private static let animation = Animation.spring(response: 0.4, dampingFraction: 0.75)
 
     var body: some View {
-        let subagents = session.activeSubagents
-        let hiddenCount = subagents.count - xOffsets.count
+        let hiddenCount = minis.count - xOffsets.count
 
         ZStack(alignment: .bottom) {
-            ForEach(Array(zip(subagents, xOffsets)), id: \.0.id) { subagent, xOffset in
+            ForEach(Array(zip(minis, xOffsets)), id: \.0.id) { mini, xOffset in
                 GrassSpriteView(
-                    state: NotchiState(task: subagent.task, spriteFamily: session.provider.spriteFamily),
-                    seed: subagent.id,
+                    state: mini.state,
+                    seed: mini.id,
                     size: size
                 )
                 .offset(x: xOffset)
@@ -408,7 +426,7 @@ private struct SubagentSprites: View {
                     .transition(.opacity)
             }
         }
-        .animation(Self.animation, value: subagents.map(\.id))
+        .animation(Self.animation, value: minis.map(\.id))
         .animation(Self.animation, value: xOffsets)
     }
 }

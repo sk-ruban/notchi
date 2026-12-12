@@ -331,6 +331,97 @@ final class HookScriptImportIsolationTests: XCTestCase {
         XCTAssertEqual(envelope.spawnedAgentId, "a925e7f0f08007ab6")
     }
 
+    private static let t3ThreadId = "f54ed277-26c9-4c11-a74e-1427f4f247f0"
+    private static let t3DelegateThreadId = "thread:delegated-task:command%3Amcp%3A868d6e81%3Adelegate-task%3A615870a1"
+
+    func testClaudeHookForwardsTheT3CodeThreadItRunsIn() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverClaudeStop(
+            sessionId: "claude-t3-thread",
+            extraEnvironment: ["T3CODE_THREAD_ID": Self.t3ThreadId]
+        )
+
+        XCTAssertEqual(envelope.t3ThreadId, Self.t3ThreadId)
+    }
+
+    func testClaudeHookForwardsNoT3CodeThreadOutsideT3Code() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverClaudeStop(sessionId: "claude-no-t3-thread", extraEnvironment: [:])
+
+        XCTAssertNil(envelope.t3ThreadId)
+    }
+
+    func testClaudeHookForwardsTheDelegateThreadFromAJSONTextResult() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-delegate-text",
+            toolResponse: #""{\"taskId\":\"node:1\",\"childThreadId\":\"\#(Self.t3DelegateThreadId)\",\"status\":\"running\"}""#
+        )
+
+        XCTAssertEqual(envelope.t3DelegatedThreadId, Self.t3DelegateThreadId)
+    }
+
+    func testClaudeHookForwardsTheDelegateThreadFromATextBlockResult() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-delegate-blocks",
+            toolResponse: #"[{"type":"text","text":"{\"childThreadId\":\"\#(Self.t3DelegateThreadId)\"}"}]"#
+        )
+
+        XCTAssertEqual(envelope.t3DelegatedThreadId, Self.t3DelegateThreadId)
+    }
+
+    func testClaudeHookForwardsTheDelegateThreadFromAStructuredResult() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-delegate-structured",
+            toolResponse: #"{"structuredContent":{"childThreadId":"\#(Self.t3DelegateThreadId)"}}"#
+        )
+
+        XCTAssertEqual(envelope.t3DelegatedThreadId, Self.t3DelegateThreadId)
+    }
+
+    func testClaudeHookForwardsNoDelegateThreadForAResultThatIsNotJSON() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-delegate-error",
+            toolResponse: #""Delegation failed: provider unavailable""#
+        )
+
+        XCTAssertNil(envelope.t3DelegatedThreadId)
+    }
+
+    func testClaudeHookForwardsNoDelegateThreadFromAnotherToolsResult() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-other-tool",
+            tool: "mcp__t3-code__task_status",
+            toolResponse: #"{"childThreadId":"\#(Self.t3DelegateThreadId)"}"#
+        )
+
+        XCTAssertNil(envelope.t3DelegatedThreadId)
+    }
+
+    private func deliverT3DelegateResult(
+        sessionId: String,
+        tool: String = "mcp__t3-code__delegate_task",
+        toolResponse: String
+    ) async throws -> AgentHookEnvelope {
+        try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: sessionId,
+            payload: #"{"hook_event_name":"PostToolUse","session_id":"\#(sessionId)","tool_name":"\#(tool)","tool_use_id":"t1","tool_input":{"title":"Review"},"tool_response":\#(toolResponse)}"#,
+            extraEnvironment: ["T3CODE_THREAD_ID": Self.t3ThreadId]
+        )
+    }
+
     func testClaudeHookForwardsOnlyTheSubagentsAmongTheStillRunningBackgroundTasks() async throws {
         try skipUnlessStdlibPythonRuns()
         let expectedRunning = [RunningSubagent(id: "adff7a3ac860c1eb8", agentType: "Explore", description: "Count md files")]

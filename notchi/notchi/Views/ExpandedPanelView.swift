@@ -431,7 +431,7 @@ struct ExpandedPanelView: View {
                     }
 
                     SessionListView(
-                        sessions: sessionStore.sortedSessions,
+                        entries: sessionStore.sessionListEntries,
                         titleForSession: { session in
                             sessionStore.displayTitle(for: session)
                         },
