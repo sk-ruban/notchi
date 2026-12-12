@@ -56,9 +56,16 @@ extension NotchContentView {
         codexHasUnlimitedCredits: Bool,
         devinDailyUsage: QuotaPeriod? = nil,
         devinWeeklyUsage: QuotaPeriod? = nil,
-        devinHasNoQuota: Bool = false
+        devinHasNoQuota: Bool = false,
+        claudeIsUsingExtraUsage: Bool = false,
+        claudeExtraUsage: ExtraUsage? = nil
     ) -> CollapsedRingContent? {
         guard isUsageEnabled else { return nil }
+        // The session ring is pinned at 100% while on extra usage, so the extra usage budget is the reading that still moves.
+        if provider == .claude, claudeIsUsingExtraUsage,
+           let extraUsageDisplay = UsageMetrics.extraUsageDisplay(claudeExtraUsage) {
+            return .percentage(extraUsageDisplay.percentUsed)
+        }
         if let percentage = collapsedRingPercentage(
             isUsageEnabled: isUsageEnabled,
             provider: provider,
