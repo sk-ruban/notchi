@@ -21,6 +21,9 @@ final class HapticService {
         self.performPattern = performPattern
     }
 
+    // The isolated-deinit back-deploy shim aborts on macOS 15; this deinit only releases stored properties.
+    nonisolated deinit {}
+
     func playHoverClick() {
         let now = Date()
         if let lastHoverClickAt,
