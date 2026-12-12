@@ -361,7 +361,9 @@ struct NotchContentView: View {
             codexHasUnlimitedCredits: codexUsageService.hasUnlimitedCredits,
             devinDailyUsage: devinUsageService.currentUsage,
             devinWeeklyUsage: devinUsageService.currentWeeklyUsage,
-            devinHasNoQuota: devinUsageService.hasNoQuota
+            devinHasNoQuota: devinUsageService.hasNoQuota,
+            claudeIsUsingExtraUsage: ringClaudeUsageService.isUsingExtraUsage,
+            claudeExtraUsage: ringClaudeUsageService.currentExtraUsage
         )
     }
 
