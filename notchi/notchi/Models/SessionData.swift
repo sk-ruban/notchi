@@ -329,6 +329,17 @@ final class SessionData: Identifiable {
         prompt.replacing(pastedContentTagPattern) { _ in " " }
     }
 
+    // After a Stop that also cancelled delegates, T3 Code puts a note about them ahead of the user's next message.
+    private nonisolated static let t3StopNotePrefix = "Note: Stop on this thread"
+    private nonisolated static let t3StopNoteUserMessageMarker = "\n\nUser message:\n"
+
+    /// The user's own message from a prompt T3 Code prefixed with its stop note; other prompts unchanged.
+    nonisolated static func strippingT3StopNote(_ prompt: String) -> String {
+        guard prompt.hasPrefix(t3StopNotePrefix),
+              let marker = prompt.range(of: t3StopNoteUserMessageMarker) else { return prompt }
+        return String(prompt[marker.upperBound...])
+    }
+
     func recordUserPrompt(
         _ prompt: String?,
         hasAttachments: Bool = false,
@@ -344,7 +355,9 @@ final class SessionData: Identifiable {
             }
             return
         }
-        let normalizedPrompt = provider == .claude ? prompt.map(Self.strippingPastedContentTags) : prompt
+        let normalizedPrompt = provider == .claude
+            ? prompt.map(Self.strippingT3StopNote).map(Self.strippingPastedContentTags)
+            : prompt
         if let trimmedPrompt = normalizedPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
            !trimmedPrompt.isEmpty {
             lastUserPrompt = String(trimmedPrompt.prefix(Self.storedPromptMaxLength))
