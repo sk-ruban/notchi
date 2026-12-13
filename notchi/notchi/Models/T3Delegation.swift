@@ -57,8 +57,25 @@ extension T3Delegation {
         if session.t3ThreadId?.hasPrefix(T3ThreadLineageReader.delegatedThreadPrefix) == true {
             return false
         }
-        let delegates = delegatesByParentSession(sessions: sessions, delegations: delegations)[session.id] ?? []
-        return !delegates.contains { $0.task == .working || $0.task == .compacting }
+        guard let chatThreadId = session.t3ThreadId else { return true }
+
+        // Follows the recorded links, not the sessions, so a dismissed delegate does not hide its own delegates.
+        func descendsFromChat(_ threadId: String) -> Bool {
+            var visitedThreadIds: Set<String> = []
+            var current = threadId
+            while let parentThreadId = delegations[current]?.parentThreadId {
+                if parentThreadId == chatThreadId { return true }
+                guard visitedThreadIds.insert(current).inserted else { return false }
+                current = parentThreadId
+            }
+            return false
+        }
+
+        return !sessions.contains { other in
+            // A delegate waiting on the user has not finished either.
+            let isUnfinished = other.task == .working || other.task == .compacting || other.task == .waiting
+            return isUnfinished && other.t3ThreadId.map(descendsFromChat) == true
+        }
     }
 }
 
