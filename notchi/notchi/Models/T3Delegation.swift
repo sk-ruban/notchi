@@ -45,6 +45,21 @@ extension T3Delegation {
         }
         return delegatesByParent
     }
+
+    /// Whether a turn ending in `session` hands the user a result: not a delegate reporting back to its
+    /// chat, and not a chat that stopped to wait for delegates still at work.
+    static func stopIsFinalResult(
+        of session: SessionData,
+        sessions: [SessionData],
+        delegations: [String: T3Delegation]
+    ) -> Bool {
+        // The thread id marks a delegate before its parent is known.
+        if session.t3ThreadId?.hasPrefix(T3ThreadLineageReader.delegatedThreadPrefix) == true {
+            return false
+        }
+        let delegates = delegatesByParentSession(sessions: sessions, delegations: delegations)[session.id] ?? []
+        return !delegates.contains { $0.task == .working || $0.task == .compacting }
+    }
 }
 
 /// A row of the session list: a session, or the stand-in for a chat that is waiting on its delegates.

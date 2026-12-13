@@ -228,7 +228,10 @@ final class NotchiStateMachine {
             }
 
         case .stop:
-            SoundService.shared.playNotificationSound(sessionKey: event.sessionKey, isInteractive: session.isInteractive)
+            // A T3 Code delegate's stop, or its chat stopping to wait for one, is not the reply the user is waiting on.
+            if sessionStore.stopIsFinalResult(of: session) {
+                SoundService.shared.playNotificationSound(sessionKey: event.sessionKey, isInteractive: session.isInteractive)
+            }
             stopFileWatcher(sessionKey: event.sessionKey)
             if let transcriptPath {
                 scheduleFileSync(sessionKey: event.sessionKey, transcriptPath: transcriptPath)
