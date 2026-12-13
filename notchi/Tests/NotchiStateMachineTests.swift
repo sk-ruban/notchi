@@ -394,6 +394,8 @@ final class NotchiStateMachineTests: XCTestCase {
         XCTAssertEqual(checks.withLock { $0 }, expectedChecks)
     }
 
+    // The resolver runs at utility priority and can stall for seconds on a busy CI runner.
+    private static let compactionRefreshTimeout: TimeInterval = 10
     private static let devinSubagentInput = ["description": AnyCodable("Count txt files"), "is_background": AnyCodable(true)]
 
     private func sendDevin(
@@ -1208,11 +1210,11 @@ final class NotchiStateMachineTests: XCTestCase {
         ))
 
         stateMachine.requestCodexCompactionSignalRefreshForTesting()
-        let firstCycleRan = await waitUntil(timeout: 1.0) { resolverCalls.withLock { $0 } == 1 }
+        let firstCycleRan = await waitUntil(timeout: Self.compactionRefreshTimeout) { resolverCalls.withLock { $0 } == 1 }
         XCTAssertTrue(firstCycleRan)
 
         stateMachine.requestCodexCompactionSignalRefreshForTesting()
-        let secondCycleRan = await waitUntil(timeout: 3.0) { resolverCalls.withLock { $0 } == 2 }
+        let secondCycleRan = await waitUntil(timeout: Self.compactionRefreshTimeout) { resolverCalls.withLock { $0 } == 2 }
 
         XCTAssertTrue(secondCycleRan)
         XCTAssertEqual(resolverCalls.withLock { $0 }, 2)
