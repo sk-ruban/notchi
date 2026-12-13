@@ -421,6 +421,45 @@ final class T3DelegationTests: XCTestCase {
         ))
     }
 
+    func testStopOfAChatWithADelegateWaitingOnTheUserIsNotAFinalResult() {
+        let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
+        let delegateA = makeSession("delegate-a", threadId: T3Fixture.delegateThreadA)
+        delegateA.updateTask(.waiting)
+
+        XCTAssertFalse(T3Delegation.stopIsFinalResult(
+            of: parent,
+            sessions: [parent, delegateA],
+            delegations: T3Fixture.delegations
+        ))
+    }
+
+    func testStopOfAChatWhoseDismissedDelegateHasADelegateStillWorkingIsNotAFinalResult() {
+        let nestedThreadId = "thread:delegated-task:nested"
+        let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
+        let nested = makeSession("nested", threadId: nestedThreadId)
+        nested.updateTask(.working)
+        var delegations = T3Fixture.delegations
+        delegations[nestedThreadId] = T3Delegation(
+            parentThreadId: T3Fixture.delegateThreadA,
+            parentName: T3Fixture.delegateTitleA,
+            title: nil
+        )
+
+        XCTAssertFalse(T3Delegation.stopIsFinalResult(of: parent, sessions: [parent, nested], delegations: delegations))
+    }
+
+    func testStopOfAChatBesideDelegatesNamingEachOtherAsParentIsAFinalResult() {
+        let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
+        let delegateA = makeSession("delegate-a", threadId: T3Fixture.delegateThreadA)
+        delegateA.updateTask(.working)
+        let delegations = [
+            T3Fixture.delegateThreadA: T3Delegation(parentThreadId: T3Fixture.delegateThreadB, parentName: "B", title: nil),
+            T3Fixture.delegateThreadB: T3Delegation(parentThreadId: T3Fixture.delegateThreadA, parentName: "A", title: nil),
+        ]
+
+        XCTAssertTrue(T3Delegation.stopIsFinalResult(of: parent, sessions: [parent, delegateA], delegations: delegations))
+    }
+
     func testStopOfAChatWhoseDelegatesHaveAllFinishedIsAFinalResult() {
         let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
         let delegateA = makeSession("delegate-a", threadId: T3Fixture.delegateThreadA)
