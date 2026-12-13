@@ -96,6 +96,10 @@ final class SessionStore {
         T3Delegation.delegatesByParentSession(sessions: Array(sessions.values), delegations: t3Delegations)
     }
 
+    func stopIsFinalResult(of session: SessionData) -> Bool {
+        T3Delegation.stopIsFinalResult(of: session, sessions: Array(sessions.values), delegations: t3Delegations)
+    }
+
     /// The sessions that could get a full-size sprite: all but the delegates shown as minis.
     private var fullSpriteSessions: [SessionData] {
         let miniSessionIds = Set(t3DelegatesByParentSession.values.joined().map(\.id))

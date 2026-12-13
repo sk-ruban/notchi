@@ -382,6 +382,72 @@ final class T3DelegationTests: XCTestCase {
         XCTAssertNil(T3ThreadLineageReader.delegation(ofThread: T3Fixture.delegateThreadA, databaseURL: missing))
     }
 
+    // MARK: - Final result
+
+    func testStopOfAChatOutsideT3CodeIsAFinalResult() {
+        let other = makeSession("other", threadId: nil)
+
+        XCTAssertTrue(T3Delegation.stopIsFinalResult(of: other, sessions: [other], delegations: [:]))
+    }
+
+    func testStopOfADelegateIsNotAFinalResult() {
+        let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
+        let delegateA = makeSession("delegate-a", threadId: T3Fixture.delegateThreadA)
+
+        XCTAssertFalse(T3Delegation.stopIsFinalResult(
+            of: delegateA,
+            sessions: [parent, delegateA],
+            delegations: T3Fixture.delegations
+        ))
+    }
+
+    func testStopOfADelegateNotYetLookedUpIsNotAFinalResult() {
+        let delegateA = makeSession("delegate-a", threadId: T3Fixture.delegateThreadA)
+
+        XCTAssertFalse(T3Delegation.stopIsFinalResult(of: delegateA, sessions: [delegateA], delegations: [:]))
+    }
+
+    func testStopOfAChatWithADelegateStillWorkingIsNotAFinalResult() {
+        let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
+        let delegateA = makeSession("delegate-a", threadId: T3Fixture.delegateThreadA)
+        let delegateB = makeSession("delegate-b", threadId: T3Fixture.delegateThreadB)
+        delegateA.updateTask(.idle)
+        delegateB.updateTask(.working)
+
+        XCTAssertFalse(T3Delegation.stopIsFinalResult(
+            of: parent,
+            sessions: [parent, delegateA, delegateB],
+            delegations: T3Fixture.delegations
+        ))
+    }
+
+    func testStopOfAChatWhoseDelegatesHaveAllFinishedIsAFinalResult() {
+        let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
+        let delegateA = makeSession("delegate-a", threadId: T3Fixture.delegateThreadA)
+        let delegateB = makeSession("delegate-b", threadId: T3Fixture.delegateThreadB)
+        delegateA.updateTask(.idle)
+        delegateB.updateTask(.idle)
+
+        XCTAssertTrue(T3Delegation.stopIsFinalResult(
+            of: parent,
+            sessions: [parent, delegateA, delegateB],
+            delegations: T3Fixture.delegations
+        ))
+    }
+
+    func testStopOfAChatBesideAnotherChatsWorkingDelegateIsAFinalResult() {
+        let other = makeSession("other", threadId: "0b1c2d3e-other-thread")
+        let parent = makeSession("parent", threadId: T3Fixture.parentThreadId)
+        let delegateA = makeSession("delegate-a", threadId: T3Fixture.delegateThreadA)
+        delegateA.updateTask(.working)
+
+        XCTAssertTrue(T3Delegation.stopIsFinalResult(
+            of: other,
+            sessions: [other, parent, delegateA],
+            delegations: T3Fixture.delegations
+        ))
+    }
+
     // MARK: - Helpers
 
     private func describe(_ entry: SessionListEntry) -> String {
