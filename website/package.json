@@ -9,7 +9,7 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "astro": "^7.4.14",
+    "astro": "^7.5.1",
     "rough-notation": "^0.5.1"
   }
 }
