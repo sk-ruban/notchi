@@ -66,20 +66,24 @@ nonisolated extension CostLogFiles {
     /// Calls `body` with each complete line from `startOffset` on and returns the offset just past the last one,
     /// or `startOffset` when there's nothing to read.
     static func forEachLine(in url: URL, from startOffset: Int64, _ body: (UnsafeRawBufferPointer) -> Void) -> Int64 {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return startOffset }
-        defer { try? handle.close() }
-        if startOffset > 0 { try? handle.seek(toOffset: UInt64(startOffset)) }
-        guard let data = try? handle.readToEnd() else { return startOffset }
-        return data.withUnsafeBytes { bytes in
-            guard let base = bytes.baseAddress else { return startOffset }
-            var lineStart = 0
-            while lineStart < bytes.count,
-                  let newline = memchr(base + lineStart, Int32(UInt8(ascii: "\n")), bytes.count - lineStart) {
-                let lineEnd = base.distance(to: UnsafeRawPointer(newline))
-                body(UnsafeRawBufferPointer(rebasing: bytes[lineStart..<lineEnd]))
-                lineStart = lineEnd + 1
+        // A scan is one synchronous loop on a background thread, where no pool drains until it returns. Without
+        // these, every file's bytes and every line's parsed JSON stay alive for the whole scan.
+        autoreleasepool {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return startOffset }
+            defer { try? handle.close() }
+            if startOffset > 0 { try? handle.seek(toOffset: UInt64(startOffset)) }
+            guard let data = try? handle.readToEnd() else { return startOffset }
+            return data.withUnsafeBytes { bytes in
+                guard let base = bytes.baseAddress else { return startOffset }
+                var lineStart = 0
+                while lineStart < bytes.count,
+                      let newline = memchr(base + lineStart, Int32(UInt8(ascii: "\n")), bytes.count - lineStart) {
+                    let lineEnd = base.distance(to: UnsafeRawPointer(newline))
+                    autoreleasepool { body(UnsafeRawBufferPointer(rebasing: bytes[lineStart..<lineEnd])) }
+                    lineStart = lineEnd + 1
+                }
+                return startOffset + Int64(lineStart)
             }
-            return startOffset + Int64(lineStart)
         }
     }
 }

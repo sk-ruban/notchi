@@ -68,6 +68,56 @@ final class CostLogFilesTests: XCTestCase {
         XCTAssertEqual(offsets, [startOffset, startOffset])
     }
 
+    // A scan is one synchronous loop on a background thread, so nothing drains an outer pool until it ends.
+    func testForEachLineFreesALinesAutoreleasedObjectsBeforeTheNextLine() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("first\nsecond\n".utf8).write(to: url)
+
+        weak var previousLineObject: NSObject?
+        var previousLineObjectWasFreed: [Bool] = []
+        _ = CostLogFiles.forEachLine(in: url, from: 0) { _ in
+            previousLineObjectWasFreed.append(previousLineObject == nil)
+            let object = NSObject()
+            previousLineObject = object
+            _ = Unmanaged.passRetained(object).autorelease()
+        }
+
+        XCTAssertEqual(previousLineObjectWasFreed, [true, true])
+    }
+
+    func testForEachLineFreesAFilesBytesBeforeReturning() throws {
+        let megabyte = 1_048_576
+        let fileSize = 16 * megabyte
+        let readCount = 16
+        // Holding every read would grow the footprint by 256 MB, freeing each by about nothing.
+        let allowedGrowth = 4 * fileSize
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        // No newline, so the read is all that runs.
+        try Data(count: fileSize).write(to: url)
+
+        let footprintBefore = try physicalFootprint()
+        for _ in 0..<readCount {
+            _ = CostLogFiles.forEachLine(in: url, from: 0) { _ in }
+        }
+        let growth = try physicalFootprint() - footprintBefore
+
+        XCTAssertLessThan(growth, allowedGrowth)
+    }
+
+    private func physicalFootprint() throws -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { throw XCTSkip("task_info failed: \(result)") }
+        return Int(info.phys_footprint)
+    }
+
     private static let cutoffDay = Array("2026-05-24".utf8)
 
     private func isDated(_ line: String) -> Bool {
