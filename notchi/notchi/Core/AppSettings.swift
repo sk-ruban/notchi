@@ -2,6 +2,7 @@ import Foundation
 
 struct AppSettings {
     static let showSpriteWhenIdleKey = "showSpriteWhenIdle"
+    static let hideInFullScreenKey = "hideInFullScreen"
     static let islandBackgroundKey = "islandBackground"
     static let showGrassIslandKey = "showGrassIsland"
     static let showGitBranchAndPullRequestKey = "showGitBranchAndPullRequest"
@@ -156,6 +157,10 @@ struct AppSettings {
             }
             UserDefaults.standard.set(newValue.rawValue, forKey: islandBackgroundKey)
         }
+    }
+
+    static func hideInFullScreen(in defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: hideInFullScreenKey)
     }
 
     static var expandOnHover: Bool {

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private let globalShortcutService = GlobalShortcutService.shared
     private var minimizeShortcutMonitor: Any?
     private var defaultsObserverToken: NSObjectProtocol?
+    private var presentationOptionsObservation: NSKeyValueObservation?
 
     private var updaterStarted = false
     private var temporarilyRegularForUpdateSession = false
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         installMinimizeShortcutGuard()
         observeScreenChanges()
         observePanelExpansionChanges()
+        observeFullScreenChanges()
         observeWakeNotifications()
         startProviderServices()
         startUpdater()
@@ -164,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     private func observePanelExpansionChanges() {
         NotificationCenter.default.addObserver(
             self,
-            selector: #selector(refreshPanelTrackingAreas),
+            selector: #selector(handlePanelExpansionChange),
             name: .notchiPanelExpansionDidChange,
             object: nil
         )
@@ -196,9 +198,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         refreshPanelTrackingAreas()
     }
 
-    @objc private func refreshPanelTrackingAreas() {
+    @objc private func handlePanelExpansionChange() {
         MainActor.assumeIsolated {
-            notchPanel?.contentView?.updateTrackingAreas()
+            refreshFullScreenHiding()
+            refreshPanelTrackingAreas()
+        }
+    }
+
+    private func refreshPanelTrackingAreas() {
+        notchPanel?.contentView?.updateTrackingAreas()
+    }
+
+    private func observeFullScreenChanges() {
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self,
+                selector: #selector(refreshFullScreenHiding),
+                name: name,
+                object: nil
+            )
+        }
+        presentationOptionsObservation = NSApp.observe(\.currentSystemPresentationOptions) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.refreshFullScreenHiding()
+            }
+        }
+        refreshFullScreenHiding()
+    }
+
+    @objc private func refreshFullScreenHiding() {
+        MainActor.assumeIsolated {
+            guard let panel = notchPanel else { return }
+            NotchPanelManager.shared.refreshFullScreenHiding()
+
+            if NotchPanelManager.shared.isHiddenForFullScreen {
+                panel.orderOut(nil)
+            } else if !panel.isVisible {
+                panel.orderFrontRegardless()
+            }
         }
     }
 
@@ -220,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             NotchPanelManager.shared.updateGeometry(for: screen)
             panel.setFrame(windowFrame(for: screen), display: true)
             panel.contentView?.updateTrackingAreas()
+            refreshFullScreenHiding()
         }
     }
 

@@ -39,6 +39,7 @@ final class NotchPanelManager {
     private let isTextEditingActive: @MainActor () -> Bool
     private let activeSessionCountProvider: @MainActor () -> Int
     private let collapsedRingVisibleProvider: @MainActor () -> Bool
+    private let fullScreenAppShowingProvider: @MainActor () -> Bool
     private let mouseLocationProvider: @MainActor () -> CGPoint
     private let collapsedHoverEnterFeedback: @MainActor () -> Void
     private let pinToggleFeedback: @MainActor () -> Void
@@ -55,6 +56,7 @@ final class NotchPanelManager {
     private(set) var isExpanded = false
     private(set) var isPinned = false
     private(set) var isCollapsedHovered = false
+    private(set) var isHiddenForFullScreen = false
     private(set) var collapsedMode: CollapsedMode = .normalCollapsed
     private(set) var notchSize: CGSize = .zero
     private(set) var screenHasNotch = false
@@ -100,6 +102,9 @@ final class NotchPanelManager {
                 devinWeeklyUsage: DevinUsageService.shared.currentWeeklyUsage
             ) != nil
         },
+        fullScreenAppShowingProvider: @escaping @MainActor () -> Bool = {
+            ScreenSelector.shared.selectedScreen.map(FullScreenDetector.isFullScreenAppShowing) ?? false
+        },
         mouseLocationProvider: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
         isTextEditingActive: @escaping @MainActor () -> Bool = {
             (NSApp.keyWindow as? NotchPanel)?.firstResponder is NSTextView
@@ -117,6 +122,7 @@ final class NotchPanelManager {
         self.isTextEditingActive = isTextEditingActive
         self.activeSessionCountProvider = activeSessionCountProvider
         self.collapsedRingVisibleProvider = collapsedRingVisibleProvider
+        self.fullScreenAppShowingProvider = fullScreenAppShowingProvider
         self.mouseLocationProvider = mouseLocationProvider
         self.collapsedHoverEnterFeedback = collapsedHoverEnterFeedback
         self.pinToggleFeedback = pinToggleFeedback
@@ -260,6 +266,18 @@ final class NotchPanelManager {
         }
     }
 
+    /// An expanded panel stays visible, so the panel shortcut still opens it over a full-screen app.
+    func refreshFullScreenHiding() {
+        isHiddenForFullScreen = !isExpanded
+            && AppSettings.hideInFullScreen(in: userDefaults)
+            && fullScreenAppShowingProvider()
+
+        if isHiddenForFullScreen {
+            cancelPendingHoverExitTask()
+            setCollapsedHovered(false)
+        }
+    }
+
     func refreshIdleMode() {
         cachedShouldUseCompactIdle = activeSessionCountProvider() == 0
             && (!AppSettings.showSpriteWhenIdle(in: userDefaults) || !collapsedRingVisibleProvider())
@@ -339,7 +357,7 @@ final class NotchPanelManager {
             if !isPinned && !panelRect.contains(location) {
                 collapse()
             }
-        } else if activeCollapsedRect.contains(location) {
+        } else if !isHiddenForFullScreen, activeCollapsedRect.contains(location) {
             expand()
         }
     }

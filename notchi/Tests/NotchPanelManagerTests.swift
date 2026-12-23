@@ -28,6 +28,14 @@ final class NotchPanelManagerTests: XCTestCase {
         }
     }
 
+    private final class FullScreenAppShowingBox {
+        var value: Bool
+
+        init(_ value: Bool) {
+            self.value = value
+        }
+    }
+
     private final class HoverFeedbackBox {
         var count = 0
     }
@@ -405,6 +413,81 @@ final class NotchPanelManagerTests: XCTestCase {
         manager.handleMouseDownForTesting(at: CGPoint(x: manager.notchRect.midX, y: manager.notchRect.midY))
 
         XCTAssertTrue(manager.isExpanded)
+    }
+
+    private func makeFullScreenManager(
+        hideInFullScreen: Bool?,
+        fullScreenAppShowing: FullScreenAppShowingBox = FullScreenAppShowingBox(true)
+    ) -> NotchPanelManager {
+        let defaults = makeDefaults()
+        if let hideInFullScreen {
+            defaults.set(hideInFullScreen, forKey: AppSettings.hideInFullScreenKey)
+        }
+        let manager = makeManager(
+            sessionCount: SessionCountBox(1),
+            defaults: defaults,
+            fullScreenAppShowing: fullScreenAppShowing
+        )
+        configureGeometry(for: manager)
+        return manager
+    }
+
+    func testFullScreenAppHidesPanelWhenSettingIsOn() {
+        let manager = makeFullScreenManager(hideInFullScreen: true)
+
+        manager.refreshFullScreenHiding()
+
+        XCTAssertTrue(manager.isHiddenForFullScreen)
+    }
+
+    func testFullScreenAppKeepsPanelVisibleByDefault() {
+        let manager = makeFullScreenManager(hideInFullScreen: nil)
+
+        manager.refreshFullScreenHiding()
+
+        XCTAssertFalse(manager.isHiddenForFullScreen)
+    }
+
+    func testLeavingFullScreenShowsPanelAgain() {
+        let fullScreenAppShowing = FullScreenAppShowingBox(true)
+        let manager = makeFullScreenManager(hideInFullScreen: true, fullScreenAppShowing: fullScreenAppShowing)
+        manager.refreshFullScreenHiding()
+        XCTAssertTrue(manager.isHiddenForFullScreen, "precondition: the full-screen app hides the panel")
+
+        fullScreenAppShowing.value = false
+        manager.refreshFullScreenHiding()
+
+        XCTAssertFalse(manager.isHiddenForFullScreen)
+    }
+
+    func testTogglingHiddenPanelOpenShowsItOverFullScreenApp() {
+        let manager = makeFullScreenManager(hideInFullScreen: true)
+        manager.refreshFullScreenHiding()
+        XCTAssertTrue(manager.isHiddenForFullScreen, "precondition: the full-screen app hides the panel")
+
+        manager.toggle()
+        manager.refreshFullScreenHiding()
+
+        XCTAssertFalse(manager.isHiddenForFullScreen)
+    }
+
+    func testClickOnNotchDoesNotExpandHiddenPanel() {
+        let manager = makeFullScreenManager(hideInFullScreen: true)
+        manager.refreshFullScreenHiding()
+
+        manager.handleMouseDownForTesting(at: CGPoint(x: manager.notchRect.midX, y: manager.notchRect.midY))
+
+        XCTAssertFalse(manager.isExpanded)
+    }
+
+    func testHidingForFullScreenClearsCollapsedHover() {
+        let manager = makeFullScreenManager(hideInFullScreen: true)
+        manager.handleMouseLocationChanged(CGPoint(x: manager.notchRect.midX, y: manager.notchRect.midY))
+        XCTAssertTrue(manager.isCollapsedHovered, "precondition: the notch is hovered")
+
+        manager.refreshFullScreenHiding()
+
+        XCTAssertFalse(manager.isCollapsedHovered)
     }
 
     func testHandleMouseDownUsesProvidedClickLocationToCollapse() async {
@@ -804,6 +887,7 @@ final class NotchPanelManagerTests: XCTestCase {
         notificationCenter: NotificationCenter = NotificationCenter(),
         mouseLocation: MouseLocationBox? = nil,
         ringVisible: RingVisibleBox? = nil,
+        fullScreenAppShowing: FullScreenAppShowingBox? = nil,
         hoverFeedback: HoverFeedbackBox? = nil,
         pinFeedback: PinFeedbackBox? = nil,
         isTextEditingActive: @escaping @MainActor () -> Bool = { false }
@@ -816,6 +900,7 @@ final class NotchPanelManagerTests: XCTestCase {
             hoverCollapseDelay: hoverCollapseDelay,
             activeSessionCountProvider: { sessionCount.value },
             collapsedRingVisibleProvider: { ringVisible?.value ?? true },
+            fullScreenAppShowingProvider: { fullScreenAppShowing?.value ?? false },
             mouseLocationProvider: { mouseLocation?.value ?? .zero },
             isTextEditingActive: isTextEditingActive,
             collapsedHoverEnterFeedback: {

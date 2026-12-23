@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsAppearanceView: View {
     @AppStorage(AppSettings.showSpriteWhenIdleKey) private var showSpriteWhenIdle = true
+    @AppStorage(AppSettings.hideInFullScreenKey) private var hideInFullScreen = false
     @AppStorage(AppSettings.showGrassIslandKey) private var showGrassIsland = true
     @AppStorage(AppSettings.showGitBranchAndPullRequestKey) private var showGitBranchAndPullRequest = true
 
@@ -20,6 +21,13 @@ struct SettingsAppearanceView: View {
             Button(action: { showSpriteWhenIdle.toggle() }) {
                 SettingsRowView(icon: "pip.exit", title: "Show Sprite When Idle") {
                     ToggleSwitch(isOn: showSpriteWhenIdle)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button(action: { hideInFullScreen.toggle() }) {
+                SettingsRowView(icon: "arrow.up.left.and.arrow.down.right", title: "Hide in Full Screen") {
+                    ToggleSwitch(isOn: hideInFullScreen)
                 }
             }
             .buttonStyle(.plain)
