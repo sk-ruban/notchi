@@ -30,8 +30,10 @@ final class CostHistoryStore {
     private let refreshInterval: TimeInterval = 90
     // Lets macOS coalesce the wakeup with other timers; scans need no precise timing.
     private let refreshTolerance: TimeInterval = 15
-    private let newlyUnpricedRetryInterval: TimeInterval = 60 * 60
-    private let pricingRetryInterval: TimeInterval = 24 * 60 * 60
+    private let hourlyRetryInterval: TimeInterval = 60 * 60
+    private let dailyRetryInterval: TimeInterval = 24 * 60 * 60
+    // A model still missing after this is likely one models.dev never lists, such as one behind a proxy.
+    private let newModelPeriod: TimeInterval = 24 * 60 * 60
     private let pricingCatalog: PricingCatalog?
     private let pricingClock: PricingRefreshClock
     private let windowSessionCount: (@Sendable (String) -> Int)?
@@ -137,8 +139,10 @@ final class CostHistoryStore {
         guard shouldRefreshPricing(unpricedModels: unpricedModels, now: now) else { return }
         // The fetch runs outside isScanning so a slow models.dev never blocks timer scans.
         pricingClock.lastRefresh = now
-        if await catalog.refreshFromNetwork() {
-            pricingClock.fetchedUnpricedModels.formUnion(unpricedModels)
+        let isRefreshed = await catalog.refreshFromNetwork()
+        pricingClock.didLastRefreshFail = !isRefreshed
+        if isRefreshed {
+            pricingClock.unlistedSince.merge(unpricedModels.map { ($0, now) }) { first, _ in first }
         }
         await scanAndPublish(rescanIfBusy: true)
     }
@@ -175,14 +179,17 @@ final class CostHistoryStore {
         lastScan = now
     }
 
-    /// Fetches once at launch. After that, a model unpriced since the last successful fetch, such as one
-    /// released since, is retried hourly; models still unpriced after one, like ones behind a proxy, daily.
+    /// Fetches once at launch. After that, a model that is still unpriced is retried hourly until a day
+    /// after the first successful fetch that didn't list it, then daily. A failed fetch is retried hourly too.
     private func shouldRefreshPricing(unpricedModels: Set<String>, now: Date) -> Bool {
         guard let lastPricingRefresh = pricingClock.lastRefresh else { return true }
         guard !unpricedModels.isEmpty else { return false }
-        let hasNewlyUnpriced = !unpricedModels.isSubset(of: pricingClock.fetchedUnpricedModels)
+        let hasNewModel = unpricedModels.contains { model in
+            guard let unlistedSince = pricingClock.unlistedSince[model] else { return true }
+            return now.timeIntervalSince(unlistedSince) < newModelPeriod
+        }
         return now.timeIntervalSince(lastPricingRefresh)
-            >= (hasNewlyUnpriced ? newlyUnpricedRetryInterval : pricingRetryInterval)
+            >= (hasNewModel || pricingClock.didLastRefreshFail ? hourlyRetryInterval : dailyRetryInterval)
     }
 
     private static func unpricedModels(in buckets: DayModelBuckets) -> Set<String> {
@@ -197,7 +204,7 @@ final class CostHistoryStore {
 extension CostHistoryStore {
     /// One price list for every Claude account's store.
     static let claudePricing = pricingCatalog(for: .claude)
-    private static let claudePricingClock = PricingRefreshClock()
+    private static let claudePricingClock = PricingRefreshClock(unlistedSinceKey: "claudeModelsUnlistedSince")
 
     static let shared = makeStore(
         provider: .claude, pricing: claudePricing, pricingClock: claudePricingClock,
@@ -214,6 +221,7 @@ extension CostHistoryStore {
 
     static let sharedCodex = makeStore(
         provider: .codex, pricing: pricingCatalog(for: .codex),
+        pricingClock: PricingRefreshClock(unlistedSinceKey: "codexModelsUnlistedSince"),
         projectsRoots: [homeURL(".codex/sessions"), homeURL(".codex/archived_sessions")],
         cacheFile: "codex.json")
 
@@ -254,11 +262,25 @@ extension CostHistoryStore {
 @MainActor
 final class PricingRefreshClock {
     var lastRefresh: Date?
-    /// Models that were unpriced when a fetch succeeded, so finding them unpriced again waits a day.
-    var fetchedUnpricedModels: Set<String> = []
+    var didLastRefreshFail = false
+    /// When a successful fetch first left each model unpriced. Saved, so a relaunch doesn't make a model new again.
+    var unlistedSince: [String: Date] {
+        didSet {
+            guard let unlistedSinceKey, unlistedSince != oldValue else { return }
+            defaults.set(unlistedSince, forKey: unlistedSinceKey)
+        }
+    }
+    private let unlistedSinceKey: String?
+    // UserDefaults is thread-safe but not marked Sendable.
+    nonisolated(unsafe) private let defaults: UserDefaults
 
+    /// Without a key, nothing is saved.
     // Default arguments are evaluated outside the main actor.
-    nonisolated init() {}
+    nonisolated init(unlistedSinceKey: String? = nil, defaults: UserDefaults = .standard) {
+        self.unlistedSinceKey = unlistedSinceKey
+        self.defaults = defaults
+        unlistedSince = unlistedSinceKey.flatMap { defaults.dictionary(forKey: $0) as? [String: Date] } ?? [:]
+    }
 
     // The isolated-deinit back-deploy shim aborts on macOS 15; this deinit only releases stored properties.
     nonisolated deinit {}

@@ -233,12 +233,28 @@ final class CostHistoryStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testSameUnpricedModelIsNotRefetchedAfterAnHour() async {
+    func testUnpricedModelIsRefetchedAnHourAfterAFetchThatDidNotListIt() async {
+        let counter = FetchCounter()
+        let clock = PricingRefreshClock()
+        let store = storeReportingUnpriced(OSAllocatedUnfairLock(initialState: ["claude-released-today"]),
+                                           catalog: countingCatalog(counter), clock: clock)
+        await store.refresh()
+        clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
+
+        await store.refresh()
+
+        let fetches = await counter.count
+        XCTAssertEqual(fetches, 2)
+    }
+
+    @MainActor
+    func testModelStillUnlistedAfterADayIsNotRefetchedAfterAnHour() async {
         let counter = FetchCounter()
         let clock = PricingRefreshClock()
         let store = storeReportingUnpriced(OSAllocatedUnfairLock(initialState: ["proxy-model"]),
                                            catalog: countingCatalog(counter), clock: clock)
         await store.refresh()
+        clock.unlistedSince["proxy-model"] = Date().addingTimeInterval(-Self.pastDailyRetry)
         clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
 
         await store.refresh()
@@ -248,12 +264,40 @@ final class CostHistoryStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testSameUnpricedModelIsRefetchedAfterADay() async {
+    func testRefetchKeepsWhenAModelWasFirstUnlisted() async {
+        let clock = PricingRefreshClock()
+        let store = storeReportingUnpriced(OSAllocatedUnfairLock(initialState: ["proxy-model"]),
+                                           catalog: countingCatalog(FetchCounter()), clock: clock)
+        let firstUnlisted = Date().addingTimeInterval(-Self.pastHourlyRetry)
+        clock.unlistedSince["proxy-model"] = firstUnlisted
+
+        await store.refresh()
+
+        XCTAssertEqual(clock.unlistedSince, ["proxy-model": firstUnlisted])
+    }
+
+    @MainActor
+    func testRelaunchKeepsWhenAModelWasFirstUnlisted() async throws {
+        let key = "unlistedSince"
+        let suiteName = "CostHistoryStoreTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let firstUnlisted = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        PricingRefreshClock(unlistedSinceKey: key, defaults: defaults).unlistedSince = ["proxy-model": firstUnlisted]
+
+        let relaunched = PricingRefreshClock(unlistedSinceKey: key, defaults: defaults)
+
+        XCTAssertEqual(relaunched.unlistedSince, ["proxy-model": firstUnlisted])
+    }
+
+    @MainActor
+    func testModelStillUnlistedAfterADayIsRefetchedDaily() async {
         let counter = FetchCounter()
         let clock = PricingRefreshClock()
         let store = storeReportingUnpriced(OSAllocatedUnfairLock(initialState: ["proxy-model"]),
                                            catalog: countingCatalog(counter), clock: clock)
         await store.refresh()
+        clock.unlistedSince["proxy-model"] = Date().addingTimeInterval(-Self.pastDailyRetry)
         clock.lastRefresh = Date().addingTimeInterval(-Self.pastDailyRetry)
 
         await store.refresh()
@@ -269,6 +313,7 @@ final class CostHistoryStoreTests: XCTestCase {
         let unpricedModels = OSAllocatedUnfairLock(initialState: ["proxy-model"])
         let store = storeReportingUnpriced(unpricedModels, catalog: countingCatalog(counter), clock: clock)
         await store.refresh()
+        clock.unlistedSince["proxy-model"] = Date().addingTimeInterval(-Self.pastDailyRetry)
         unpricedModels.withLock { $0.append("claude-released-today") }
         clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
 
@@ -309,7 +354,23 @@ final class CostHistoryStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testStoresSharingAPriceListFetchForEachUnpricedModelOnce() async {
+    func testModelUnlistedForOverADayIsRetriedAfterAnHourWhenTheFetchFailed() async {
+        let counter = FetchCounter()
+        let clock = PricingRefreshClock()
+        clock.unlistedSince["proxy-model"] = Date().addingTimeInterval(-Self.pastDailyRetry)
+        let store = storeReportingUnpriced(OSAllocatedUnfairLock(initialState: ["proxy-model"]),
+                                           catalog: countingCatalog(counter, succeeds: false), clock: clock)
+        await store.refresh()
+        clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
+
+        await store.refresh()
+
+        let fetches = await counter.count
+        XCTAssertEqual(fetches, 2)
+    }
+
+    @MainActor
+    func testStoresSharingAPriceListFetchOnceAnHourBetweenThem() async {
         let counter = FetchCounter()
         let catalog = countingCatalog(counter)
         let clock = PricingRefreshClock()
@@ -321,7 +382,6 @@ final class CostHistoryStoreTests: XCTestCase {
         await personal.refresh()
         clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
         await personal.refresh()
-        clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
 
         await work.refresh()
 
