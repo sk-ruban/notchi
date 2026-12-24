@@ -432,7 +432,7 @@ final class NotchPanelManagerTests: XCTestCase {
         return manager
     }
 
-    func testFullScreenAppHidesPanelWhenSettingIsOn() {
+    func testFullScreenAppHidesPanelWhenSettingIsOn() async {
         let manager = makeFullScreenManager(hideInFullScreen: true)
 
         manager.refreshFullScreenHiding()
@@ -440,7 +440,7 @@ final class NotchPanelManagerTests: XCTestCase {
         XCTAssertTrue(manager.isHiddenForFullScreen)
     }
 
-    func testFullScreenAppKeepsPanelVisibleByDefault() {
+    func testFullScreenAppKeepsPanelVisibleByDefault() async {
         let manager = makeFullScreenManager(hideInFullScreen: nil)
 
         manager.refreshFullScreenHiding()
@@ -448,7 +448,7 @@ final class NotchPanelManagerTests: XCTestCase {
         XCTAssertFalse(manager.isHiddenForFullScreen)
     }
 
-    func testLeavingFullScreenShowsPanelAgain() {
+    func testLeavingFullScreenShowsPanelAgain() async {
         let fullScreenAppShowing = FullScreenAppShowingBox(true)
         let manager = makeFullScreenManager(hideInFullScreen: true, fullScreenAppShowing: fullScreenAppShowing)
         manager.refreshFullScreenHiding()
@@ -460,7 +460,7 @@ final class NotchPanelManagerTests: XCTestCase {
         XCTAssertFalse(manager.isHiddenForFullScreen)
     }
 
-    func testTogglingHiddenPanelOpenShowsItOverFullScreenApp() {
+    func testTogglingHiddenPanelOpenShowsItOverFullScreenApp() async {
         let manager = makeFullScreenManager(hideInFullScreen: true)
         manager.refreshFullScreenHiding()
         XCTAssertTrue(manager.isHiddenForFullScreen, "precondition: the full-screen app hides the panel")
@@ -471,7 +471,7 @@ final class NotchPanelManagerTests: XCTestCase {
         XCTAssertFalse(manager.isHiddenForFullScreen)
     }
 
-    func testClickOnNotchDoesNotExpandHiddenPanel() {
+    func testClickOnNotchDoesNotExpandHiddenPanel() async {
         let manager = makeFullScreenManager(hideInFullScreen: true)
         manager.refreshFullScreenHiding()
 
@@ -480,7 +480,7 @@ final class NotchPanelManagerTests: XCTestCase {
         XCTAssertFalse(manager.isExpanded)
     }
 
-    func testHidingForFullScreenClearsCollapsedHover() {
+    func testHidingForFullScreenClearsCollapsedHover() async {
         let manager = makeFullScreenManager(hideInFullScreen: true)
         manager.handleMouseLocationChanged(CGPoint(x: manager.notchRect.midX, y: manager.notchRect.midY))
         XCTAssertTrue(manager.isCollapsedHovered, "precondition: the notch is hovered")
