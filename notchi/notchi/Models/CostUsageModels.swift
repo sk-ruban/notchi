@@ -36,10 +36,17 @@ nonisolated struct ModelTokenTotals: Equatable, Sendable, Codable {
 typealias DayModelBuckets = [String: [String: ModelTokenTotals]]
 
 nonisolated struct DailyCostReport: Equatable, Sendable {
+    nonisolated struct ModelCost: Equatable, Sendable {
+        let model: String
+        let costUSD: Double
+    }
+
     nonisolated struct Segment: Equatable, Sendable, Identifiable {
         let rank: Int
-        let costUSD: Double
-        let models: [String]
+        /// Most expensive first.
+        let modelCosts: [ModelCost]
+        var models: [String] { modelCosts.map(\.model) }
+        var costUSD: Double { modelCosts.reduce(0) { $0 + $1.costUSD } }
         var id: Int { rank }
     }
 
@@ -120,22 +127,19 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
         var result: [Segment] = []
         for (rank, model) in shadedModels.enumerated() {
             if let cost = models[model]?.costUSD, cost > 0 {
-                result.append(Segment(rank: rank, costUSD: cost, models: [model]))
+                result.append(Segment(rank: rank, modelCosts: [ModelCost(model: model, costUSD: cost)]))
             }
         }
         let others = models.filter { !shadedModels.contains($0.key) && $0.value.costUSD > 0 }
         if !others.isEmpty {
-            let names = others
+            let modelCosts = others
                 .sorted { lhs, rhs in
                     lhs.value.costUSD != rhs.value.costUSD
                         ? lhs.value.costUSD > rhs.value.costUSD
                         : lhs.key < rhs.key
                 }
-                .map(\.key)
-            result.append(Segment(
-                rank: shadedModels.count,
-                costUSD: others.values.reduce(0) { $0 + $1.costUSD },
-                models: names))
+                .map { ModelCost(model: $0.key, costUSD: $0.value.costUSD) }
+            result.append(Segment(rank: shadedModels.count, modelCosts: modelCosts))
         }
         return result
     }

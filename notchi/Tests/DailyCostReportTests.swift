@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import os
 @testable import notchi
@@ -608,9 +609,60 @@ final class DailyCostReportTests: XCTestCase {
 
         XCTAssertEqual(
             report.entries[2].segments,
-            [DailyCostReport.Segment(rank: 1, costUSD: 3.0, models: ["claude-sonnet-4"])])
+            [DailyCostReport.Segment(rank: 1, modelCosts: [.init(model: "claude-sonnet-4", costUSD: 3.0)])])
 
         XCTAssertEqual(report.entries[1].segments, [])
+    }
+
+    /// The window's top two models are only used on its first day.
+    private func lastDayTooltipLabels(costs: [String: Int], series: [CostSeries] = []) throws -> [String] {
+        func models(_ dollars: [String: Int]) -> [String: ModelTokenTotals] {
+            dollars.mapValues { ModelTokenTotals(output: 1, costNanos: $0 * 1_000_000_000, requestCount: 1, pricedCount: 1) }
+        }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let report = DailyCostReport.make(
+            provider: .claude,
+            buckets: [
+                "2026-06-22": models(["claude-fable-5": 900, "claude-opus-4-5": 800]),
+                "2026-06-24": models(costs),
+            ],
+            windowStart: day("2026-06-22"), today: day("2026-06-24"), calendar: cal)
+        return try CostDashboardView.tooltipRows(XCTUnwrap(report.entries.last), series: series).map(\.label)
+    }
+
+    func testTooltipNamesEveryModelOutsideTheWindowsTopTwo() throws {
+        XCTAssertEqual(
+            try lastDayTooltipLabels(costs: ["claude-sonnet-5-6": 2, "claude-opus-5-6": 16]),
+            ["Opus 5.6 $16.00", "Sonnet 5.6 $2.00"])
+    }
+
+    func testTooltipNamesSixModelsWithoutAnOtherRow() throws {
+        XCTAssertEqual(
+            try lastDayTooltipLabels(costs: [
+                "claude-fable-5": 9, "claude-opus-4-5": 8,
+                "claude-a": 6, "claude-b": 5, "claude-c": 4, "claude-d": 3,
+            ]),
+            ["Fable 5 $9.00", "Opus 4.5 $8.00", "A $6.00", "B $5.00", "C $4.00", "D $3.00"])
+    }
+
+    func testTooltipFoldsTheCheapestModelsPastSixRowsIntoOther() throws {
+        XCTAssertEqual(
+            try lastDayTooltipLabels(costs: [
+                "claude-fable-5": 9, "claude-opus-4-5": 8,
+                "claude-a": 6, "claude-b": 5, "claude-c": 4, "claude-d": 3, "claude-e": 2,
+            ]),
+            ["Fable 5 $9.00", "Opus 4.5 $8.00", "A $6.00", "B $5.00", "C $4.00", "Other $5.00"])
+    }
+
+    func testTooltipOfADayWithNoSpendHasNoRows() throws {
+        XCTAssertEqual(try lastDayTooltipLabels(costs: [:]), [])
+    }
+
+    func testTooltipNamesASeriesInsteadOfItsKey() throws {
+        let account = CostSeries(key: "claude-fable-5", name: "Work", color: .orange)
+
+        XCTAssertEqual(try lastDayTooltipLabels(costs: ["claude-fable-5": 9], series: [account]), ["Work $9.00"])
     }
 
     func testCombinedReportStacksProvidersAndRanksRealModels() {
