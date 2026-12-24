@@ -393,7 +393,7 @@ struct IslandMini: Identifiable {
         session.activeSubagents.map { subagent in
             IslandMini(
                 id: subagent.id,
-                state: NotchiState(task: subagent.task, spriteFamily: session.provider.spriteFamily)
+                state: NotchiState(task: subagent.displayedTask, spriteFamily: session.provider.spriteFamily)
             )
         }
     }

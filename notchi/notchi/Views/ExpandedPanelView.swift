@@ -189,7 +189,7 @@ struct ExpandedPanelView: View {
     }
 
     private var showIndicator: Bool {
-        state.task == .working || state.task == .compacting || state.task == .waiting
+        [.working, .reading, .compacting, .waiting].contains(state.task)
     }
 
     private var isShowingUsageDetail: Bool {

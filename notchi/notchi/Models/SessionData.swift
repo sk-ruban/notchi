@@ -35,8 +35,16 @@ final class SessionData: Identifiable {
     private(set) var task: NotchiTask = .idle
     let emotionState = EmotionState()
     var state: NotchiState {
-        NotchiState(task: task, emotion: emotionState.currentEmotion, spriteFamily: provider.spriteFamily)
+        NotchiState(
+            task: task == .working && isReading ? .reading : task,
+            emotion: emotionState.currentEmotion,
+            spriteFamily: provider.spriteFamily
+        )
     }
+    /// Whether a web lookup shows the reading sprite in place of the working one; `task` stays `.working`.
+    private var isReading = false
+    /// The web lookups of each agent that shows reading, by subagent id; nil is the session itself.
+    @ObservationIgnored private var webLookups: [String?: WebLookups] = [:]
     private(set) var isProcessing: Bool = false
     private(set) var lastActivity: Date
     private(set) var recentEvents: [SessionEvent] = []
@@ -99,6 +107,12 @@ final class SessionData: Identifiable {
     static let maxAssistantMessages = 10
     static let defaultSleepDelay: Duration = .seconds(300)
     static var sleepDelay = defaultSleepDelay
+    static let defaultMinimumReadingDuration: Duration = .seconds(5)
+    /// Keeps a quick web lookup from flickering the reading sprite.
+    static var minimumReadingDuration = defaultMinimumReadingDuration
+    static let defaultMaximumReadingDuration: Duration = .seconds(60)
+    /// A failed web lookup sends no event, so only this or a later tool call ends its reading.
+    static var maximumReadingDuration = defaultMaximumReadingDuration
 
     var projectName: String {
         devinCloudSession == nil ? Self.projectName(forDirectory: cwd) : DevinCloudSessionInfo.providerName
@@ -280,6 +294,64 @@ final class SessionData: Identifiable {
 
         task = newTask
         lastActivity = Date()
+        if newTask == .idle {
+            stopReading(agentId: nil)
+        }
+    }
+
+    /// Shows the reading sprite for a subagent, or for the session itself when `agentId` is nil.
+    func startReading(toolUseId: String?, agentId: String?) {
+        guard agentId.map({ subagents[$0] != nil }) ?? true else { return }
+        endReadingIfMovedOn(agentId: agentId)
+        let previous = webLookups[agentId]
+        previous?.timer.cancel()
+        let start = ContinuousClock.now
+        webLookups[agentId] = WebLookups(
+            runningToolUseIds: (previous?.runningToolUseIds ?? []).union([toolUseId]),
+            latestStart: start,
+            timer: readingTimer(until: start + Self.maximumReadingDuration, agentId: agentId)
+        )
+        setReading(true, agentId: agentId)
+    }
+
+    /// Ends the reading once its minimum passes, unless another lookup is still running.
+    func finishReading(toolUseId: String?, agentId: String?) {
+        guard var lookups = webLookups[agentId], lookups.runningToolUseIds.remove(toolUseId) != nil else { return }
+        if lookups.runningToolUseIds.isEmpty {
+            lookups.timer.cancel()
+            lookups.timer = readingTimer(until: lookups.latestStart + Self.minimumReadingDuration, agentId: agentId)
+        }
+        webLookups[agentId] = lookups
+    }
+
+    /// Call when a tool starts. Tools called together start almost at once, so one starting past the
+    /// minimum means the lookups are over, even one that failed and so never reported finishing.
+    func endReadingIfMovedOn(agentId: String?) {
+        guard let lookups = webLookups[agentId],
+              ContinuousClock.now >= lookups.latestStart + Self.minimumReadingDuration else { return }
+        stopReading(agentId: agentId)
+    }
+
+    private func readingTimer(until end: ContinuousClock.Instant, agentId: String?) -> Task<Void, Never> {
+        Task {
+            try? await Task.sleep(until: end, clock: .continuous)
+            guard !Task.isCancelled else { return }
+            stopReading(agentId: agentId)
+        }
+    }
+
+    private func stopReading(agentId: String?) {
+        guard let lookups = webLookups.removeValue(forKey: agentId) else { return }
+        lookups.timer.cancel()
+        setReading(false, agentId: agentId)
+    }
+
+    private func setReading(_ reading: Bool, agentId: String?) {
+        if let agentId {
+            subagents[agentId]?.isReading = reading
+        } else {
+            isReading = reading
+        }
     }
 
     private var hasActiveCodexCompactionSignal: Bool {
@@ -707,6 +779,7 @@ final class SessionData: Identifiable {
 
     func finishSubagent(id: String) {
         linkedSubagentSpawns.removeValue(forKey: id)
+        stopReading(agentId: id)
         guard var subagent = subagents.removeValue(forKey: id) else {
             // A repeated stop, or the first notchi hears of it.
             finishedSubagentSpawns[id] = finishedSubagentSpawns[id]
@@ -756,6 +829,7 @@ final class SessionData: Identifiable {
 
     /// Drops the running subagents without counting them as finished, so any still alive can reappear.
     func clearSubagents() {
+        subagents.keys.forEach { stopReading(agentId: $0) }
         subagents = [:]
         clearSubagentSpawns()
     }
@@ -851,8 +925,15 @@ final class SessionData: Identifiable {
     func endSession() {
         sleepTimer?.cancel()
         sleepTimer = nil
+        webLookups.keys.forEach { stopReading(agentId: $0) }
         isProcessing = false
     }
+}
+
+private struct WebLookups {
+    var runningToolUseIds: Set<String?>
+    let latestStart: ContinuousClock.Instant
+    var timer: Task<Void, Never>
 }
 
 nonisolated struct PendingQuestionResponseContext: Sendable {

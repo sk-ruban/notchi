@@ -6,6 +6,8 @@ struct Subagent: Identifiable {
     var type: String?
     var description: String?
     var task: NotchiTask
+    /// Whether a web lookup shows the reading sprite in place of the working one; `task` stays `.working`.
+    var isReading = false
     var startedAt: Date
     var finishedAt: Date?
     /// The parent's Agent call that started it; the subagent's own row replaces that call's in the feed.
@@ -14,6 +16,11 @@ struct Subagent: Identifiable {
     /// A Devin cloud subagent is a session of its own, with a conversation in place of tool calls.
     var prompt: String?
     var replies: [AssistantMessage] = []
+
+    var displayedTask: NotchiTask {
+        guard finishedAt == nil else { return .idle }
+        return task == .working && isReading ? .reading : task
+    }
 
     /// Its type and description, e.g. "Explore · Find auth handlers".
     var label: String {
