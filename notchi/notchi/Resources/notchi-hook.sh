@@ -31,6 +31,7 @@ status_map = {
     'SessionEnd': 'ended',
     'PreToolUse': 'running_tool',
     'PostToolUse': 'processing',
+    'PostToolUseFailure': 'error',
     # Claude Code normally asks custom questions through PreToolUse; keep
     # PermissionRequest for compatibility with observed/beta event shapes.
     'PermissionRequest': 'waiting_for_input',
@@ -172,7 +173,7 @@ def trimmed_tool_input(value):
 tool_input = input_data.get('tool_input', {})
 if tool_input:
     # Permission and question answers echo the input back to Claude, so those stay whole.
-    if hook_event in ('PreToolUse', 'PostToolUse') and tool not in WHOLE_TOOL_INPUT_TOOLS:
+    if hook_event in ('PreToolUse', 'PostToolUse', 'PostToolUseFailure') and tool not in WHOLE_TOOL_INPUT_TOOLS:
         tool_input = trimmed_tool_input(tool_input)
     output['tool_input'] = tool_input
 

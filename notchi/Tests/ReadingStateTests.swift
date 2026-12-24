@@ -183,17 +183,17 @@ final class ReadingStateTests: XCTestCase {
         XCTAssertEqual(session.state.task, .reading)
     }
 
-    func testToolStartedAfterTheMinimumEndsTheReadingOfAFailedWebTool() async throws {
+    func testToolStartedAfterTheMinimumEndsTheReadingOfAnUnreportedWebTool() async throws {
         SessionData.minimumReadingDuration = Self.shortDuration
-        send(.preToolUse, tool: "WebFetch", toolUseId: "failed")
+        send(.preToolUse, tool: "WebFetch", toolUseId: "unreported")
         try await Task.sleep(for: Self.shortDuration * 2)
 
         XCTAssertEqual(send(.preToolUse, tool: "Bash", toolUseId: "next").state.task, .working)
     }
 
-    func testFailedWebToolDoesNotHoldReadingAfterALaterOneFinishes() async throws {
+    func testUnreportedWebToolDoesNotHoldReadingAfterALaterOneFinishes() async throws {
         SessionData.minimumReadingDuration = Self.shortDuration
-        send(.preToolUse, tool: "WebFetch", toolUseId: "failed")
+        send(.preToolUse, tool: "WebFetch", toolUseId: "unreported")
         try await Task.sleep(for: Self.shortDuration * 2)
         send(.preToolUse, tool: "WebFetch", toolUseId: "retry")
         let session = send(.postToolUse, tool: "WebFetch", toolUseId: "retry")
@@ -203,7 +203,41 @@ final class ReadingStateTests: XCTestCase {
         XCTAssertEqual(session.state.task, .working)
     }
 
-    func testFailedWebToolStopsReadingAtTheMaximum() async {
+    func testFailedWebToolKeepsReadingWithinTheMinimum() throws {
+        send(.preToolUse, tool: "WebFetch")
+
+        XCTAssertEqual(try sendFailure(toolUseId: "web-call").state.task, .reading)
+    }
+
+    func testFailedWebToolRetriedWithinTheMinimumShowsWorkingOnceTheRetryFinishes() async throws {
+        SessionData.minimumReadingDuration = .milliseconds(500)
+        send(.preToolUse, tool: "WebFetch", toolUseId: "failed")
+        try sendFailure(toolUseId: "failed")
+        send(.preToolUse, tool: "WebFetch", toolUseId: "retry")
+        let session = send(.postToolUse, tool: "WebFetch", toolUseId: "retry")
+
+        _ = await waitUntil(timeout: 2) { session.state.task != .reading }
+
+        XCTAssertEqual(session.state.task, .working)
+    }
+
+    func testSubagentsFailedWebToolShowsWorkingOnceTheMinimumPasses() async throws {
+        SessionData.minimumReadingDuration = Self.shortDuration
+        send(.preToolUse, tool: "WebFetch", agentId: "subagent")
+        let session = try sendFailure(toolUseId: "web-call", agentId: "subagent")
+
+        _ = await waitUntil(timeout: 2) { self.miniTasks(of: session) != [.reading] }
+
+        XCTAssertEqual(miniTasks(of: session), [.working])
+    }
+
+    func testFailedToolShowsAsFailedInTheActivityFeed() throws {
+        send(.preToolUse, tool: "WebFetch")
+
+        XCTAssertEqual(try sendFailure(toolUseId: "web-call").recentEvents.map(\.status), [.error])
+    }
+
+    func testUnreportedWebToolStopsReadingAtTheMaximum() async {
         SessionData.maximumReadingDuration = Self.shortDuration
         let session = send(.preToolUse, tool: "WebFetch")
 
@@ -258,6 +292,23 @@ final class ReadingStateTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(20))
         }
         return condition()
+    }
+
+    /// Goes through the adapter, so it covers the event name Claude Code sends.
+    @discardableResult
+    private func sendFailure(toolUseId: String, agentId: String? = nil) throws -> SessionData {
+        var envelope = [
+            "session_id": "reading",
+            "cwd": "/tmp",
+            "event": "PostToolUseFailure",
+            "status": "error",
+            "tool": "WebFetch",
+            "tool_use_id": toolUseId,
+        ]
+        envelope["agent_id"] = agentId
+        let data = try JSONSerialization.data(withJSONObject: envelope)
+        let event = try ClaudeProviderAdapter().normalize(JSONDecoder().decode(AgentHookEnvelope.self, from: data))
+        return try SessionStore.shared.process(XCTUnwrap(event))
     }
 
     @discardableResult

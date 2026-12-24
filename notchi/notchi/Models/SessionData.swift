@@ -111,7 +111,7 @@ final class SessionData: Identifiable {
     /// Keeps a quick web lookup from flickering the reading sprite.
     static var minimumReadingDuration = defaultMinimumReadingDuration
     static let defaultMaximumReadingDuration: Duration = .seconds(60)
-    /// A failed web lookup sends no event, so only this or a later tool call ends its reading.
+    /// A denied or cancelled web lookup never reports finishing, so only this or a later tool call ends its reading.
     static var maximumReadingDuration = defaultMaximumReadingDuration
 
     var projectName: String {
@@ -325,7 +325,7 @@ final class SessionData: Identifiable {
     }
 
     /// Call when a tool starts. Tools called together start almost at once, so one starting past the
-    /// minimum means the lookups are over, even one that failed and so never reported finishing.
+    /// minimum means the lookups are over, even one that never reported finishing.
     func endReadingIfMovedOn(agentId: String?) {
         guard let lookups = webLookups[agentId],
               ContinuousClock.now >= lookups.latestStart + Self.minimumReadingDuration else { return }
