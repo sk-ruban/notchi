@@ -16,8 +16,40 @@ enum FullScreenDetector {
            isFullScreenSpace(displayUUID: displayUUID, managedDisplaySpaces: managedDisplaySpaces()) {
             return true
         }
-        return screen == NSScreen.main
-            && hidesMenuBar(NSApplication.shared.currentSystemPresentationOptions)
+        return hidesMenuBar(NSApplication.shared.currentSystemPresentationOptions)
+            && isShowingFrontmostApp(on: screen)
+    }
+
+    /// The display is the one holding the center of the app's largest window, so a window still animating
+    /// to full size counts. Nil when the app has no window on screen.
+    static func displayIndex(ofApp processID: pid_t, windows: [[String: Any]], displayBounds: [CGRect]) -> Int? {
+        let appWindowBounds = windows
+            .filter { $0[kCGWindowOwnerPID as String] as? pid_t == processID }
+            .compactMap { $0[kCGWindowBounds as String] as? [String: Any] }
+            .compactMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) }
+        guard let largest = appWindowBounds.max(by: { $0.width * $0.height < $1.width * $1.height }) else {
+            return nil
+        }
+        return displayBounds.firstIndex { $0.contains(CGPoint(x: largest.midX, y: largest.midY)) }
+    }
+
+    // The presentation options are system-wide, so the front app's window tells which display it covers.
+    private static func isShowingFrontmostApp(on screen: NSScreen) -> Bool {
+        let screens = NSScreen.screens
+        guard let processID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let windows = CGWindowListCopyWindowInfo(
+                  [.optionOnScreenOnly, .excludeDesktopElements],
+                  kCGNullWindowID
+              ) as? [[String: Any]],
+              let index = displayIndex(
+                  ofApp: processID,
+                  windows: windows,
+                  displayBounds: screens.map { $0.displayID.map(CGDisplayBounds) ?? .null }
+              ) else {
+            // A game can hide the menu bar before its window appears.
+            return screen == NSScreen.main
+        }
+        return screens[index] == screen
     }
 
     static func isFullScreenSpace(displayUUID: String, managedDisplaySpaces: [[String: Any]]) -> Bool {
@@ -51,8 +83,12 @@ enum FullScreenDetector {
 }
 
 private extension NSScreen {
+    var displayID: CGDirectDisplayID? {
+        deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+
     var displayUUID: String? {
-        guard let displayID = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+        guard let displayID,
               let uuid = CGDisplayCreateUUIDFromDisplayID(displayID)?.takeRetainedValue() else {
             return nil
         }
