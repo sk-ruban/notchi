@@ -13,7 +13,13 @@ enum NormalizedAgentEvent: String, CaseIterable, Codable, Sendable {
     case sessionEnded = "SessionEnd"
 
     nonisolated static func claudeEvent(named rawValue: String) -> Self? {
-        Self(rawValue: rawValue)
+        switch rawValue {
+        // Sent in place of PostToolUse; the event's status says the tool failed.
+        case "PostToolUseFailure":
+            .postToolUse
+        default:
+            Self(rawValue: rawValue)
+        }
     }
 
     nonisolated static func codexEvent(named rawValue: String) -> Self? {

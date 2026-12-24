@@ -331,6 +331,32 @@ final class HookScriptImportIsolationTests: XCTestCase {
         XCTAssertEqual(envelope.spawnedAgentId, "a925e7f0f08007ab6")
     }
 
+    func testClaudeHookReportsAFailedToolAsAnError() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-failed-tool",
+            payload: #"{"hook_event_name":"PostToolUseFailure","session_id":"claude-failed-tool","tool_name":"WebFetch","tool_use_id":"t1","tool_input":{"url":"https://example.com"},"error":"Request failed with status code 404","is_interrupt":false}"#
+        )
+
+        XCTAssertEqual(envelope.toolUseId, "t1")
+        XCTAssertEqual(envelope.status, "error")
+    }
+
+    func testClaudeHookKeepsTheStartOfAFailedToolsLongInputText() async throws {
+        try skipUnlessStdlibPythonRuns()
+        let longContent = String(repeating: "x", count: Self.maxToolInputTextLength * 3)
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-failed-write",
+            payload: #"{"hook_event_name":"PostToolUseFailure","session_id":"claude-failed-write","tool_name":"Write","tool_use_id":"t1","tool_input":{"content":"\#(longContent)"},"error":"EACCES"}"#
+        )
+
+        XCTAssertEqual(envelope.toolInput?["content"]?.value as? String, String(longContent.prefix(Self.maxToolInputTextLength)))
+    }
+
     private static let t3ThreadId = "f54ed277-26c9-4c11-a74e-1427f4f247f0"
     private static let t3DelegateThreadId = "thread:delegated-task:command%3Amcp%3A868d6e81%3Adelegate-task%3A615870a1"
 
