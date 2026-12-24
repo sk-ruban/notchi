@@ -366,6 +366,14 @@ final class SessionStore {
                 )
             }
             session.recordPreToolUse(tool: event.tool, toolInput: toolInput, toolUseId: event.toolUseId, agentId: agentId)
+            // Only Claude has a reading sprite.
+            if event.provider == .claude {
+                if let tool = event.tool, SessionEvent.webTools.contains(tool) {
+                    session.startReading(toolUseId: event.toolUseId, agentId: agentId)
+                } else {
+                    session.endReadingIfMovedOn(agentId: agentId)
+                }
+            }
             if isQuestion {
                 session.updateTask(.waiting)
                 session.setPendingQuestions(
@@ -417,6 +425,7 @@ final class SessionStore {
                 )
             }
             session.recordPostToolUse(tool: event.tool, toolUseId: event.toolUseId, success: success, agentId: agentId)
+            session.finishReading(toolUseId: event.toolUseId, agentId: agentId)
             Self.settlePendingQuestion(in: session, afterToolEventFrom: agentId)
 
         case .stop:

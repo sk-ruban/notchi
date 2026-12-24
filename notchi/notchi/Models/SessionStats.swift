@@ -36,6 +36,7 @@ nonisolated struct SessionEvent: Identifiable {
 extension SessionEvent {
     // Claude Code renamed its subagent tool from Task to Agent; Devin's run_subagent arrives as Task.
     static let subagentSpawnTools: Set<String> = ["Agent", "Task"]
+    static let webTools: Set<String> = ["WebFetch", "WebSearch"]
 
     static func deriveDescription(tool: String?, toolInput: [String: Any]?) -> String? {
         guard let tool, let input = toolInput else { return nil }

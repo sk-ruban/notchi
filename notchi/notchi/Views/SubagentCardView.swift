@@ -30,7 +30,7 @@ struct SubagentCardView: View {
     private func row(for subagent: Subagent) -> some View {
         HStack(spacing: 8) {
             SessionSpriteView(
-                state: NotchiState(task: subagent.finishedAt == nil ? subagent.task : .idle, spriteFamily: spriteFamily),
+                state: NotchiState(task: subagent.displayedTask, spriteFamily: spriteFamily),
                 isPrimarySprite: false,
                 mirrorSeed: subagent.id
             )
