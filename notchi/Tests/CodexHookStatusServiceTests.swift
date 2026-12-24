@@ -133,9 +133,10 @@ final class CodexHookStatusServiceTests: XCTestCase {
 
     func testHungStatusQueryHasBoundedTimeout() throws {
         let executable = try fixture("import time\ntime.sleep(30)")
-        let started = Date()
+        // Date would also count time the Mac spends asleep mid-test.
+        let started = SuspendingClock.now
         XCTAssertNil(CodexHookStatusService.queryHooks(executable: executable, timeout: 0.1))
-        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        XCTAssertLessThan(started.duration(to: .now), .seconds(2))
     }
 
     func testFailedInitializationReturnsNoApproval() throws {
