@@ -62,11 +62,11 @@ final class EmotionAnalyzerTests: XCTestCase {
     func testCuratedEmotionModelsAreProviderScoped() {
         XCTAssertEqual(
             EmotionAnalysisModel.models(for: .claude),
-            [.claudeHaiku45, .claudeSonnet46]
+            [.claudeHaiku55, .claudeSonnet56, .claudeHaiku45, .claudeSonnet46]
         )
         XCTAssertEqual(
             EmotionAnalysisModel.models(for: .openAI),
-            [.openAIGPT54Mini, .openAIGPT54Nano, .openAIGPT41Mini]
+            [.openAIGPT6Luna, .openAIGPT61Terra, .openAIGPT54Mini, .openAIGPT54Nano, .openAIGPT41Mini]
         )
     }
 
@@ -74,6 +74,93 @@ final class EmotionAnalyzerTests: XCTestCase {
         XCTAssertEqual(ClaudeSettingsConfig.defaultModel, EmotionAnalysisModel.claudeHaiku45.rawValue)
         XCTAssertEqual(EmotionAnalysisModel.defaultModel(for: .claude), .claudeHaiku45)
         XCTAssertEqual(EmotionAnalysisModel.defaultModel(for: .openAI), .openAIGPT54Mini)
+    }
+
+    // MARK: - Requests and responses per model
+
+    private static let reasoningTokenBudget = 1024
+
+    func testThinkingClaudeModelsAreAskedForLowEffort() {
+        for model in [EmotionAnalysisModel.claudeHaiku55, .claudeSonnet56] {
+            let body = EmotionAnalysisRequest.claudeBody(model: model, prompt: "hi", systemPrompt: "classify")
+
+            XCTAssertEqual(body["output_config"] as? [String: String], ["effort": "low"], model.rawValue)
+        }
+    }
+
+    func testThinkingClaudeModelsGetRoomToThink() {
+        for model in [EmotionAnalysisModel.claudeHaiku55, .claudeSonnet56] {
+            let body = EmotionAnalysisRequest.claudeBody(model: model, prompt: "hi", systemPrompt: "classify")
+
+            XCTAssertEqual(body["max_tokens"] as? Int, Self.reasoningTokenBudget, model.rawValue)
+        }
+    }
+
+    /// Haiku 4.5 rejects the parameter, and a custom model or gateway may too.
+    func testEffortIsLeftOutForClaudeModelsNotKnownToAcceptIt() {
+        for model in [EmotionAnalysisModel.claudeHaiku45, .custom("claude-relay-model", provider: .claude)] {
+            let body = EmotionAnalysisRequest.claudeBody(model: model, prompt: "hi", systemPrompt: "classify")
+
+            XCTAssertNil(body["output_config"], model.rawValue)
+        }
+    }
+
+    func testNewerOpenAIModelsAreAskedNotToReason() {
+        for model in [EmotionAnalysisModel.openAIGPT6Luna, .openAIGPT61Terra] {
+            let body = EmotionAnalysisRequest.openAIBody(model: model, prompt: "hi", systemPrompt: "classify")
+
+            XCTAssertEqual(body["reasoning_effort"] as? String, "none", model.rawValue)
+        }
+    }
+
+    func testReasoningEffortIsLeftOutForOpenAIModelsNotKnownToAcceptIt() {
+        for model in [EmotionAnalysisModel.openAIGPT41Mini, .custom("llama3.2:latest", provider: .openAI)] {
+            let body = EmotionAnalysisRequest.openAIBody(model: model, prompt: "hi", systemPrompt: "classify")
+
+            XCTAssertNil(body["reasoning_effort"], model.rawValue)
+        }
+    }
+
+    func testClaudeAnswerIsReadAfterAThinkingBlock() throws {
+        let data = Data(#"""
+        {"content": [
+          {"type": "thinking", "thinking": "", "signature": "abc"},
+          {"type": "text", "text": "{\"emotion\": \"happy\", \"intensity\": 0.8}"}
+        ], "stop_reason": "end_turn"}
+        """#.utf8)
+
+        let result = try ClaudeResponseReader.emotion(from: data)
+
+        XCTAssertEqual(result.emotion, "happy")
+        XCTAssertEqual(result.intensity, 0.8)
+    }
+
+    func testClaudeReplyThatRanOutOfTokensWhileThinkingIsReportedAsTruncated() {
+        let data = Data(#"""
+        {"content": [{"type": "thinking", "thinking": "", "signature": "abc"}], "stop_reason": "max_tokens"}
+        """#.utf8)
+
+        XCTAssertThrowsError(try ClaudeResponseReader.emotion(from: data)) {
+            XCTAssertEqual($0 as? EmotionAnalysisRequestError, .truncatedResponse)
+        }
+    }
+
+    func testClaudeReplyCutOffMidAnswerIsReportedAsTruncated() {
+        let data = Data(#"""
+        {"content": [{"type": "text", "text": "{\"emotion\": \"hap"}], "stop_reason": "max_tokens"}
+        """#.utf8)
+
+        XCTAssertThrowsError(try ClaudeResponseReader.emotion(from: data)) {
+            XCTAssertEqual($0 as? EmotionAnalysisRequestError, .truncatedResponse)
+        }
+    }
+
+    func testClaudeRefusalWithNoTextIsReportedAsInvalid() {
+        let data = Data(#"{"content": [], "stop_reason": "refusal"}"#.utf8)
+
+        XCTAssertThrowsError(try ClaudeResponseReader.emotion(from: data)) {
+            XCTAssertEqual($0 as? EmotionAnalysisRequestError, .invalidResponse)
+        }
     }
 
     @MainActor

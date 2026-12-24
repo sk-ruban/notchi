@@ -272,8 +272,33 @@ extension EmotionAnalysisProvider {
     }
 }
 
-private struct HaikuResponse: Decodable {
+nonisolated enum ClaudeResponseReader {
+    static func emotion(from data: Data) throws -> (emotion: String, intensity: Double) {
+        let response = try JSONDecoder().decode(ClaudeMessageResponse.self, from: data)
+
+        let ranOutOfTokens = response.stopReason == "max_tokens"
+
+        // Models that think put a thinking block, which has no text, before the answer.
+        guard let text = response.content.lazy.compactMap(\.text).first else {
+            throw ranOutOfTokens ? EmotionAnalysisRequestError.truncatedResponse : .invalidResponse
+        }
+
+        do {
+            return try EmotionAnalysisResponseParser.parse(text)
+        } catch {
+            throw ranOutOfTokens ? EmotionAnalysisRequestError.truncatedResponse : error
+        }
+    }
+}
+
+private nonisolated struct ClaudeMessageResponse: Decodable {
     let content: [ContentBlock]
+    let stopReason: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case content
+        case stopReason = "stop_reason"
+    }
 
     struct ContentBlock: Decodable {
         let text: String?
@@ -408,76 +433,26 @@ nonisolated enum EmotionAnalysisRequest {
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         return request
     }
-}
 
-protocol EmotionAnalysisProviding {
-    var providerName: String { get }
-    func analyze(prompt: String, systemPrompt: String) async throws -> (emotion: String, intensity: Double)
-}
-
-private struct ClaudeEmotionAnalysisProvider: EmotionAnalysisProviding {
-    let apiURL: URL
-    let apiKey: String
-    let model: String
-    let maxOutputTokens: Int
-
-    var providerName: String { "Claude" }
-
-    func analyze(prompt: String, systemPrompt: String) async throws -> (emotion: String, intensity: Double) {
-        var request = EmotionAnalysisRequest.post(to: apiURL)
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-
-        let body: [String: Any] = [
-            "model": model,
-            "max_tokens": maxOutputTokens,
+    static func claudeBody(model: EmotionAnalysisModel, prompt: String, systemPrompt: String) -> [String: Any] {
+        var body: [String: Any] = [
+            "model": model.rawValue,
+            "max_tokens": model.maxOutputTokens,
             "system": systemPrompt,
             "messages": [
                 ["role": "user", "content": prompt]
             ]
         ]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw EmotionAnalysisRequestError.invalidResponse
+        if let effort = model.effort {
+            body["output_config"] = ["effort": effort]
         }
-
-        guard httpResponse.statusCode == 200 else {
-            logger.warning("Claude API returned HTTP \(httpResponse.statusCode)")
-            throw EmotionAnalysisRequestError.httpStatus(
-                provider: providerName,
-                statusCode: httpResponse.statusCode,
-                message: APIErrorMessageReader.message(from: data)
-            )
-        }
-
-        let haikuResponse = try JSONDecoder().decode(HaikuResponse.self, from: data)
-
-        guard let text = haikuResponse.content.first?.text else {
-            throw EmotionAnalysisRequestError.invalidResponse
-        }
-
-        return try EmotionAnalysisResponseParser.parse(text)
+        return body
     }
-}
 
-private struct OpenAIEmotionAnalysisProvider: EmotionAnalysisProviding {
-    let apiURL: URL
-    let apiKey: String
-    let model: String
-    let maxOutputTokens: Int
-
-    var providerName: String { "OpenAI" }
-
-    func analyze(prompt: String, systemPrompt: String) async throws -> (emotion: String, intensity: Double) {
-        var request = EmotionAnalysisRequest.post(to: apiURL)
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-
-        let body: [String: Any] = [
-            "model": model,
-            "max_completion_tokens": maxOutputTokens,
+    static func openAIBody(model: EmotionAnalysisModel, prompt: String, systemPrompt: String) -> [String: Any] {
+        var body: [String: Any] = [
+            "model": model.rawValue,
+            "max_completion_tokens": model.maxOutputTokens,
             "response_format": [
                 "type": "json_schema",
                 "json_schema": [
@@ -506,7 +481,64 @@ private struct OpenAIEmotionAnalysisProvider: EmotionAnalysisProviding {
                 ["role": "user", "content": prompt]
             ]
         ]
+        if let effort = model.effort {
+            body["reasoning_effort"] = effort
+        }
+        return body
+    }
+}
 
+protocol EmotionAnalysisProviding {
+    var providerName: String { get }
+    func analyze(prompt: String, systemPrompt: String) async throws -> (emotion: String, intensity: Double)
+}
+
+private struct ClaudeEmotionAnalysisProvider: EmotionAnalysisProviding {
+    let apiURL: URL
+    let apiKey: String
+    let model: EmotionAnalysisModel
+
+    var providerName: String { "Claude" }
+
+    func analyze(prompt: String, systemPrompt: String) async throws -> (emotion: String, intensity: Double) {
+        var request = EmotionAnalysisRequest.post(to: apiURL)
+        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+
+        let body = EmotionAnalysisRequest.claudeBody(model: model, prompt: prompt, systemPrompt: systemPrompt)
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw EmotionAnalysisRequestError.invalidResponse
+        }
+
+        guard httpResponse.statusCode == 200 else {
+            logger.warning("Claude API returned HTTP \(httpResponse.statusCode)")
+            throw EmotionAnalysisRequestError.httpStatus(
+                provider: providerName,
+                statusCode: httpResponse.statusCode,
+                message: APIErrorMessageReader.message(from: data)
+            )
+        }
+
+        return try ClaudeResponseReader.emotion(from: data)
+    }
+}
+
+private struct OpenAIEmotionAnalysisProvider: EmotionAnalysisProviding {
+    let apiURL: URL
+    let apiKey: String
+    let model: EmotionAnalysisModel
+
+    var providerName: String { "OpenAI" }
+
+    func analyze(prompt: String, systemPrompt: String) async throws -> (emotion: String, intensity: Double) {
+        var request = EmotionAnalysisRequest.post(to: apiURL)
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+
+        let body = EmotionAnalysisRequest.openAIBody(model: model, prompt: prompt, systemPrompt: systemPrompt)
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -602,8 +634,7 @@ final class EmotionAnalyzer {
             return ClaudeEmotionAnalysisProvider(
                 apiURL: apiURL,
                 apiKey: apiKey,
-                model: model.rawValue,
-                maxOutputTokens: model.maxOutputTokens
+                model: model
             )
         }
 
@@ -616,8 +647,7 @@ final class EmotionAnalyzer {
         return ClaudeEmotionAnalysisProvider(
             apiURL: config.apiURL,
             apiKey: config.apiKey,
-            model: model.rawValue,
-            maxOutputTokens: model.maxOutputTokens
+            model: model
         )
     }
 
@@ -633,8 +663,7 @@ final class EmotionAnalyzer {
         return OpenAIEmotionAnalysisProvider(
             apiURL: apiURL,
             apiKey: apiKey,
-            model: model.rawValue,
-            maxOutputTokens: model.maxOutputTokens
+            model: model
         )
     }
 
@@ -674,8 +703,7 @@ final class EmotionAnalyzer {
                 return ClaudeEmotionAnalysisProvider(
                     apiURL: apiURL,
                     apiKey: trimmedKey,
-                    model: model.rawValue,
-                    maxOutputTokens: model.maxOutputTokens
+                    model: model
                 )
             }
 
@@ -683,8 +711,7 @@ final class EmotionAnalyzer {
                 return ClaudeEmotionAnalysisProvider(
                     apiURL: config.apiURL,
                     apiKey: config.apiKey,
-                    model: model.rawValue,
-                    maxOutputTokens: model.maxOutputTokens
+                    model: model
                 )
             }
 
@@ -701,8 +728,7 @@ final class EmotionAnalyzer {
             return OpenAIEmotionAnalysisProvider(
                 apiURL: apiURL,
                 apiKey: trimmedKey,
-                model: model.rawValue,
-                maxOutputTokens: model.maxOutputTokens
+                model: model
             )
         }
     }
