@@ -1676,15 +1676,16 @@ final class SessionStoreTests: XCTestCase {
         let broker = HookInteractionResponseBroker.shared
         let requestId = "abandon-before-wait-\(UUID().uuidString)"
         let hookWaitTimeout: TimeInterval = 5
-        let releaseDeadline: TimeInterval = 1
+        let releaseDeadline: Duration = .seconds(1)
 
         broker.registerRequest(requestId)
         broker.abandonWait(requestId: requestId)
-        let waitStartedAt = Date()
+        // Date would also count time the Mac spends asleep mid-test.
+        let waitStartedAt = SuspendingClock.now
         _ = await Task.detached {
             broker.waitForResponse(requestId: requestId, timeout: hookWaitTimeout)
         }.value
-        let waitDuration = Date().timeIntervalSince(waitStartedAt)
+        let waitDuration = waitStartedAt.duration(to: .now)
 
         XCTAssertLessThan(waitDuration, releaseDeadline)
     }
