@@ -60,6 +60,31 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertEqual(UsageMetrics.periodDisplay(title: "Weekly", usage: usage, isStale: true)?.isStale, true)
     }
 
+    private func fastSession() -> QuotaPeriod {
+        // 80% gone in 2 of 5 hours; the extra seconds keep the countdown from rounding down mid-test.
+        QuotaPeriod(utilization: 80, resetDate: Date(timeIntervalSinceNow: 3 * 3600 - 60), windowLength: 5 * 3600)
+    }
+
+    func testPeriodDisplaySaysWhenAFastLimitRunsOut() throws {
+        let display = try XCTUnwrap(UsageMetrics.periodDisplay(title: "Session", usage: fastSession()))
+
+        XCTAssertEqual(try XCTUnwrap(display.evenPercent), 40.3, accuracy: 0.1)
+        XCTAssertEqual(display.runOutText, "out in 30m")
+    }
+
+    func testVoiceOverHearsBothTheRunOutAndTheResetTime() throws {
+        let display = try XCTUnwrap(UsageMetrics.periodDisplay(title: "Session", usage: fastSession()))
+
+        XCTAssertEqual(display.spokenTimes, "out in 30m, resets in 2h 58m")
+    }
+
+    func testPeriodDisplayHasNoPaceWhenStale() throws {
+        let display = try XCTUnwrap(UsageMetrics.periodDisplay(title: "Session", usage: fastSession(), isStale: true))
+
+        XCTAssertNil(display.evenPercent)
+        XCTAssertNil(display.runOutText)
+    }
+
     func testExtraUsageDisplayReturnsNilWhenDisabled() {
         let extra = ExtraUsage(isEnabled: false, monthlyLimit: 20, usedCredits: 4.2, utilization: nil)
         XCTAssertNil(UsageMetrics.extraUsageDisplay(extra))

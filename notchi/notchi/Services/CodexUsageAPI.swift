@@ -97,7 +97,8 @@ nonisolated enum CodexUsageAPI {
     static func usage(from response: CodexUsageAPIResponse, now: Date) -> CodexAPIUsage {
         func period(_ window: CodexUsageAPIResponse.Window?) -> QuotaPeriod? {
             guard let window, let usedPercent = window.usedPercent else { return nil }
-            return QuotaPeriod(utilization: usedPercent.rounded(), resetDate: window.resetDate(now: now))
+            return QuotaPeriod(
+                utilization: usedPercent.rounded(), resetDate: window.resetDate(now: now), windowLength: window.windowSeconds)
         }
 
         let creditsBalance: Double?
@@ -112,7 +113,7 @@ nonisolated enum CodexUsageAPI {
         let windows = CodexRateLimitWindows.split(
             primary: response.rateLimit?.primaryWindow,
             secondary: response.rateLimit?.secondaryWindow,
-            windowMinutes: { $0.windowMinutes },
+            windowMinutes: { $0.windowSeconds.map { $0 / 60 } },
             resetDate: { $0.resetDate(now: now) }
         )
 
@@ -160,13 +161,20 @@ nonisolated struct CodexUsageAPIResponse: Decodable {
         let usedPercent: Double?
         let resetAt: Double?
         let resetAfterSeconds: Double?
+        let limitWindowSeconds: Double?
         let windowMinutes: Double?
 
         enum CodingKeys: String, CodingKey {
             case usedPercent = "used_percent"
             case resetAt = "reset_at"
             case resetAfterSeconds = "reset_after_seconds"
+            case limitWindowSeconds = "limit_window_seconds"
             case windowMinutes = "window_minutes"
+        }
+
+        /// Codex sends zero for a length it doesn't know.
+        var windowSeconds: TimeInterval? {
+            [limitWindowSeconds, windowMinutes.map { $0 * 60 }].compactMap { $0 }.first { $0 > 0 }
         }
 
         func resetDate(now: Date) -> Date? {

@@ -26,11 +26,6 @@ nonisolated enum DevinUsageReader {
         static let weeklyResetUnix: UInt64 = 18
     }
 
-    private enum QuotaWindow {
-        static let daily: TimeInterval = 86_400
-        static let weekly: TimeInterval = 604_800
-    }
-
     private static let unlimitedMessageLimit = UInt64.max
 
     private enum PlanInfoField {
@@ -151,11 +146,12 @@ nonisolated enum DevinUsageReader {
         let resetDate = Date(timeIntervalSince1970: TimeInterval(resetUnix))
         guard resetDate > now else {
             let windowsPassed = (now.timeIntervalSince(resetDate) / window).rounded(.down) + 1
-            return QuotaPeriod(utilization: 0, resetDate: resetDate.addingTimeInterval(windowsPassed * window))
+            return QuotaPeriod(
+                utilization: 0, resetDate: resetDate.addingTimeInterval(windowsPassed * window), windowLength: window)
         }
 
         let remaining = Double(min(remainingPercent ?? 0, 100))
-        return QuotaPeriod(utilization: 100 - remaining, resetDate: resetDate)
+        return QuotaPeriod(utilization: 100 - remaining, resetDate: resetDate, windowLength: window)
     }
 }
 

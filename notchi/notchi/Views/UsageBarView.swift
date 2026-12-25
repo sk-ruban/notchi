@@ -127,6 +127,11 @@ struct UsageBarView: View {
         return TerminalColors.usageColor(forPercentUsed: effectivePercentage)
     }
 
+    var pace: UsagePace? {
+        guard let usage, !isStale else { return nil }
+        return UsagePace(usage: usage)
+    }
+
     var shouldShowExtraUsageIndicator: Bool {
         usage != nil && isUsingExtraUsage && !isStale
     }
@@ -192,6 +197,13 @@ struct UsageBarView: View {
                             .panelFont(size: 11, weight: .medium)
                             .foregroundColor(TerminalColors.secondaryText)
                             .lineLimit(1)
+                        if let runOutTime = pace?.formattedRunOutTime {
+                            Text("• \(String(localized: "Out in \(runOutTime)"))")
+                                .panelFont(size: 11, weight: .medium)
+                                .foregroundColor(TerminalColors.amber)
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                        }
                         if let statusMessage {
                             Text("• \(statusMessage)")
                                 .panelFont(size: 10)

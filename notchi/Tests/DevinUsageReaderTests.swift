@@ -27,6 +27,22 @@ final class DevinUsageReaderTests: XCTestCase {
         XCTAssertEqual(usage.weekly?.resetDate, Date(timeIntervalSince1970: TimeInterval(Self.weeklyResetUnix)))
     }
 
+    func testQuotasCarryTheirWindowLengthBeforeAndAfterAReset() throws {
+        let proto = Self.userStatus(planStatus: Self.planStatus(
+            dailyRemaining: 99,
+            weeklyRemaining: 60,
+            dailyReset: Self.dailyResetUnix,
+            weeklyReset: Self.weeklyResetUnix
+        ))
+        let afterDailyReset = Date(timeIntervalSince1970: TimeInterval(Self.dailyResetUnix + 1))
+
+        for now in [Self.now, afterDailyReset] {
+            let usage = try XCTUnwrap(DevinUsageReader.usage(fromUserStatusProto: proto, now: now))
+            XCTAssertEqual(usage.daily?.windowLength, TimeInterval(Self.secondsPerDay))
+            XCTAssertEqual(usage.weekly?.windowLength, TimeInterval(Self.secondsPerWeek))
+        }
+    }
+
     func testMissingRemainingPercentWithResetTimeMeansQuotaIsUsedUp() throws {
         let proto = Self.userStatus(planStatus: Self.planStatus(
             dailyRemaining: nil,

@@ -331,9 +331,7 @@ struct CostDashboardView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, Self.tooltipVerticalPadding)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.13, green: 0.13, blue: 0.13)))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
-        .allowsHitTesting(false)
+        .hoverBubble()
     }
 
     @ViewBuilder private func chart(_ r: DailyCostReport) -> some View {

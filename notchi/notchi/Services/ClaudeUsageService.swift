@@ -706,8 +706,8 @@ final class ClaudeUsageService {
             dependencies.setUsageEnabled(true)
             preferHeadersFallback = false
             clearTransientState()
-            currentUsage = usageResponse.fiveHour
-            currentWeeklyUsage = usageResponse.sevenDay
+            currentUsage = usageResponse.fiveHour?.lasting(QuotaWindow.session)
+            currentWeeklyUsage = usageResponse.sevenDay?.lasting(QuotaWindow.weekly)
             let modelWeekly = usageResponse.modelWeekly
             currentModelUsage = modelWeekly?.period
             currentModelUsageName = modelWeekly?.name
@@ -800,7 +800,8 @@ final class ClaudeUsageService {
             }
 
             let resetDate = parseHeaderResetDate(from: httpResponse)
-            let usage = QuotaPeriod(utilization: (utilization * 100).rounded(), resetDate: resetDate)
+            let usage = QuotaPeriod(
+                utilization: (utilization * 100).rounded(), resetDate: resetDate, windowLength: QuotaWindow.session)
             isConnected = true
             currentUsage = usage
             reconcileExtraUsageStateForHeaders(using: usage)
