@@ -14,19 +14,23 @@ struct TerminalJumpService {
     private let bundleIdentifierForProcess: @MainActor (pid_t) -> String?
     private let activateProcess: @MainActor (pid_t) -> Bool
     private let activateApplication: @MainActor (String) -> Bool
+    /// Returns nil when bringing the host app forward is all there is to do.
+    private let tabFocusAction: @MainActor (_ processId: pid_t, _ hostProcessId: pid_t) -> (@MainActor () async -> Void)?
 
     init(
         openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
         processSnapshot: @escaping @MainActor (pid_t) -> ProcessSnapshot? = Self.defaultProcessSnapshot,
         bundleIdentifierForProcess: @escaping @MainActor (pid_t) -> String? = Self.defaultBundleIdentifier,
         activateProcess: @escaping @MainActor (pid_t) -> Bool = Self.defaultActivateProcess,
-        activateApplication: @escaping @MainActor (String) -> Bool = Self.defaultActivateApplication
+        activateApplication: @escaping @MainActor (String) -> Bool = Self.defaultActivateApplication,
+        tabFocusAction: @escaping @MainActor (pid_t, pid_t) -> (@MainActor () async -> Void)? = GhosttyTabFocuser.focusAction
     ) {
         self.openURL = openURL
         self.processSnapshot = processSnapshot
         self.bundleIdentifierForProcess = bundleIdentifierForProcess
         self.activateProcess = activateProcess
         self.activateApplication = activateApplication
+        self.tabFocusAction = tabFocusAction
     }
 
     @discardableResult
@@ -38,7 +42,15 @@ struct TerminalJumpService {
 
         if let processId = Self.hostBackedProcessId(for: session),
            let hostProcessId = terminalProcessID(hosting: processId) {
-            return activateProcess(hostProcessId)
+            guard let focusTab = tabFocusAction(processId, hostProcessId) else {
+                return activateProcess(hostProcessId)
+            }
+            // The tab first, so the app doesn't come forward on the wrong one.
+            Task {
+                await focusTab()
+                _ = activateProcess(hostProcessId)
+            }
+            return true
         }
 
         if let hostBundleIdentifier = session.hostBundleIdentifier {

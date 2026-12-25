@@ -76,6 +76,30 @@ final class TerminalJumpServiceTests: XCTestCase {
         XCTAssertEqual(activatedProcessIds, [10])
     }
 
+    func testExactTabIsFocusedBeforeItsAppComesForward() async {
+        let session = SessionData(sessionId: "claude-session", provider: .claude, cwd: "/tmp/project")
+        session.updateClaudeRuntime(processId: 30)
+        let activated = expectation(description: "host app activated")
+        var steps: [String] = []
+        let service = makeService(
+            processSnapshot: { self.makeSnapshot(parentProcessId: Self.terminalAncestry[$0]) },
+            bundleIdentifierForProcess: { Self.terminalBundles[$0] },
+            activateProcess: { processId in
+                steps.append("activate \(processId)")
+                activated.fulfill()
+                return true
+            },
+            tabFocusAction: { processId, hostProcessId in
+                { steps.append("focus tab of \(processId) in \(hostProcessId)") }
+            }
+        )
+
+        service.jump(to: session)
+        await fulfillment(of: [activated], timeout: 5)
+
+        XCTAssertEqual(steps, ["focus tab of 30 in 10", "activate 10"])
+    }
+
     func testDevinSessionActivatesHostingApp() {
         let session = SessionData(sessionId: "opposite-beechnut", provider: .devin, cwd: "/tmp/project")
         session.updateDevinRuntime(processId: 30)
@@ -459,14 +483,16 @@ final class TerminalJumpServiceTests: XCTestCase {
         processSnapshot: @escaping @MainActor (pid_t) -> TerminalJumpService.ProcessSnapshot? = { _ in nil },
         bundleIdentifierForProcess: @escaping @MainActor (pid_t) -> String? = { _ in nil },
         activateProcess: @escaping @MainActor (pid_t) -> Bool = { _ in true },
-        activateApplication: @escaping @MainActor (String) -> Bool = { _ in false }
+        activateApplication: @escaping @MainActor (String) -> Bool = { _ in false },
+        tabFocusAction: @escaping @MainActor (pid_t, pid_t) -> (@MainActor () async -> Void)? = { _, _ in nil }
     ) -> TerminalJumpService {
         TerminalJumpService(
             openURL: openURL,
             processSnapshot: processSnapshot,
             bundleIdentifierForProcess: bundleIdentifierForProcess,
             activateProcess: activateProcess,
-            activateApplication: activateApplication
+            activateApplication: activateApplication,
+            tabFocusAction: tabFocusAction
         )
     }
 
