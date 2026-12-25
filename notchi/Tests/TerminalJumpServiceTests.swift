@@ -296,6 +296,103 @@ final class TerminalJumpServiceTests: XCTestCase {
         XCTAssertEqual(activatedProcessIds, [10])
     }
 
+    func testOpeningTheExactT3ThreadDoesNotAlsoActivateT3Code() async {
+        let session = SessionData(sessionId: "claude-session", provider: .claude, cwd: "/tmp/project")
+        session.updateClaudeRuntime(processId: 30)
+        var activatedProcessIds: [pid_t] = []
+        let opened = expectation(description: "thread opened")
+        let service = makeService(
+            processSnapshot: { self.makeSnapshot(parentProcessId: Self.terminalAncestry[$0]) },
+            bundleIdentifierForProcess: { Self.t3CodeBundles[$0] },
+            activateProcess: { processId in
+                activatedProcessIds.append(processId)
+                return true
+            },
+            t3ThreadOpenAction: { _ in { opened.fulfill(); return true } }
+        )
+
+        service.jump(to: session)
+        await fulfillment(of: [opened], timeout: 1)
+        await Task.yield()
+
+        XCTAssertEqual(activatedProcessIds, [])
+    }
+
+    func testT3CodeIsActivatedWhenItsThreadCannotBeOpened() async {
+        let session = SessionData(sessionId: "thread-123", provider: .codex, cwd: "/tmp/project")
+        session.updateCodexRuntime(processId: 30, origin: .desktop)
+        var activatedProcessIds: [pid_t] = []
+        let activated = expectation(description: "app activated")
+        let service = makeService(
+            processSnapshot: { self.makeSnapshot(parentProcessId: Self.terminalAncestry[$0]) },
+            bundleIdentifierForProcess: { Self.t3CodeBundles[$0] },
+            activateProcess: { processId in
+                activatedProcessIds.append(processId)
+                activated.fulfill()
+                return true
+            },
+            t3ThreadOpenAction: { _ in { false } }
+        )
+
+        service.jump(to: session)
+        await fulfillment(of: [activated], timeout: 1)
+
+        XCTAssertEqual(activatedProcessIds, [10])
+    }
+
+    func testSessionWithDeadProcessStillOpensItsT3Thread() async {
+        let session = SessionData(sessionId: "claude-session", provider: .claude, cwd: "/tmp/project")
+        session.updateClaudeRuntime(processId: 30)
+        session.updateHostBundleIdentifier("com.t3tools.t3code")
+        var openedSessionIds: [String] = []
+        let opened = expectation(description: "thread opened")
+        let service = makeService(
+            processSnapshot: { _ in nil },
+            t3ThreadOpenAction: { session in
+                { openedSessionIds.append(session.rawSessionId); opened.fulfill(); return true }
+            }
+        )
+
+        service.jump(to: session)
+        await fulfillment(of: [opened], timeout: 1)
+
+        XCTAssertEqual(openedSessionIds, ["claude-session"])
+    }
+
+    func testT3SessionAlreadyRunningWhenNotchiStartedOpensItsThread() async {
+        let session = SessionData(sessionId: "claude-session", provider: .claude, cwd: "/tmp/project")
+        session.updateT3ThreadId("t3-thread")
+        var openedThreadIds: [String?] = []
+        let service = makeService(
+            t3ThreadOpenAction: { session in
+                { openedThreadIds.append(session.t3ThreadId); return true }
+            }
+        )
+
+        service.jump(to: session)
+        await Task.yield()
+
+        XCTAssertEqual(openedThreadIds, ["t3-thread"])
+    }
+
+    func testSessionInAnotherTerminalDoesNotOpenAT3Thread() {
+        let session = SessionData(sessionId: "claude-session", provider: .claude, cwd: "/tmp/project")
+        session.updateClaudeRuntime(processId: 30)
+        var lookedUpSessionIds: [String] = []
+        let service = makeService(
+            processSnapshot: { self.makeSnapshot(parentProcessId: Self.terminalAncestry[$0]) },
+            bundleIdentifierForProcess: { Self.terminalBundles[$0] },
+            t3ThreadOpenAction: { session in
+                lookedUpSessionIds.append(session.rawSessionId)
+                return { true }
+            }
+        )
+
+        service.jump(to: session)
+
+        XCTAssertEqual(lookedUpSessionIds, [])
+    }
+
     func testCodexDesktopSessionHostedByT3CodeActivatesHostAppInsteadOfOpeningURL() {
         let session = SessionData(sessionId: "thread-123", provider: .codex, cwd: "/tmp/project")
         session.updateCodexRuntime(processId: 30, origin: .desktop)
@@ -484,7 +581,8 @@ final class TerminalJumpServiceTests: XCTestCase {
         bundleIdentifierForProcess: @escaping @MainActor (pid_t) -> String? = { _ in nil },
         activateProcess: @escaping @MainActor (pid_t) -> Bool = { _ in true },
         activateApplication: @escaping @MainActor (String) -> Bool = { _ in false },
-        tabFocusAction: @escaping @MainActor (pid_t, pid_t) -> (@MainActor () async -> Void)? = { _, _ in nil }
+        tabFocusAction: @escaping @MainActor (pid_t, pid_t) -> (@MainActor () async -> Void)? = { _, _ in nil },
+        t3ThreadOpenAction: @escaping @MainActor (SessionData) -> (@MainActor () async -> Bool)? = { _ in nil }
     ) -> TerminalJumpService {
         TerminalJumpService(
             openURL: openURL,
@@ -492,7 +590,8 @@ final class TerminalJumpServiceTests: XCTestCase {
             bundleIdentifierForProcess: bundleIdentifierForProcess,
             activateProcess: activateProcess,
             activateApplication: activateApplication,
-            tabFocusAction: tabFocusAction
+            tabFocusAction: tabFocusAction,
+            t3ThreadOpenAction: t3ThreadOpenAction
         )
     }
 
