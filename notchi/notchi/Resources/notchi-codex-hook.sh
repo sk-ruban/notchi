@@ -196,6 +196,11 @@ if context:
     output['codex_process_id'] = context[0]
     output['codex_origin'] = context[1]
 
+# The Rex pane the agent's terminal is in.
+rex_pane_id = os.environ.get('REX_BLOCK')
+if rex_pane_id:
+    output['rex_pane_id'] = rex_pane_id
+
 prompt = input_data.get('prompt')
 if prompt:
     output['user_prompt'] = prompt

@@ -63,7 +63,8 @@ struct DevinProviderAdapter: AgentProviderAdapter {
             interactive: envelope.interactive,
             devinProcessId: envelope.devinProcessId,
             lastAssistantMessage: envelope.lastAssistantMessage,
-            spawnedAgentId: envelope.spawnedAgentId
+            spawnedAgentId: envelope.spawnedAgentId,
+            rexPaneId: envelope.rexPaneId
         )
     }
 

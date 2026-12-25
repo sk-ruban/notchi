@@ -82,6 +82,8 @@ final class SessionData: Identifiable {
     private(set) var claudeConfigDirectory: URL?
     /// The T3 Code thread the session runs in; nil outside T3 Code.
     private(set) var t3ThreadId: String?
+    /// The Rex pane the session runs in; nil outside Rex.
+    private(set) var rexPaneId: String?
     private(set) var devinProcessId: Int?
     /// Set for a session on Devin's servers, which has no local process or folder.
     private(set) var devinCloudSession: DevinCloudSessionInfo?
@@ -476,6 +478,11 @@ final class SessionData: Identifiable {
     func updateT3ThreadId(_ threadId: String?) {
         guard let threadId, !threadId.isEmpty else { return }
         t3ThreadId = threadId
+    }
+
+    func updateRexPaneId(_ paneId: String?) {
+        guard let paneId, !paneId.isEmpty else { return }
+        rexPaneId = paneId
     }
 
     func updateGitPullRequest(_ pullRequest: GitPullRequest?) {

@@ -1,6 +1,5 @@
 import AppKit
 import Darwin
-import os
 
 /// Focuses the exact Ghostty tab or split an agent runs in, matched by TTY.
 nonisolated enum GhosttyTabFocuser {
@@ -11,10 +10,8 @@ nonisolated enum GhosttyTabFocuser {
 
     static let bundleIdentifier = "com.mitchellh.ghostty"
 
-    private static let logger = Logger(subsystem: "com.ruban.notchi", category: "GhosttyTabFocuser")
     // Ghostty's scripting code for a terminal's `tty`, which 1.4 added.
     private static let ttyPropertyCode = #"code="Gtty""#
-    private static let scriptTimeoutSeconds = 2
 
     /// Nil when bringing Ghostty forward is enough or all that's possible, so macOS only asks for
     /// permission when it changes where the click lands.
@@ -30,7 +27,9 @@ nonisolated enum GhosttyTabFocuser {
         }
 
         let ttyPath = "/dev/" + String(cString: name)
-        return { await focusTerminal(ttyPath: ttyPath) }
+        return {
+            await AppAutomation.tell(bundleIdentifier, to: #"focus (first terminal whose tty is "\#(ttyPath)")"#)
+        }
     }
 
     static func exposesTTY(bundleURL: URL) -> Bool {
@@ -79,33 +78,5 @@ nonisolated enum GhosttyTabFocuser {
             },
             uniquingKeysWith: { first, _ in first }
         )
-    }
-
-    @MainActor
-    private static func focusTerminal(ttyPath: String) async {
-        guard await isAutomationAllowed() else { return }
-
-        // NSAppleScript only runs on the main thread, so the timeout keeps a stuck Ghostty from freezing the notch.
-        let script = NSAppleScript(source: """
-            with timeout of \(scriptTimeoutSeconds) seconds
-                tell application id "\(bundleIdentifier)" to focus (first terminal whose tty is "\(ttyPath)")
-            end timeout
-            """)
-        var error: NSDictionary?
-        script?.executeAndReturnError(&error)
-        if let error {
-            logger.warning("Could not focus the Ghostty tab: \(error, privacy: .public)")
-        }
-    }
-
-    /// Shows macOS's permission prompt the first time, and waits for the answer.
-    @concurrent
-    private static func isAutomationAllowed() async -> Bool {
-        let target = NSAppleEventDescriptor(bundleIdentifier: bundleIdentifier)
-        let status = AEDeterminePermissionToAutomateTarget(target.aeDesc, typeWildCard, typeWildCard, true)
-        if status != noErr {
-            logger.info("Not allowed to control Ghostty: \(status, privacy: .public)")
-        }
-        return status == noErr
     }
 }

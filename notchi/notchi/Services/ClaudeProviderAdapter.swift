@@ -60,6 +60,7 @@ struct ClaudeProviderAdapter: AgentProviderAdapter {
             spawnedAgentId: envelope.spawnedAgentId,
             runningSubagents: envelope.runningSubagents,
             t3ThreadId: envelope.t3ThreadId,
+            rexPaneId: envelope.rexPaneId,
             t3DelegatedThreadId: envelope.t3DelegatedThreadId
         )
     }
