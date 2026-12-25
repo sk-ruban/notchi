@@ -89,15 +89,16 @@ struct TerminalJumpService {
     /// Shows the session's exact place in its host app, and returns whether that brought the app forward.
     private func showAction(for session: SessionData, in hostBundleIdentifier: String?) -> (@MainActor () async -> Bool)? {
         switch hostBundleIdentifier {
-        case T3ThreadOpener.bundleIdentifier: t3ThreadOpenAction(session)
+        case T3ThreadOpener.bundleIdentifier:
+            return t3ThreadOpenAction(session)
         case RexPaneFocuser.bundleIdentifier:
-            rexPaneFocusAction(session).map { focusPane in
-                {
-                    await focusPane()
-                    return false
-                }
+            guard let focusPane = rexPaneFocusAction(session) else { return nil }
+            return {
+                await focusPane()
+                return false
             }
-        default: nil
+        default:
+            return nil
         }
     }
 
