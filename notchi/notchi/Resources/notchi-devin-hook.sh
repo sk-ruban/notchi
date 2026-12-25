@@ -118,6 +118,11 @@ if hook_event in PROCESS_CONTEXT_EVENTS:
     if process_id:
         output['devin_process_id'] = process_id
 
+# The Rex pane the agent's terminal is in.
+rex_pane_id = os.environ.get('REX_BLOCK')
+if rex_pane_id:
+    output['rex_pane_id'] = rex_pane_id
+
 if hook_event == 'UserPromptSubmit':
     prompt = input_data.get('prompt', '')
     if prompt:

@@ -18,6 +18,8 @@ struct TerminalJumpService {
     private let tabFocusAction: @MainActor (_ processId: pid_t, _ hostProcessId: pid_t) -> (@MainActor () async -> Void)?
     /// Returns nil when nothing can say which T3 Code thread the session is in.
     private let t3ThreadOpenAction: @MainActor (SessionData) -> (@MainActor () async -> Bool)?
+    /// Returns nil when nothing can say which Rex pane the session is in.
+    private let rexPaneFocusAction: @MainActor (SessionData) -> (@MainActor () async -> Void)?
 
     init(
         openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
@@ -26,7 +28,8 @@ struct TerminalJumpService {
         activateProcess: @escaping @MainActor (pid_t) -> Bool = Self.defaultActivateProcess,
         activateApplication: @escaping @MainActor (String) -> Bool = Self.defaultActivateApplication,
         tabFocusAction: @escaping @MainActor (pid_t, pid_t) -> (@MainActor () async -> Void)? = GhosttyTabFocuser.focusAction,
-        t3ThreadOpenAction: @escaping @MainActor (SessionData) -> (@MainActor () async -> Bool)? = T3ThreadOpener.openAction
+        t3ThreadOpenAction: @escaping @MainActor (SessionData) -> (@MainActor () async -> Bool)? = T3ThreadOpener.openAction,
+        rexPaneFocusAction: @escaping @MainActor (SessionData) -> (@MainActor () async -> Void)? = RexPaneFocuser.focusAction
     ) {
         self.openURL = openURL
         self.processSnapshot = processSnapshot
@@ -35,6 +38,7 @@ struct TerminalJumpService {
         self.activateApplication = activateApplication
         self.tabFocusAction = tabFocusAction
         self.t3ThreadOpenAction = t3ThreadOpenAction
+        self.rexPaneFocusAction = rexPaneFocusAction
     }
 
     @discardableResult
@@ -46,9 +50,8 @@ struct TerminalJumpService {
 
         if let processId = Self.hostBackedProcessId(for: session),
            let hostProcessId = terminalProcessID(hosting: processId) {
-            if bundleIdentifierForProcess(hostProcessId) == T3ThreadOpener.bundleIdentifier,
-               let openThread = t3ThreadOpenAction(session) {
-                return self.openThread(openThread, orActivate: { activateProcess(hostProcessId) })
+            if let showSession = showAction(for: session, in: bundleIdentifierForProcess(hostProcessId)) {
+                return show(showSession, orActivate: { activateProcess(hostProcessId) })
             }
             guard let focusTab = tabFocusAction(processId, hostProcessId) else {
                 return activateProcess(hostProcessId)
@@ -61,13 +64,9 @@ struct TerminalJumpService {
             return true
         }
 
-        // A session already running when notchi started has no known host until its next prompt, but its
-        // thread id alone says it is T3 Code.
-        let t3HostBundleIdentifier = session.t3ThreadId == nil ? nil : T3ThreadOpener.bundleIdentifier
-        if let hostBundleIdentifier = session.hostBundleIdentifier ?? t3HostBundleIdentifier {
-            if hostBundleIdentifier == T3ThreadOpener.bundleIdentifier,
-               let openThread = t3ThreadOpenAction(session) {
-                return self.openThread(openThread, orActivate: { activateApplication(hostBundleIdentifier) })
+        if let hostBundleIdentifier = session.hostBundleIdentifier ?? Self.impliedHostBundleIdentifier(of: session) {
+            if let showSession = showAction(for: session, in: hostBundleIdentifier) {
+                return show(showSession, orActivate: { activateApplication(hostBundleIdentifier) })
             }
             return activateApplication(hostBundleIdentifier)
         }
@@ -79,12 +78,35 @@ struct TerminalJumpService {
         return false
     }
 
-    private func openThread(
-        _ openThread: @escaping @MainActor () async -> Bool,
+    /// The host a session's own ids give away when its process can't: Rex runs terminals outside its app, and
+    /// a session already running when notchi started has no known process until its next prompt.
+    private static func impliedHostBundleIdentifier(of session: SessionData) -> String? {
+        if session.t3ThreadId != nil { return T3ThreadOpener.bundleIdentifier }
+        if session.rexPaneId != nil { return RexPaneFocuser.bundleIdentifier }
+        return nil
+    }
+
+    /// Shows the session's exact place in its host app, and returns whether that brought the app forward.
+    private func showAction(for session: SessionData, in hostBundleIdentifier: String?) -> (@MainActor () async -> Bool)? {
+        switch hostBundleIdentifier {
+        case T3ThreadOpener.bundleIdentifier: t3ThreadOpenAction(session)
+        case RexPaneFocuser.bundleIdentifier:
+            rexPaneFocusAction(session).map { focusPane in
+                {
+                    await focusPane()
+                    return false
+                }
+            }
+        default: nil
+        }
+    }
+
+    private func show(
+        _ showSession: @escaping @MainActor () async -> Bool,
         orActivate activate: @escaping @MainActor () -> Bool
     ) -> Bool {
         Task {
-            if await !openThread() {
+            if await !showSession() {
                 _ = activate()
             }
         }

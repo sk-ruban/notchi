@@ -283,6 +283,7 @@ final class SessionStore {
         session.updateCodexRuntime(processId: event.codexProcessId, origin: event.codexOrigin)
         session.updateDevinRuntime(processId: event.devinProcessId)
         session.updateT3ThreadId(event.t3ThreadId)
+        session.updateRexPaneId(event.rexPaneId)
         recordT3Delegation(from: event, parent: session)
         lookUpT3DelegationIfNeeded(for: session)
         if event.claudeProcessId != nil, let processId = session.claudeProcessId {

@@ -202,6 +202,11 @@ t3_thread_id = text_or_none(os.environ.get('T3CODE_THREAD_ID'))
 if t3_thread_id:
     output['t3_thread_id'] = t3_thread_id
 
+# The Rex pane the agent's terminal is in.
+rex_pane_id = text_or_none(os.environ.get('REX_BLOCK'))
+if rex_pane_id:
+    output['rex_pane_id'] = rex_pane_id
+
 T3_DELEGATE_TOOL = 'mcp__t3-code__delegate_task'
 # How deep the result is searched. The deepest shape seen in the wild is a dict holding a list of text
 # blocks whose text is the JSON, five levels down.

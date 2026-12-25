@@ -371,6 +371,29 @@ final class HookScriptImportIsolationTests: XCTestCase {
         XCTAssertEqual(envelope.t3ThreadId, Self.t3ThreadId)
     }
 
+    private static let rexPaneId = "block:01a2aaab-22ca-7dee-a34b-0585505f3399"
+
+    func testEveryHookForwardsTheRexPaneItRunsIn() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        var forwardedPaneIds: [String: String] = [:]
+        for scriptName in Self.bundledHookNames {
+            let sessionId = "rex-\(scriptName)"
+            forwardedPaneIds[scriptName] = try await deliver(
+                scriptName: scriptName,
+                sessionId: sessionId,
+                payload: #"{"hook_event_name":"Stop","session_id":"\#(sessionId)","cwd":"/tmp"}"#,
+                extraEnvironment: ["REX_BLOCK": Self.rexPaneId]
+            ).rexPaneId
+        }
+
+        XCTAssertEqual(forwardedPaneIds, [
+            "notchi-hook": Self.rexPaneId,
+            "notchi-codex-hook": Self.rexPaneId,
+            "notchi-devin-hook": Self.rexPaneId,
+        ])
+    }
+
     func testClaudeHookForwardsNoT3CodeThreadOutsideT3Code() async throws {
         try skipUnlessStdlibPythonRuns()
 

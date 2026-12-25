@@ -86,6 +86,7 @@ struct AgentHookEnvelope: Decodable, Sendable {
     let spawnedAgentId: String?
     let runningSubagents: [RunningSubagent]?
     let t3ThreadId: String?
+    let rexPaneId: String?
     let t3DelegatedThreadId: String?
 
     enum CodingKeys: String, CodingKey {
@@ -111,6 +112,7 @@ struct AgentHookEnvelope: Decodable, Sendable {
         case spawnedAgentId = "spawned_agent_id"
         case runningSubagents = "running_subagents"
         case t3ThreadId = "t3_thread_id"
+        case rexPaneId = "rex_pane_id"
         case t3DelegatedThreadId = "t3_delegated_thread_id"
     }
 
@@ -142,6 +144,7 @@ struct AgentHookEnvelope: Decodable, Sendable {
         spawnedAgentId = try container.decodeIfPresent(String.self, forKey: .spawnedAgentId)
         runningSubagents = try container.decodeIfPresent([RunningSubagent].self, forKey: .runningSubagents)
         t3ThreadId = try container.decodeIfPresent(String.self, forKey: .t3ThreadId)
+        rexPaneId = try container.decodeIfPresent(String.self, forKey: .rexPaneId)
         t3DelegatedThreadId = try container.decodeIfPresent(String.self, forKey: .t3DelegatedThreadId)
     }
 }
@@ -192,6 +195,8 @@ struct HookEvent: Sendable {
     let runningSubagents: [RunningSubagent]?
     /// The T3 Code thread the session runs in; nil outside T3 Code.
     let t3ThreadId: String?
+    /// The Rex pane the session runs in; nil outside Rex.
+    let rexPaneId: String?
     /// The thread of the delegate a parent's T3 Code delegate call started, read from that call's result.
     let t3DelegatedThreadId: String?
     /// Set when the session runs on Devin's servers and notchi follows it through Devin's API.
@@ -234,6 +239,7 @@ struct HookEvent: Sendable {
         spawnedAgentId: String? = nil,
         runningSubagents: [RunningSubagent]? = nil,
         t3ThreadId: String? = nil,
+        rexPaneId: String? = nil,
         t3DelegatedThreadId: String? = nil,
         devinCloudSession: DevinCloudSessionInfo? = nil
     ) {
@@ -265,6 +271,7 @@ struct HookEvent: Sendable {
         self.spawnedAgentId = spawnedAgentId
         self.runningSubagents = runningSubagents
         self.t3ThreadId = t3ThreadId
+        self.rexPaneId = rexPaneId
         self.t3DelegatedThreadId = t3DelegatedThreadId
         self.devinCloudSession = devinCloudSession
     }
