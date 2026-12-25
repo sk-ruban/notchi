@@ -16,6 +16,8 @@ struct TerminalJumpService {
     private let activateApplication: @MainActor (String) -> Bool
     /// Returns nil when bringing the host app forward is all there is to do.
     private let tabFocusAction: @MainActor (_ processId: pid_t, _ hostProcessId: pid_t) -> (@MainActor () async -> Void)?
+    /// Returns nil when nothing can say which T3 Code thread the session is in.
+    private let t3ThreadOpenAction: @MainActor (SessionData) -> (@MainActor () async -> Bool)?
 
     init(
         openURL: @escaping (URL) -> Bool = { NSWorkspace.shared.open($0) },
@@ -23,7 +25,8 @@ struct TerminalJumpService {
         bundleIdentifierForProcess: @escaping @MainActor (pid_t) -> String? = Self.defaultBundleIdentifier,
         activateProcess: @escaping @MainActor (pid_t) -> Bool = Self.defaultActivateProcess,
         activateApplication: @escaping @MainActor (String) -> Bool = Self.defaultActivateApplication,
-        tabFocusAction: @escaping @MainActor (pid_t, pid_t) -> (@MainActor () async -> Void)? = GhosttyTabFocuser.focusAction
+        tabFocusAction: @escaping @MainActor (pid_t, pid_t) -> (@MainActor () async -> Void)? = GhosttyTabFocuser.focusAction,
+        t3ThreadOpenAction: @escaping @MainActor (SessionData) -> (@MainActor () async -> Bool)? = T3ThreadOpener.openAction
     ) {
         self.openURL = openURL
         self.processSnapshot = processSnapshot
@@ -31,6 +34,7 @@ struct TerminalJumpService {
         self.activateProcess = activateProcess
         self.activateApplication = activateApplication
         self.tabFocusAction = tabFocusAction
+        self.t3ThreadOpenAction = t3ThreadOpenAction
     }
 
     @discardableResult
@@ -42,6 +46,10 @@ struct TerminalJumpService {
 
         if let processId = Self.hostBackedProcessId(for: session),
            let hostProcessId = terminalProcessID(hosting: processId) {
+            if bundleIdentifierForProcess(hostProcessId) == T3ThreadOpener.bundleIdentifier,
+               let openThread = t3ThreadOpenAction(session) {
+                return self.openThread(openThread, orActivate: { activateProcess(hostProcessId) })
+            }
             guard let focusTab = tabFocusAction(processId, hostProcessId) else {
                 return activateProcess(hostProcessId)
             }
@@ -53,7 +61,14 @@ struct TerminalJumpService {
             return true
         }
 
-        if let hostBundleIdentifier = session.hostBundleIdentifier {
+        // A session already running when notchi started has no known host until its next prompt, but its
+        // thread id alone says it is T3 Code.
+        let t3HostBundleIdentifier = session.t3ThreadId == nil ? nil : T3ThreadOpener.bundleIdentifier
+        if let hostBundleIdentifier = session.hostBundleIdentifier ?? t3HostBundleIdentifier {
+            if hostBundleIdentifier == T3ThreadOpener.bundleIdentifier,
+               let openThread = t3ThreadOpenAction(session) {
+                return self.openThread(openThread, orActivate: { activateApplication(hostBundleIdentifier) })
+            }
             return activateApplication(hostBundleIdentifier)
         }
 
@@ -64,12 +79,24 @@ struct TerminalJumpService {
         return false
     }
 
+    private func openThread(
+        _ openThread: @escaping @MainActor () async -> Bool,
+        orActivate activate: @escaping @MainActor () -> Bool
+    ) -> Bool {
+        Task {
+            if await !openThread() {
+                _ = activate()
+            }
+        }
+        return true
+    }
+
     func hostBundleIdentifier(hosting processId: pid_t) -> String? {
         terminalProcessID(hosting: processId).flatMap(bundleIdentifierForProcess)
     }
 
     nonisolated static func devinDesktopSessionURL(sessionId: String) -> URL? {
-        guard let encodedSessionId = sessionId.addingPercentEncoding(withAllowedCharacters: threadIDAllowedCharacters) else {
+        guard let encodedSessionId = percentEncodedPathComponent(sessionId) else {
             return nil
         }
         return URL(string: "devin://session/\(encodedSessionId)")
@@ -86,11 +113,15 @@ struct TerminalJumpService {
     nonisolated static func codexDesktopThreadURL(threadId: String) -> URL? {
         let trimmedThreadId = threadId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedThreadId.isEmpty,
-              let encodedThreadId = trimmedThreadId.addingPercentEncoding(withAllowedCharacters: threadIDAllowedCharacters) else {
+              let encodedThreadId = percentEncodedPathComponent(trimmedThreadId) else {
             return nil
         }
 
         return URL(string: "codex://threads/\(encodedThreadId)")
+    }
+
+    nonisolated static func percentEncodedPathComponent(_ component: String) -> String? {
+        component.addingPercentEncoding(withAllowedCharacters: threadIDAllowedCharacters)
     }
 
     private func terminalProcessID(hosting processId: pid_t) -> pid_t? {

@@ -38,4 +38,20 @@ nonisolated enum T3ThreadLineageReader {
             title: fields[2].isEmpty ? nil : String(fields[2])
         )
     }
+
+    /// The thread a Codex session runs in; nil when T3 Code didn't start it or the database can't say.
+    static func threadId(ofCodexSession sessionId: String, databaseURL: URL = databaseURL) -> String? {
+        guard FileManager.default.fileExists(atPath: databaseURL.path) else { return nil }
+        let session = sessionId.replacingOccurrences(of: "'", with: "''")
+        let query = """
+            SELECT thread_id
+            FROM orchestration_v2_projection_provider_threads
+            WHERE driver = 'codex'
+              AND thread_id IS NOT NULL
+              AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = '\(session)'
+            ORDER BY updated_at DESC
+            LIMIT 1;
+            """
+        return CodexFileSystem.runSQLite(query: query, databasePath: databaseURL.path, readOnly: true)
+    }
 }
