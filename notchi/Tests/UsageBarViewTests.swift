@@ -14,6 +14,17 @@ final class UsageBarViewTests: XCTestCase {
         }
     }
 
+    func testPaceIsHiddenWhenUsageIsStale() {
+        let quota = QuotaPeriod(utilization: 80, resetDate: Date(timeIntervalSinceNow: 3 * 3_600), windowLength: 5 * 3_600)
+        for (stale, expectsPace) in [(false, true), (true, false)] {
+            let view = UsageBarView(
+                usage: quota, isLoading: false,
+                error: nil, statusMessage: nil, isStale: stale, recoveryAction: .none
+            )
+            XCTAssertEqual(view.pace != nil, expectsPace)
+        }
+    }
+
     func testUnlimitedLabelDimsWhenUsageIsStale() {
         for (stale, expected) in [(false, TerminalColors.secondaryText), (true, TerminalColors.dimmedText)] {
             let view = UsageBarView(

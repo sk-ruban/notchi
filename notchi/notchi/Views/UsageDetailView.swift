@@ -617,6 +617,7 @@ struct UsageDetailView: View {
 private struct UsageProgressBar: View {
     let percentUsed: Int
     let color: Color
+    var evenPercent: Double?
 
     var body: some View {
         GeometryReader { geometry in
@@ -626,6 +627,9 @@ private struct UsageProgressBar: View {
                 RoundedRectangle(cornerRadius: 3)
                     .fill(color)
                     .frame(width: geometry.size.width * Double(min(max(percentUsed, 0), 100)) / 100)
+                if let evenPercent {
+                    UsagePaceTick(evenPercent: evenPercent)
+                }
             }
         }
         .frame(height: 5)
@@ -634,6 +638,8 @@ private struct UsageProgressBar: View {
 
 struct UsagePeriodRowView: View {
     let display: UsagePeriodDisplay
+
+    @State private var isLabelHovered = false
 
     var body: some View {
         let color = display.isStale
@@ -651,6 +657,12 @@ struct UsagePeriodRowView: View {
                         .panelFont(size: 10)
                         .foregroundColor(TerminalColors.secondaryText)
                         .lineLimit(1)
+                } else if let runOutText = display.runOutText, !isLabelHovered {
+                    Text(runOutText)
+                        .panelFont(size: 10)
+                        .foregroundColor(TerminalColors.amber)
+                        .lineLimit(1)
+                        .accessibilityLabel(display.spokenTimes)
                 } else if let resetText = display.resetText {
                     Text(resetText)
                         .panelFont(size: 10)
@@ -664,7 +676,9 @@ struct UsagePeriodRowView: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            UsageProgressBar(percentUsed: display.percentUsed, color: color)
+            .contentShape(Rectangle())
+            .onHover { isLabelHovered = $0 }
+            UsageProgressBar(percentUsed: display.percentUsed, color: color, evenPercent: display.evenPercent)
         }
     }
 }

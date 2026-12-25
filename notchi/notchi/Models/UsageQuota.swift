@@ -20,13 +20,13 @@ nonisolated struct UsageResponse: Decodable {
     var modelWeekly: (name: String, period: QuotaPeriod)? {
         if let entry = limits?.first(where: { $0.kind == "weekly_scoped" && $0.scope?.model != nil }) {
             let name = entry.scope?.model?.displayName ?? String(localized: "Model")
-            return (name, QuotaPeriod(utilization: entry.percent, resetsAt: entry.resetsAt))
+            return (name, QuotaPeriod(utilization: entry.percent, resetsAt: entry.resetsAt, windowLength: QuotaWindow.weekly))
         }
         if let sevenDayOpus {
-            return ("Opus", sevenDayOpus)
+            return ("Opus", sevenDayOpus.lasting(QuotaWindow.weekly))
         }
         if let sevenDaySonnet {
-            return ("Sonnet", sevenDaySonnet)
+            return ("Sonnet", sevenDaySonnet.lasting(QuotaWindow.weekly))
         }
         return nil
     }
@@ -72,13 +72,22 @@ nonisolated struct ExtraUsage: Codable, Equatable {
     }
 }
 
+nonisolated enum QuotaWindow {
+    static let session: TimeInterval = 5 * 3_600
+    static let daily: TimeInterval = 86_400
+    static let weekly: TimeInterval = 7 * daily
+}
+
 nonisolated struct QuotaPeriod: Codable, Equatable, Sendable {
     let utilization: Double
     let resetsAt: String?
+    /// Seconds from one reset to the next, when known.
+    var windowLength: TimeInterval?
 
     enum CodingKeys: String, CodingKey {
         case utilization
         case resetsAt = "resets_at"
+        case windowLength = "window_length"
     }
 
     var usagePercentage: Int {
@@ -100,7 +109,10 @@ nonisolated struct QuotaPeriod: Codable, Equatable, Sendable {
         let now = Date()
         guard resetDate > now else { return nil }
 
-        let interval = resetDate.timeIntervalSince(now)
+        return Self.formattedDuration(resetDate.timeIntervalSince(now))
+    }
+
+    static func formattedDuration(_ interval: TimeInterval) -> String? {
         let hours = Int(interval) / 3600
 
         let formatter = DateComponentsFormatter()
@@ -113,8 +125,15 @@ nonisolated struct QuotaPeriod: Codable, Equatable, Sendable {
 }
 
 extension QuotaPeriod {
-    nonisolated init(utilization: Double, resetDate: Date?) {
+    nonisolated init(utilization: Double, resetDate: Date?, windowLength: TimeInterval? = nil) {
         self.utilization = utilization
         self.resetsAt = resetDate.map { ISO8601Timestamps.fractional.string(from: $0) }
+        self.windowLength = windowLength
+    }
+
+    nonisolated func lasting(_ windowLength: TimeInterval) -> QuotaPeriod {
+        var period = self
+        period.windowLength = windowLength
+        return period
     }
 }
