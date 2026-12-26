@@ -76,6 +76,18 @@ final class NotchPanelManager {
         isCollapsedHovered ? Self.makeCollapsedHoverRect(baseRect: collapsedBaseRect) : collapsedBaseRect
     }
 
+    /// Covers the closed notch and the usage heads-up hanging below it.
+    var headsUpRect: CGRect {
+        let collapsedRect = activeCollapsedRect
+        let width = max(UsageHeadsUpView.minimumWidth, collapsedRect.width)
+        return CGRect(
+            x: collapsedRect.midX - width / 2,
+            y: collapsedRect.minY - UsageHeadsUpView.height,
+            width: width,
+            height: collapsedRect.height + UsageHeadsUpView.height
+        )
+    }
+
     var collapsedTrackingRect: CGRect {
         Self.makeCollapsedHoverRect(baseRect: notchRect)
     }

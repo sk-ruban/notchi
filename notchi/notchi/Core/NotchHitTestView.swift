@@ -8,7 +8,8 @@ final class NotchHitTestView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let window, let manager = panelManager else { return nil }
         let screenPoint = window.convertPoint(toScreen: convert(point, to: nil))
-        let activeRect = manager.isExpanded ? manager.panelRect : manager.activeCollapsedRect
+        let collapsedRect = UsageHeadsUpService.shared.current == nil ? manager.activeCollapsedRect : manager.headsUpRect
+        let activeRect = manager.isExpanded ? manager.panelRect : collapsedRect
         guard activeRect.contains(screenPoint) else { return nil }
         return super.hitTest(point)
     }
