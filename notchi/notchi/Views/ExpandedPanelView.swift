@@ -125,13 +125,18 @@ struct ExpandedPanelView: View {
         openSubagentId.flatMap { effectiveSession?.feedSubagent(id: $0) }
     }
 
-    private var hoveredSession: SessionData? {
-        guard let hoveredSessionId else { return nil }
-        return sessionStore.sortedSessions.first { $0.id == hoveredSessionId }
+    private var usageContextSession: SessionData? {
+        Self.usageContextSession(sessionStore: sessionStore, hoveredSessionId: hoveredSessionId)
     }
 
-    private var usageContextSession: SessionData? {
-        hoveredSession ?? effectiveSession
+    private static func usageContextSession(sessionStore: SessionStore, hoveredSessionId: String?) -> SessionData? {
+        let hoveredSession = hoveredSessionId.flatMap { id in sessionStore.sortedSessions.first { $0.id == id } }
+        return hoveredSession ?? sessionStore.effectiveSession
+    }
+
+    static func usageContextProvider(sessionStore: SessionStore, hoveredSessionId: String?) -> AgentProvider {
+        usageContextSession(sessionStore: sessionStore, hoveredSessionId: hoveredSessionId)?.provider
+            ?? AppSettings.lastUsedAgentProvider
     }
 
     /// The Claude usage for the account being looked at, else the most recently active one.
@@ -374,6 +379,10 @@ struct ExpandedPanelView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
                         if !isShowingUsageDetail {
+                            providerOutageRow
+                                .padding(.horizontal, 12)
+                                .padding(.top, 8)
+                                .padding(.bottom, 2)
                             sharedUsageBar
                                 .padding(.horizontal, 12)
                                 .padding(.bottom, 5)
@@ -543,6 +552,14 @@ struct ExpandedPanelView: View {
         case .codex: codexUsageService.hasUnlimitedCredits
         case .devin: devinUsageService.hasNoQuota
         case .claude: false
+        }
+    }
+
+    @ViewBuilder
+    private var providerOutageRow: some View {
+        let provider = Self.usageContextProvider(sessionStore: sessionStore, hoveredSessionId: hoveredSessionId)
+        if let outage = ProviderStatusService.shared.outages[provider] {
+            ProviderOutageRow(outage: outage, provider: provider)
         }
     }
 

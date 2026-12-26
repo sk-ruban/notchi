@@ -8,6 +8,7 @@ struct UsageDetailView: View {
     let codexCostStore: CostHistoryStore
     let devinCostStore: CostHistoryStore
     let defaultProvider: AgentProvider
+    let outages: [AgentProvider: ProviderOutage]
     /// Every Claude account running notchi; with two or more, the Claude tab can switch between them.
     let claudeAccounts: [ClaudeAccountUsage]
 
@@ -50,6 +51,7 @@ struct UsageDetailView: View {
         codexCostStore: CostHistoryStore,
         devinCostStore: CostHistoryStore,
         defaultProvider: AgentProvider,
+        outages: [AgentProvider: ProviderOutage] = ProviderStatusService.shared.outages,
         claudeAccounts: [ClaudeAccountUsage] = [],
         initialClaudeAccountId: String? = nil
     ) {
@@ -60,6 +62,7 @@ struct UsageDetailView: View {
         self.codexCostStore = codexCostStore
         self.devinCostStore = devinCostStore
         self.defaultProvider = defaultProvider
+        self.outages = outages
         self.claudeAccounts = claudeAccounts
         _selectedClaudeAccountId = State(initialValue: initialClaudeAccountId)
         _selectedTab = State(initialValue: .provider(defaultProvider))
@@ -474,6 +477,9 @@ struct UsageDetailView: View {
                 Text(resolvedProvider.displayName)
                     .panelFont(size: 16, weight: .bold)
                     .foregroundColor(TerminalColors.primaryText)
+                if let outage = outages[resolvedProvider] {
+                    ProviderOutageDot(outage: outage, provider: resolvedProvider)
+                }
             }
 
             Spacer()
@@ -593,13 +599,18 @@ struct UsageDetailView: View {
         HStack(spacing: 4) {
             ForEach(tabs, id: \.self) { tab in
                 Button(action: { selectedTab = tab }) {
-                    Text(Self.tabTitle(tab))
-                        .panelFont(size: 14, weight: .semibold)
-                        .foregroundColor(
-                            resolvedTab == tab
-                                ? TerminalColors.primaryText
-                                : TerminalColors.dimmedText
-                        )
+                    HStack(spacing: 5) {
+                        Text(Self.tabTitle(tab))
+                            .panelFont(size: 14, weight: .semibold)
+                            .foregroundColor(
+                                resolvedTab == tab
+                                    ? TerminalColors.primaryText
+                                    : TerminalColors.dimmedText
+                            )
+                        if case .provider(let provider) = tab, let outage = outages[provider] {
+                            ProviderOutageDot(outage: outage, provider: provider)
+                        }
+                    }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 4)
                         .background(

@@ -513,6 +513,15 @@ final class NotchContentViewTests: XCTestCase {
         )
     }
 
+    func testOnlyTheIslandOnlyPanelGrowsForAnOutage() {
+        let notchHeight: CGFloat = 38
+        let growth = [ExpandedPanelMode.full, .compact, .islandOnly].map { mode in
+            NotchContentView.expandedPanelHeight(mode: mode, notchHeight: notchHeight, showsOutage: true)
+                - NotchContentView.expandedPanelHeight(mode: mode, notchHeight: notchHeight)
+        }
+        XCTAssertEqual(growth, [0, 0, 17])
+    }
+
     func testTextIsUnscaledWhenPanelIsNotEnlarged() {
         XCTAssertEqual(PanelTypography.fontScale(panelScale: 1), 1)
     }

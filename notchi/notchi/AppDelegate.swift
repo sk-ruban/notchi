@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             await CodexUsageService.shared.startPolling()
             await DevinUsageService.shared.startPolling()
             await DevinCloudService.shared.startPolling()
+            await ProviderStatusService.shared.startPolling()
             await CostHistoryStore.shared.start()
             await CostHistoryStore.sharedCodex.start()
             await CostHistoryStore.sharedDevin.start()
@@ -98,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         ClaudeUsageServices.shared.stopPolling()
         CodexUsageService.shared.stopPolling()
         DevinUsageService.shared.stopPolling()
+        ProviderStatusService.shared.stopPolling()
         DevinCloudService.shared.stopPolling()
     }
 
@@ -267,6 +269,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             ClaudeUsageServices.shared.startPolling(afterSystemWake: true)
             Task { await CodexUsageService.shared.refreshFromAPI() }
             Task { await DevinUsageService.shared.refresh() }
+            Task { await ProviderStatusService.shared.refresh() }
         }
     }
 
