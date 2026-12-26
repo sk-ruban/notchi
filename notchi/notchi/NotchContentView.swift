@@ -70,6 +70,7 @@ struct NotchContentView: View {
     var usageService: ClaudeUsageService = .shared
     var codexUsageService: CodexUsageService = .shared
     var devinUsageService: DevinUsageService = .shared
+    var providerStatusService: ProviderStatusService = .shared
     var haptics: HapticService = .shared
     var animationVisibility: AnimationVisibility = .shared
     @Environment(\.accessibilityReduceMotion) var accessibilityReduceMotion
@@ -415,22 +416,29 @@ struct NotchContentView: View {
     }
 
     static let islandOnlyPanelHeight: CGFloat = 155
+    /// Keeps the outage line below the grass, which fills the rest of the island-only panel.
+    static let islandOnlyOutageHeight: CGFloat = 17
     static let expandedHeaderTopPadding: CGFloat = 4
 
     static var expandedHeaderRowHeight: CGFloat {
         PanelHeaderButton.baseSize + expandedHeaderTopPadding
     }
 
-    static func expandedPanelHeight(mode: ExpandedPanelMode, notchHeight: CGFloat) -> CGFloat {
+    static func expandedPanelHeight(mode: ExpandedPanelMode, notchHeight: CGFloat, showsOutage: Bool = false) -> CGFloat {
         mode == .islandOnly
-            ? islandOnlyPanelHeight
+            ? islandOnlyPanelHeight + (showsOutage ? islandOnlyOutageHeight : 0)
             : NotchConstants.expandedContentHeight(notchHeight: notchHeight)
     }
 
     private var panelScale: CGFloat { panelManager.panelScale }
 
     private var expandedPanelHeight: CGFloat {
-        Self.expandedPanelHeight(mode: panelMode, notchHeight: notchSize.height)
+        let provider = ExpandedPanelView.usageContextProvider(sessionStore: sessionStore, hoveredSessionId: hoveredSessionId)
+        return Self.expandedPanelHeight(
+            mode: panelMode,
+            notchHeight: notchSize.height,
+            showsOutage: providerStatusService.outages[provider] != nil
+        )
     }
 
     private static let islandBadgeLeadingInset: CGFloat = 30
@@ -785,6 +793,14 @@ struct NotchContentView: View {
     private func ringSlot(side: NotchSide) -> some View {
         if let collapsedRingContent, !isLaunchWaveActive {
             UsageRingView(content: collapsedRingContent, isStale: ringIsStale)
+                .overlay(alignment: .topTrailing) {
+                    if let outage = providerStatusService.outages[ringProvider] {
+                        ProviderOutageDot(outage: outage, provider: ringProvider)
+                            .padding(1.5)
+                            .background(Circle().fill(.black))
+                            .offset(x: 4, y: -4)
+                    }
+                }
                 .opacity(collapsedHeaderSpriteVisuals.opacity)
                 .animation(collapsedHeaderSpriteVisibilityAnimation, value: isExpanded)
                 .frame(width: sideWidth)
