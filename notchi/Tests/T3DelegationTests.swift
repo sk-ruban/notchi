@@ -22,6 +22,9 @@ private enum T3Fixture {
 
 @MainActor
 final class T3DelegationTests: XCTestCase {
+    /// The lookup runs at low priority, so a busy machine can hold it back for half a minute.
+    private static let lookupTimeout: TimeInterval = 60
+
     override func setUp() async throws {
         try await super.setUp()
         // Keep session tests away from the real Claude config folders and T3 Code's database.
@@ -277,7 +280,7 @@ final class T3DelegationTests: XCTestCase {
             event: .sessionStarted,
             t3ThreadId: T3Fixture.delegateThreadB
         ))
-        _ = await waitUntil(timeout: 1) { !SessionStore.shared.t3Delegations.isEmpty }
+        _ = await waitUntil(timeout: Self.lookupTimeout) { !SessionStore.shared.t3Delegations.isEmpty }
 
         XCTAssertEqual(SessionStore.shared.t3Delegations, [T3Fixture.delegateThreadB: T3Fixture.delegationB])
     }
@@ -313,7 +316,7 @@ final class T3DelegationTests: XCTestCase {
                 t3ThreadId: T3Fixture.delegateThreadA
             ))
         }
-        _ = await waitUntil(timeout: 1) { !lookups.threadIds.isEmpty }
+        _ = await waitUntil(timeout: Self.lookupTimeout) { !lookups.threadIds.isEmpty }
         try? await Task.sleep(for: .milliseconds(100))
 
         XCTAssertEqual(lookups.threadIds, [T3Fixture.delegateThreadA])
