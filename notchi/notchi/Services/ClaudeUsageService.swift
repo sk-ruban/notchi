@@ -44,6 +44,8 @@ final class ClaudeUsageService {
     var currentWeeklyUsage: QuotaPeriod?
     var currentModelUsage: QuotaPeriod?
     var currentModelUsageName: String?
+    /// Limits of models beyond the one in `currentModelUsage`. Not saved: the next refresh brings them back.
+    private(set) var otherModelUsages: [ModelQuota] = []
     var currentExtraUsage: ExtraUsage?
     var isUsingExtraUsage = false
     var isLoading = false
@@ -708,9 +710,10 @@ final class ClaudeUsageService {
             clearTransientState()
             currentUsage = usageResponse.fiveHour?.lasting(QuotaWindow.session)
             currentWeeklyUsage = usageResponse.sevenDay?.lasting(QuotaWindow.weekly)
-            let modelWeekly = usageResponse.modelWeekly
-            currentModelUsage = modelWeekly?.period
-            currentModelUsageName = modelWeekly?.name
+            let modelWeeklies = usageResponse.modelWeeklies
+            currentModelUsage = modelWeeklies.first?.period
+            currentModelUsageName = modelWeeklies.first?.name
+            otherModelUsages = Array(modelWeeklies.dropFirst())
             reconcileExtraUsageState(
                 with: usageResponse.extraUsage,
                 usage: usageResponse.fiveHour
@@ -1121,6 +1124,7 @@ final class ClaudeUsageService {
         currentWeeklyUsage = nil
         currentModelUsage = nil
         currentModelUsageName = nil
+        otherModelUsages = []
         currentExtraUsage = nil
         isUsingExtraUsage = false
         lastObservedExtraUsageCredits = nil
@@ -1338,6 +1342,7 @@ final class ClaudeUsageService {
             currentWeeklyUsage = nil
             currentModelUsage = nil
             currentModelUsageName = nil
+            otherModelUsages = []
             clearOAuthBackoffState()
             presentRetryableIssue(
                 noUsageMessage: String(localized: "No rate limit headers, retrying in \(Int(pollInterval))s"),

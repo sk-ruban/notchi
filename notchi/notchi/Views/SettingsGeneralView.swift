@@ -10,6 +10,7 @@ struct SettingsGeneralView: View {
     @AppStorage(AppSettings.expandOnHoverKey) private var expandOnHover = false
     @AppStorage(AppSettings.quietWhenTerminalFocusedKey) private var quietWhenTerminalFocused = true
     @AppStorage(AppSettings.isHapticFeedbackEnabledKey) private var isHapticFeedbackEnabled = true
+    @AppStorage(AppSettings.isUsageHeadsUpEnabledKey) private var isUsageHeadsUpEnabled = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
@@ -18,6 +19,13 @@ struct SettingsGeneralView: View {
             Button(action: { quietWhenTerminalFocused.toggle() }) {
                 SettingsRowView(icon: "terminal", title: "Quiet When Terminal Is Focused") {
                     ToggleSwitch(isOn: quietWhenTerminalFocused)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button(action: { isUsageHeadsUpEnabled.toggle() }) {
+                SettingsRowView(icon: "gauge.with.dots.needle.67percent", title: "Warn When a Limit Is Low") {
+                    ToggleSwitch(isOn: isUsageHeadsUpEnabled)
                 }
             }
             .buttonStyle(.plain)

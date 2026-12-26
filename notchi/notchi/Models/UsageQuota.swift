@@ -17,19 +17,25 @@ nonisolated struct UsageResponse: Decodable {
         case limits
     }
 
-    var modelWeekly: (name: String, period: QuotaPeriod)? {
-        if let entry = limits?.first(where: { $0.kind == "weekly_scoped" && $0.scope?.model != nil }) {
-            let name = entry.scope?.model?.displayName ?? String(localized: "Model")
-            return (name, QuotaPeriod(utilization: entry.percent, resetsAt: entry.resetsAt, windowLength: QuotaWindow.weekly))
+    /// Each model's own weekly limit; the first is the one the usage page shows.
+    var modelWeeklies: [ModelQuota] {
+        let scoped = (limits ?? []).filter { $0.kind == "weekly_scoped" && $0.scope?.model != nil }.map { entry in
+            ModelQuota(
+                name: entry.scope?.model?.displayName ?? String(localized: "Model"),
+                period: QuotaPeriod(utilization: entry.percent, resetsAt: entry.resetsAt, windowLength: QuotaWindow.weekly)
+            )
         }
-        if let sevenDayOpus {
-            return ("Opus", sevenDayOpus.lasting(QuotaWindow.weekly))
-        }
-        if let sevenDaySonnet {
-            return ("Sonnet", sevenDaySonnet.lasting(QuotaWindow.weekly))
-        }
-        return nil
+        guard scoped.isEmpty else { return scoped }
+        return [
+            sevenDayOpus.map { ModelQuota(name: "Opus", period: $0.lasting(QuotaWindow.weekly)) },
+            sevenDaySonnet.map { ModelQuota(name: "Sonnet", period: $0.lasting(QuotaWindow.weekly)) },
+        ].compactMap { $0 }
     }
+}
+
+nonisolated struct ModelQuota: Equatable, Sendable {
+    let name: String
+    let period: QuotaPeriod
 }
 
 nonisolated struct UsageLimitEntry: Decodable {

@@ -79,7 +79,7 @@ final class UsagePaceTests: XCTestCase {
             #"{"limits":[{"kind":"weekly_scoped","percent":10,"resets_at":null,"scope":{"model":{"display_name":"Fable"}}}]}"#,
         ] {
             let response = try JSONDecoder().decode(UsageResponse.self, from: Data(json.utf8))
-            XCTAssertEqual(response.modelWeekly?.period.windowLength, week, json)
+            XCTAssertEqual(response.modelWeeklies.first?.period.windowLength, week, json)
         }
     }
 }
