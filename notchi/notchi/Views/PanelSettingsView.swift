@@ -65,6 +65,8 @@ struct PanelSettingsView: View {
     @State private var devinHooksEnabled = AppSettings.areHooksEnabled(for: .devin)
     @State private var areHooksExpanded = false
     @State private var failedAccountKeys: Set<String> = []
+    @State private var hasHookPython = true
+    @State private var isCheckingPython = false
     @State private var codexSetup: CodexHookSetup?
     @State private var isCheckingCodex = false
     @State private var isApprovingCodex = false
@@ -115,6 +117,7 @@ struct PanelSettingsView: View {
         // The emotion analysis screen saves its key as it closes, after the path has already changed.
         .onChange(of: EmotionAnalysisCredentials.shared.revision) { _, _ in refreshEmotionAnalysisStatus() }
         .task(id: codexCheckRevision) {
+            await checkHookPython()
             await checkCodexSetup()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -205,11 +208,18 @@ struct PanelSettingsView: View {
 
     private var hooksProviderList: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if !hasHookPython {
+                DeveloperToolsSetupView(
+                    isChecking: isCheckingPython,
+                    install: DeveloperTools.requestInstall,
+                    recheck: refreshHookStatuses
+                )
+            }
             ForEach(ClaudeAccountStore.shared.accounts) { account in
                 claudeAccountRow(account)
             }
             hookProviderRow(for: .codex, status: codexHooksStatus)
-            if codexHooksStatus == .installed, codexSetup?.readiness != .approved || didApproveCodex {
+            if hasHookPython, codexHooksStatus == .installed, codexSetup?.readiness != .approved || didApproveCodex {
                 CodexHookSetupView(
                     setup: codexSetup,
                     isChecking: isCheckingCodex,
@@ -236,7 +246,7 @@ struct PanelSettingsView: View {
             dotColor: provider.accentColor,
             title: provider.displayName,
             detail: nil,
-            badge: provider == .codex && status == .installed ? codexSetupBadge() : hookProviderStatus(status),
+            badge: provider == .codex && status == .installed && hasHookPython ? codexSetupBadge() : hookProviderStatus(status),
             isOn: hooksEnabled(for: provider),
             isAvailable: status != .providerUnavailable,
             toggle: { toggleHooks(for: provider) },
@@ -542,6 +552,10 @@ struct PanelSettingsView: View {
             return StatusBadge(text: String(localized: "Error"), color: TerminalColors.red)
         }
 
+        guard hasHookPython else {
+            return StatusBadge(text: String(localized: "Set Up"), color: TerminalColors.amber)
+        }
+
         if codexHooksStatus == .installed, codexSetup?.readiness != .approved {
             return codexSetupBadge(includeProvider: true)
         }
@@ -566,6 +580,8 @@ struct PanelSettingsView: View {
 
     private func hookProviderStatus(_ status: AgentHookInstallStatus) -> StatusBadge {
         switch status {
+        case .installed where !hasHookPython:
+            StatusBadge(text: String(localized: "Set Up"), color: TerminalColors.amber)
         case .installed:
             StatusBadge(text: String(localized: "Installed"), color: TerminalColors.green)
         case .notInstalled:
@@ -604,6 +620,12 @@ struct PanelSettingsView: View {
         case .unverified:
             return StatusBadge(text: String(localized: "Not Verified"), color: TerminalColors.amber)
         }
+    }
+
+    private func checkHookPython() async {
+        isCheckingPython = true
+        hasHookPython = await Task.detached(priority: .utility) { DeveloperTools.hasPython() }.value
+        isCheckingPython = false
     }
 
     private func approveCodexHooks() {

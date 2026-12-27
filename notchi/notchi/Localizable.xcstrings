@@ -1010,6 +1010,40 @@
         }
       }
     },
+    "Finish Apple’s installer, then check again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple のインストーラを完了してから、もう一度確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple 설치 프로그램을 완료한 다음 다시 확인하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hoàn tất trình cài đặt của Apple rồi kiểm tra lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成 Apple 的安装程序，然后重新检查。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完成 Apple 的安裝程式，然後重新檢查。"
+          }
+        }
+      }
+    },
     "Folder" : {
       "comment" : "Label for a Claude account's config folder path in its settings.",
       "localizations" : {
@@ -6847,6 +6881,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無"
+          }
+        }
+      }
+    },
+    "Notchi needs Apple’s free developer tools to follow your sessions. Without them, none will show up." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi がセッションを追跡するには、Apple の無料のデベロッパツールが必要です。ないとセッションは表示されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi가 세션을 추적하려면 Apple의 무료 개발자 도구가 필요합니다. 없으면 세션이 표시되지 않습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi cần bộ công cụ dành cho nhà phát triển miễn phí của Apple để theo dõi các phiên của bạn. Nếu không có, sẽ không phiên nào hiển thị."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi 需要 Apple 的免费开发者工具才能跟踪你的会话。没有它们，将不会显示任何会话。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi 需要 Apple 的免費開發者工具才能追蹤你的工作階段。沒有它們，將不會顯示任何工作階段。"
           }
         }
       }
