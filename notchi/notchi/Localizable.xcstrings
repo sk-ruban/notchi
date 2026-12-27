@@ -3571,36 +3571,70 @@
         }
       }
     },
-    "Approve Notchi’s hooks to show your Codex mascot." : {
+    "Approve" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notchi のフックを承認すると Codex のマスコットが表示されます。"
+            "value" : "承認"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notchi의 후크를 승인하면 Codex 마스코트가 표시됩니다."
+            "value" : "승인"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Phê duyệt các hook của Notchi để hiển thị linh vật Codex của bạn."
+            "value" : "Phê duyệt"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "批准 Notchi 的钩子以显示你的 Codex 吉祥物。"
+            "value" : "批准"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "核准 Notchi 的鉤子以顯示你的 Codex 吉祥物。"
+            "value" : "核准"
+          }
+        }
+      }
+    },
+    "Approving…" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "承認中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "승인 중…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang phê duyệt…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在批准…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在核准…"
           }
         }
       }
@@ -4192,6 +4226,40 @@
         }
       }
     },
+    "Codex found an error in its config.toml, so it isn’t loading any hooks. Fix the file in ~/.codex, then check again." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codexの config.toml にエラーがあるため、フックが読み込まれていません。~/.codex のファイルを修正してから、もう一度確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex의 config.toml에 오류가 있어 후크를 불러오지 못하고 있습니다. ~/.codex에 있는 파일을 수정한 뒤 다시 확인하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex phát hiện lỗi trong config.toml nên không tải hook nào. Hãy sửa tệp trong ~/.codex rồi kiểm tra lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 的 config.toml 有错误，因此未加载任何钩子。请修复 ~/.codex 中的该文件，然后重新检查。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 的 config.toml 有錯誤，因此未載入任何鉤子。請修正 ~/.codex 中的該檔案，然後重新檢查。"
+          }
+        }
+      }
+    },
     "Codex Needs Approval" : {
       "localizations" : {
         "ja" : {
@@ -4710,6 +4778,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法開啟「終端機」。請複製指令並貼到你的終端機中。"
+          }
+        }
+      }
+    },
+    "Couldn’t approve from here. Approve it in Codex instead:" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ここからは承認できませんでした。代わりに Codex で承認してください："
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "여기에서 승인하지 못했습니다. 대신 Codex에서 승인하세요:"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể phê duyệt từ đây. Hãy phê duyệt trong Codex:"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在此处批准。请改为在 Codex 中批准："
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法在此處核准。請改為在 Codex 中核准："
           }
         }
       }
@@ -8791,6 +8893,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "逾時"
+          }
+        }
+      }
+    },
+    "To show your Codex mascot, let Codex run Notchi’s script. It runs when a chat starts, when you send a message and when Codex finishes." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex のマスコットを表示するには、Codex に Notchi のスクリプトの実行を許可してください。チャットの開始時、メッセージの送信時、Codex の完了時に実行されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codex 마스코트를 표시하려면 Codex가 Notchi의 스크립트를 실행하도록 허용하세요. 채팅이 시작될 때, 메시지를 보낼 때, Codex가 완료할 때 실행됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Để hiển thị linh vật Codex, hãy cho phép Codex chạy tập lệnh của Notchi. Tập lệnh chạy khi bắt đầu trò chuyện, khi bạn gửi tin nhắn và khi Codex hoàn tất."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要显示你的 Codex 吉祥物，请允许 Codex 运行 Notchi 的脚本。它会在聊天开始、你发送消息以及 Codex 完成时运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要顯示你的 Codex 吉祥物，請允許 Codex 執行 Notchi 的指令碼。它會在聊天開始、你傳送訊息以及 Codex 完成時執行。"
           }
         }
       }

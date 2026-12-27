@@ -319,6 +319,42 @@ final class CodexHookInstallerTests: XCTestCase {
         XCTAssertFalse(CodexHookInstaller.isFeatureEnabled(in: "[features]\nhooks = false\n"))
     }
 
+    // Codex saves each approval under the hook's position, so moving a hook drops its approval.
+    func testReinstallKeepsTheOrderWhenAnotherToolAddedAHookAfterNotchi() throws {
+        let otherCommand = "/tmp/other-tool.sh"
+        let existing = Data(#"""
+        {"hooks": {"SessionStart": [
+            {"matcher": "startup|resume", "hooks": [{"type": "command", "command": "\#(Self.hookCommand)"}]},
+            {"hooks": [{"type": "command", "command": "\#(otherCommand)"}]}
+        ]}}
+        """#.utf8)
+
+        let updated = try XCTUnwrap(CodexHookInstaller.upsertHooksJSON(from: existing, command: Self.hookCommand))
+
+        XCTAssertEqual(try commands(for: "SessionStart", in: updated), [Self.hookCommand, otherCommand])
+    }
+
+    func testReinstallKeepsOneNotchiHookInTheFirstPosition() throws {
+        let otherCommand = "/tmp/other-tool.sh"
+        let existing = Data(#"""
+        {"hooks": {"Stop": [
+            {"hooks": [{"type": "command", "command": "/old/notchi-codex-hook.sh"}]},
+            {"hooks": [{"type": "command", "command": "\#(otherCommand)"}]},
+            {"hooks": [{"type": "command", "command": "\#(Self.hookCommand)"}]}
+        ]}}
+        """#.utf8)
+
+        let updated = try XCTUnwrap(CodexHookInstaller.upsertHooksJSON(from: existing, command: Self.hookCommand))
+
+        XCTAssertEqual(try commands(for: "Stop", in: updated), [Self.hookCommand, otherCommand])
+    }
+
+    private func commands(for event: String, in data: Data) throws -> [String] {
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let hooks = try XCTUnwrap(json["hooks"] as? [String: [[String: Any]]])
+        return try XCTUnwrap(hooks[event]).flatMap { $0["hooks"] as? [[String: Any]] ?? [] }.compactMap { $0["command"] as? String }
+    }
+
     func testUpsertHooksJSONIsIdempotentSoReinstallSkipsRewrite() throws {
         let command = "/tmp/notchi-codex-hook.sh"
         let first = try XCTUnwrap(CodexHookInstaller.upsertHooksJSON(from: nil, command: command))

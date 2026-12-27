@@ -67,6 +67,10 @@ struct PanelSettingsView: View {
     @State private var failedAccountKeys: Set<String> = []
     @State private var codexSetup: CodexHookSetup?
     @State private var isCheckingCodex = false
+    @State private var isApprovingCodex = false
+    @State private var codexApprovalFailed = false
+    /// Keeps the setup view up after Approve, to say what to do next.
+    @State private var didApproveCodex = false
     @State private var codexCheckRevision = 0
     @State private var codexCheckTask: Task<CodexHookSetup, Never>?
     @State private var emotionAnalysisStatus: StatusBadge?
@@ -205,12 +209,18 @@ struct PanelSettingsView: View {
                 claudeAccountRow(account)
             }
             hookProviderRow(for: .codex, status: codexHooksStatus)
-            if codexHooksStatus == .installed, codexSetup?.readiness != .approved {
+            if codexHooksStatus == .installed, codexSetup?.readiness != .approved || didApproveCodex {
                 CodexHookSetupView(
                     setup: codexSetup,
                     isChecking: isCheckingCodex,
                     hasSession: hasCodexSession,
-                    recheck: refreshHookStatuses
+                    isApproving: isApprovingCodex,
+                    approvalFailed: codexApprovalFailed,
+                    approve: approveCodexHooks,
+                    recheck: {
+                        codexApprovalFailed = false
+                        refreshHookStatuses()
+                    }
                 )
             }
             hookProviderRow(for: .devin, status: devinHooksStatus)
@@ -589,8 +599,27 @@ struct PanelSettingsView: View {
             return StatusBadge(text: String(localized: "Disabled in Codex"), color: TerminalColors.amber)
         case .notRegistered:
             return StatusBadge(text: String(localized: "Set Up"), color: TerminalColors.amber)
+        case .invalidConfig:
+            return StatusBadge(text: String(localized: "Error"), color: TerminalColors.red)
         case .unverified:
             return StatusBadge(text: String(localized: "Not Verified"), color: TerminalColors.amber)
+        }
+    }
+
+    private func approveCodexHooks() {
+        guard let executable = codexSetup?.executableURL, !isApprovingCodex else { return }
+        isApprovingCodex = true
+        Task {
+            // Utility, like the check: it blocks on Codex's replies, which arrive on a lower-priority thread.
+            let readiness = await Task.detached(priority: .utility) {
+                CodexHookStatusService.approve(executable: executable)
+            }.value
+            isApprovingCodex = false
+            didApproveCodex = readiness == .approved
+            codexApprovalFailed = readiness != .approved
+            if didApproveCodex {
+                codexSetup = CodexHookSetup(executableURL: executable, readiness: readiness)
+            }
         }
     }
 
@@ -657,6 +686,8 @@ struct PanelSettingsView: View {
             codexHooksEnabled = enabled
             codexHooksStatus = status
             codexSetup = nil
+            codexApprovalFailed = false
+            didApproveCodex = false
             codexCheckRevision += 1
         case .devin:
             devinHooksEnabled = enabled

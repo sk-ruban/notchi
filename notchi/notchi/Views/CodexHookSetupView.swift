@@ -5,6 +5,9 @@ struct CodexHookSetupView: View {
     let setup: CodexHookSetup?
     let isChecking: Bool
     let hasSession: Bool
+    let isApproving: Bool
+    let approvalFailed: Bool
+    let approve: () -> Void
     let recheck: () -> Void
     @State private var copied = false
     @State private var launchFailed = false
@@ -18,7 +21,14 @@ struct CodexHookSetupView: View {
                 .foregroundColor(TerminalColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if setup?.readiness != .approved, setup?.launchCommand != nil {
+            if approvalFailed {
+                Text("Couldn’t approve from here. Approve it in Codex instead:")
+                    .panelFont(size: 10)
+                    .foregroundColor(TerminalColors.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if needsTerminalSteps, setup?.launchCommand != nil {
                 VStack(alignment: .leading, spacing: 9 * panelScale) {
                     setupStep(1) {
                         Text("Open Codex in Terminal")
@@ -35,7 +45,13 @@ struct CodexHookSetupView: View {
             }
 
             HStack(spacing: 6 * panelScale) {
-                if setup?.readiness != .approved, let command = setup?.launchCommand {
+                if canApprove {
+                    Button(isApproving ? "Approving…" : "Approve", action: approve)
+                        .buttonStyle(CodexSetupButtonStyle(isProminent: true))
+                        .disabled(isApproving || isChecking)
+                }
+
+                if needsTerminalSteps, let command = setup?.launchCommand {
                     Button("Open in Terminal", action: openTerminal)
                         .buttonStyle(CodexSetupButtonStyle())
                         .disabled(isLaunching)
@@ -47,9 +63,11 @@ struct CodexHookSetupView: View {
                     .buttonStyle(CodexSetupButtonStyle())
                 }
 
-                Button(isChecking ? "Checking…" : "Check Again", action: recheck)
-                    .buttonStyle(CodexSetupButtonStyle())
-                    .disabled(isChecking)
+                if setup?.readiness != .approved {
+                    Button(isChecking ? "Checking…" : "Check Again", action: recheck)
+                        .buttonStyle(CodexSetupButtonStyle())
+                        .disabled(isChecking || isApproving)
+                }
             }
 
             if launchFailed {
@@ -79,6 +97,18 @@ struct CodexHookSetupView: View {
         }
     }
 
+    private var canApprove: Bool {
+        setup?.readiness == .needsApproval && !approvalFailed
+    }
+
+    private var needsTerminalSteps: Bool {
+        switch setup?.readiness {
+        case .approved, .invalidConfig: false
+        case .needsApproval: approvalFailed
+        default: true
+        }
+    }
+
     private var message: String {
         guard let setup else { return String(localized: "Checking Codex approval…") }
         guard setup.executableURL != nil else {
@@ -90,11 +120,13 @@ struct CodexHookSetupView: View {
                 ? String(localized: "Connected. Notchi has received activity from Codex.")
                 : String(localized: "Approval complete. Start a new Codex chat and send a message to see your mascot. Existing chats may need to be reopened.")
         case .needsApproval:
-            return String(localized: "Approve Notchi’s hooks to show your Codex mascot.")
+            return String(localized: "To show your Codex mascot, let Codex run Notchi’s script. It runs when a chat starts, when you send a message and when Codex finishes.")
         case .disabled:
             return String(localized: "Codex reports that Notchi’s hooks are disabled. Review them in /hooks. If your organization manages hooks, your administrator may need to enable them.")
         case .notRegistered:
             return String(localized: "Codex couldn’t find all three Notchi hooks. Turn the Codex toggle off and on to reinstall, then check again. If your organization restricts hooks, contact your administrator.")
+        case .invalidConfig:
+            return String(localized: "Codex found an error in its config.toml, so it isn’t loading any hooks. Fix the file in ~/.codex, then check again.")
         case .unverified:
             return String(localized: "Couldn’t verify Codex approval. Your Codex version may not support this check. Review /hooks if available, then try a new chat.")
         }
@@ -125,6 +157,7 @@ struct CodexHookSetupView: View {
 }
 
 private struct CodexSetupButtonStyle: ButtonStyle {
+    var isProminent = false
     @Environment(\.panelScale) private var panelScale
     @Environment(\.isEnabled) private var isEnabled
     @State private var isHovered = false
@@ -132,17 +165,22 @@ private struct CodexSetupButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .panelFont(size: 10, weight: .medium)
-            .foregroundColor(TerminalColors.primaryText)
+            .foregroundColor(isProminent ? .black : TerminalColors.primaryText)
             .lineLimit(1)
             .padding(.horizontal, 8 * panelScale)
             .padding(.vertical, 5 * panelScale)
             .background(
-                isHovered || configuration.isPressed ? TerminalColors.hoverBackground : TerminalColors.subtleBackground,
+                fillColor(isHighlighted: isHovered || configuration.isPressed),
                 in: RoundedRectangle(cornerRadius: 4 * panelScale)
             )
             .onHover { hovering in
                 isHovered = hovering
             }
             .opacity(isEnabled ? 1 : 0.5)
+    }
+
+    private func fillColor(isHighlighted: Bool) -> Color {
+        guard isProminent else { return isHighlighted ? TerminalColors.hoverBackground : TerminalColors.subtleBackground }
+        return isHighlighted ? TerminalColors.green.opacity(0.8) : TerminalColors.green
     }
 }
