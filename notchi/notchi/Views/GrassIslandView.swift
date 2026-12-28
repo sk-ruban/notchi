@@ -167,7 +167,8 @@ struct GrassIslandView: View {
                             state: session.state,
                             seed: session.id,
                             size: spriteSize,
-                            glowOpacity: glowOpacity(for: session.id)
+                            glowOpacity: glowOpacity(for: session.id),
+                            hueRotation: SessionColorStore.shared.spriteHueRotation(for: session)
                         )
                         .offset(
                             x: SpriteLayout.xOffset(xPosition: session.spriteXPosition, totalWidth: geometry.size.width),
@@ -381,19 +382,26 @@ struct GrassSpriteMotion {
 struct IslandMini: Identifiable {
     let id: String
     let state: NotchiState
+    var hueRotation: Angle?
 
     /// A delegate has no full-size sprite of its own, so its subagents stand beside the chat too.
     static func minis(of session: SessionData, delegates: [SessionData]) -> [IslandMini] {
         subagentMinis(of: session) + delegates.flatMap { delegate in
-            [IslandMini(id: delegate.id, state: delegate.state)] + subagentMinis(of: delegate)
+            [IslandMini(
+                id: delegate.id,
+                state: delegate.state,
+                hueRotation: SessionColorStore.shared.spriteHueRotation(for: delegate)
+            )] + subagentMinis(of: delegate)
         }
     }
 
     private static func subagentMinis(of session: SessionData) -> [IslandMini] {
-        session.activeSubagents.map { subagent in
+        let hueRotation = SessionColorStore.shared.spriteHueRotation(for: session)
+        return session.activeSubagents.map { subagent in
             IslandMini(
                 id: subagent.id,
-                state: NotchiState(task: subagent.displayedTask, spriteFamily: session.provider.spriteFamily)
+                state: NotchiState(task: subagent.displayedTask, spriteFamily: session.provider.spriteFamily),
+                hueRotation: hueRotation
             )
         }
     }
@@ -418,7 +426,8 @@ private struct MiniSprites: View {
                 GrassSpriteView(
                     state: mini.state,
                     seed: mini.id,
-                    size: size
+                    size: size,
+                    hueRotation: mini.hueRotation
                 )
                 .offset(x: xOffset)
                 // Scaling around the shared base makes a mini emerge from its parent and return to it.
@@ -442,6 +451,7 @@ private struct GrassSpriteView: View {
     let seed: String
     let size: CGFloat
     var glowOpacity: Double = 0
+    var hueRotation: Angle?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isAnimationPaused) private var isAnimationPaused
@@ -469,6 +479,7 @@ private struct GrassSpriteView: View {
                 animationStartDate: SpriteAnimationPhase.variedLoopAnchor(for: seed, spriteSheet: state.spriteSheetName),
                 isMirrored: presentation.renderMirrored
             )
+            .modifier(SpriteHueRotation(angle: hueRotation))
             .frame(width: size, height: size)
             .background(alignment: .bottom) {
                 if glowOpacity > 0 {

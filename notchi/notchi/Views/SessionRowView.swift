@@ -5,9 +5,11 @@ struct SessionRowView: View {
     let title: String
     let isSelected: Bool
     let isHovered: Bool
+    var isPickingColor = false
     /// A T3 Code delegate, listed under the chat that started it.
     var isDelegate = false
     let onTap: () -> Void
+    let onPickColor: () -> Void
     let onHover: (Bool) -> Void
     let onDelete: () -> Void
 
@@ -25,8 +27,7 @@ struct SessionRowView: View {
                         .accessibilityHidden(true)
                 }
 
-                stateIndicator
-                    .frame(width: 5, height: 5)
+                SessionColorDot(session: session, isPicking: isPickingColor, onPick: onPickColor)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -76,24 +77,6 @@ struct SessionRowView: View {
         }
         .buttonStyle(.plain)
         .onHover(perform: onHover)
-    }
-
-    @ViewBuilder
-    private var stateIndicator: some View {
-        if session.isProcessing {
-            ProcessingSpinner(color: providerAccentColor)
-        } else {
-            Circle()
-                .fill(stateColor)
-        }
-    }
-
-    private var stateColor: Color {
-        providerAccentColor
-    }
-
-    private var providerAccentColor: Color {
-        session.provider.accentColor
     }
 
     private var badgeAccount: ClaudeAccount? {
