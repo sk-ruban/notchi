@@ -11,10 +11,6 @@ struct SessionListView: View {
 
     @State private var colorPickingSessionId: String?
 
-    private static let paletteGap: CGFloat = 6
-    /// Past the list on every side, so a click on the island or below the rows closes the palette too.
-    private static let dismissReach: CGFloat = 1_000
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Sessions")
@@ -58,41 +54,7 @@ struct SessionListView: View {
             }
             .frame(maxHeight: 200)
         }
-        .overlayPreferenceValue(SessionDotAnchorKey.self) { dots in
-            GeometryReader { geometry in
-                if let session = colorPickingSession, let dot = dots[session.id] {
-                    palette(for: session, dot: geometry[dot])
-                }
-            }
-        }
-        .onChange(of: colorPickingSession?.id) { _, sessionId in
-            // The session can end while its palette is open.
-            if sessionId == nil { closePalette() }
-        }
-        .onDisappear {
-            if colorPickingSessionId != nil { closePalette() }
-        }
-    }
-
-    private func palette(for session: SessionData, dot: CGPoint) -> some View {
-        ZStack(alignment: .topLeading) {
-            // A click anywhere else closes the palette without opening the session under it.
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture(perform: closePalette)
-                .padding(-Self.dismissReach)
-
-            SessionColorPalette(selected: SessionColorStore.shared.color(for: session)) { color in
-                SessionColorStore.shared.setColor(color, for: session)
-                closePalette()
-            }
-            // Hangs from the dot by its bottom edge, so its height never has to be measured.
-            .frame(width: 0, height: 0, alignment: .bottomLeading)
-            .offset(
-                x: dot.x - SessionColorPalette.tailInset,
-                y: dot.y - Self.paletteGap - SessionColorPalette.tailHeight
-            )
-        }
+        .sessionColorPalette(for: colorPickingSession, onClose: closePalette)
     }
 
     private var colorPickingSession: SessionData? {

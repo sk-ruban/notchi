@@ -55,12 +55,24 @@ final class SessionColorStoreTests: XCTestCase {
         XCTAssertEqual(store.color(for: session), .purple)
     }
 
-    func testANamedSessionKeepsItsColorUnderANewId() {
+    func testANewSessionTakesTheColorPickedForItsName() {
         let store = SessionColorStore(defaults: defaults)
 
         store.setColor(.purple, for: session("first", named: Self.sessionName))
 
-        XCTAssertEqual(store.color(for: session("resumed", named: Self.sessionName)), .purple)
+        XCTAssertEqual(store.color(for: session("second", named: Self.sessionName)), .purple)
+    }
+
+    func testClearingASessionsColorKeepsAnotherWithTheSameNameColored() {
+        let store = SessionColorStore(defaults: defaults)
+        let first = session("first", named: Self.sessionName)
+        let second = session("second", named: Self.sessionName)
+        store.setColor(.purple, for: first)
+        store.setColor(.green, for: second)
+
+        store.setColor(nil, for: first)
+
+        XCTAssertEqual(SessionColorStore(defaults: defaults).color(for: second), .green)
     }
 
     func testASessionsOwnColorWinsOverOneSharedByName() {

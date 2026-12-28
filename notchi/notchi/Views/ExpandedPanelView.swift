@@ -70,6 +70,7 @@ struct ExpandedPanelView: View {
     @Environment(\.panelScale) private var panelScale
     // Reading it parses each agent's config files, so it's checked on appear rather than per render.
     @State private var hooksInstalled: Bool?
+    @State private var isPickingColor = false
 
     static let compactHeaderClearance: CGFloat = 0
     static let compactFeedMaxHeight: CGFloat = 320
@@ -624,6 +625,9 @@ struct ExpandedPanelView: View {
                                 .foregroundColor(TerminalColors.secondaryText)
                                 .lineLimit(1)
                         } else if let session = effectiveSession {
+                            SessionColorDot(session: session, spinsWhileProcessing: false, isPicking: isPickingColor) {
+                                isPickingColor = true
+                            }
                             MorphingText(
                                 text: sessionStore.displaySessionLabel(for: session),
                                 fontSize: 11,
@@ -752,6 +756,10 @@ struct ExpandedPanelView: View {
                     // A fresh scroll view per feed, so opening or leaving a subagent starts at its latest activity.
                     .id(openSubagent?.id)
 
+                }
+                // Below its dot, because the island above has sprites that take clicks.
+                .sessionColorPalette(for: isPickingColor ? effectiveSession : nil, isBelowDot: true) {
+                    isPickingColor = false
                 }
                 .transition(.opacity)
             }

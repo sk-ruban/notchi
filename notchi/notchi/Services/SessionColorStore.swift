@@ -3,9 +3,9 @@ import Observation
 import SwiftUI
 
 /// The color someone picks for a session, so its sprite and row stay recognizable when several run at once.
-/// A pick is saved under the session itself, so it never reaches another session in the same folder, and
-/// under its Claude Code name when it has one (`/rename`, `claude -n`), so resuming a named session under a
-/// new id keeps its color.
+/// A pick is saved under the session itself, which keeps it when it's resumed and never shares it with another
+/// session in the same folder. It's also saved under the session's Claude Code name (`/rename`, `claude -n`),
+/// for a new session that starts under the same one.
 @MainActor
 @Observable
 final class SessionColorStore {
