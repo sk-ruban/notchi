@@ -2,13 +2,13 @@ import AppKit
 import os
 
 enum NotchiTask: String, CaseIterable {
-    case idle, working, sleeping, compacting, waiting, waving
+    case idle, working, reading, sleeping, compacting, waiting, waving
 
     var loopDuration: Double {
         switch self {
         case .compacting: return Double(frameCount) / 6.0
         case .sleeping: return Double(frameCount) / 2.0
-        case .idle, .waiting: return Double(frameCount) / 3.0
+        case .idle, .waiting, .reading: return Double(frameCount) / 3.0
         case .working: return Double(frameCount) / 4.0
         case .waving: return NotchiState.launchWaveDuration
         }
@@ -19,7 +19,7 @@ enum NotchiTask: String, CaseIterable {
     var bobDuration: Double {
         switch self {
         case .sleeping:   return 4.0
-        case .idle, .waiting: return 1.5
+        case .idle, .waiting, .reading: return 1.5
         case .working:    return 0.4
         case .compacting: return 0.5
         case .waving:     return 1.5
@@ -31,7 +31,7 @@ enum NotchiTask: String, CaseIterable {
         case .sleeping, .compacting, .waving: return 0
         case .idle:                  return 1.5
         case .waiting:               return 0.5
-        case .working:               return 0.5
+        case .working, .reading:     return 0.5
         }
     }
 
@@ -45,7 +45,7 @@ enum NotchiTask: String, CaseIterable {
             return .timed(10...15)
         case .compacting:
             return .stateEntry
-        case .sleeping, .waving:
+        case .reading, .sleeping, .waving:
             return .never
         }
     }

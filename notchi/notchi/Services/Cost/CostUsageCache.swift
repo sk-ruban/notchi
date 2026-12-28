@@ -30,12 +30,22 @@ nonisolated struct CostUsageCache: Codable, Equatable {
         }
     }
 
-    static let currentVersion = 3
+    static let currentVersion = 4
     var version: Int
     var files: [String: FileState]
     var buckets: DayModelBuckets
+    /// Every counted Claude reply's dedup key, under the day it was counted in, so a copy in another log is skipped.
+    var dedupKeysByDay: [String: Set<UInt64>]? = nil
     var pricingSignature: String? = nil
     var timeZoneIdentifier: String? = nil
+
+    private static let fnvOffsetBasis: UInt64 = 0xcbf2_9ce4_8422_2325
+    private static let fnvPrime: UInt64 = 0x0000_0100_0000_01b3
+
+    /// FNV-1a, because `Hasher` is seeded per launch and these are saved. A hash keeps a month of keys small.
+    static func dedupKey(_ text: String) -> UInt64 {
+        text.utf8.reduce(fnvOffsetBasis) { ($0 ^ UInt64($1)) &* fnvPrime }
+    }
 
     /// Buckets are keyed by local day, so a time zone change (e.g. travel) invalidates them.
     func reconciled(withPricingSignature signature: String, timeZoneIdentifier: String) -> CostUsageCache {

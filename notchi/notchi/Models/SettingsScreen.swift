@@ -3,6 +3,7 @@ enum SettingsScreen: Equatable {
     case appearance
     case emotionAnalysis
     case claudeAccount(id: String)
+    case devinCloud
 }
 
 enum SettingsBackAction: Equatable {

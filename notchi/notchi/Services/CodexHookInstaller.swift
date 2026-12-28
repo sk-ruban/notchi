@@ -85,12 +85,27 @@ struct CodexHookInstaller {
 
         for (event, desiredEntries) in desiredHookEvents {
             let existingEntries = hooks[event] as? [[String: Any]] ?? []
-            hooks[event] = HookConfigJSON.pruneManagedHooks(from: existingEntries, isManaged: isManagedCommand) + desiredEntries
+            hooks[event] = replacingManagedHooks(in: existingEntries, with: desiredEntries)
         }
 
         json["hooks"] = hooks
 
         return HookConfigJSON.serialize(json, options: hooksJSONWritingOptions)
+    }
+
+    /// Keeps notchi's place in the list: Codex saves each approval under the hook's position, so moving
+    /// notchi to the end would drop its approval and that of every hook it moved past.
+    nonisolated private static func replacingManagedHooks(
+        in entries: [[String: Any]],
+        with desiredEntries: [[String: Any]]
+    ) -> [[String: Any]] {
+        func others(_ entries: some Sequence<[String: Any]>) -> [[String: Any]] {
+            HookConfigJSON.pruneManagedHooks(from: Array(entries), isManaged: isManagedCommand)
+        }
+        guard let position = entries.firstIndex(where: { others([$0]).isEmpty }) else {
+            return others(entries) + desiredEntries
+        }
+        return others(entries[..<position]) + desiredEntries + others(entries[(position + 1)...])
     }
 
     nonisolated private static func isManagedCommand(_ command: String) -> Bool {

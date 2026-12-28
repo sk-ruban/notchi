@@ -25,7 +25,15 @@ enum CostStatFormatter {
     private static let gptPrefix = "GPT-"
     private static let longestPrefixedGptName = "GPT-5.5"
 
+    /// Devin cloud spend is keyed by agent mode, not model; these are the modes the generic rules below misname.
+    private static let devinModeNames: [String: String] = [
+        DevinCloudSpendLedger.unknownMode: String(localized: "Preview"),
+        "normal": "Agent",
+        "fast-ultra": "Fast Ultra",
+    ]
+
     static func modelName(_ raw: String) -> String {
+        if let devinModeName = devinModeNames[raw] { return devinModeName }
         var s = raw
         if let slash = s.lastIndex(of: "/") { s = String(s[s.index(after: slash)...]) }
         if s.lowercased().hasPrefix("gpt") {
@@ -102,21 +110,31 @@ struct CostDashboardView: View {
     private static let statSpacing: CGFloat = 12
     private static let statValueBaseSize: CGFloat = 15
 
-    private static func statItems(
+    static func statItems(
         _ r: DailyCostReport,
         selected: DailyCostReport.DayEntry?
     ) -> [(title: String, value: String)] {
-        [
+        let countsSessions = r.countsSessions
+        let dayCount: (title: String, value: String) = countsSessions
+            ? (
+                selected == nil ? String(localized: "Today's sessions") : String(localized: "Sessions"),
+                CostStatFormatter.tokens(selected?.requestCount ?? r.todayRequestCount)
+            )
+            : (
+                selected.map { dayTokensTitle(dayLabel: dayFormatter.string(from: $0.date)) } ?? String(localized: "Today's toks"),
+                CostStatFormatter.tokens(selected?.totalTokens ?? r.todayTokens)
+            )
+        let windowCount: (title: String, value: String) = countsSessions
+            ? (String(localized: "30d sessions"), CostStatFormatter.tokens(r.windowSessions))
+            : (String(localized: "30d toks"), CostStatFormatter.tokens(r.windowTokens))
+        return [
             (
                 selected.map { dayFormatter.string(from: $0.date) } ?? String(localized: "Today"),
                 CostStatFormatter.usd(selected?.costUSD ?? r.todayCostUSD)
             ),
-            (
-                selected.map { dayTokensTitle(dayLabel: dayFormatter.string(from: $0.date)) } ?? String(localized: "Today's toks"),
-                CostStatFormatter.tokens(selected?.totalTokens ?? r.todayTokens)
-            ),
+            dayCount,
             (String(localized: "30d"), CostStatFormatter.usd(r.windowCostUSD)),
-            (String(localized: "30d toks"), CostStatFormatter.tokens(r.windowTokens)),
+            windowCount,
             (
                 String(localized: "Top model"),
                 (selected.map(\.topModel) ?? r.topModel).map(CostStatFormatter.modelName) ?? "—"
@@ -193,13 +211,13 @@ struct CostDashboardView: View {
         return shades[min(rank, shades.count - 1)]
     }
 
-    private func segmentSeries(_ s: DailyCostReport.Segment) -> CostSeries? {
+    private static func segmentSeries(_ s: DailyCostReport.Segment, in series: [CostSeries]) -> CostSeries? {
         guard let key = s.models.first else { return nil }
         return series.first { $0.key == key }
     }
 
     private func segmentColor(_ s: DailyCostReport.Segment, reportProvider: CostProvider) -> Color {
-        segmentSeries(s)?.color ?? shade(rank: s.rank, provider: reportProvider)
+        Self.segmentSeries(s, in: series)?.color ?? shade(rank: s.rank, provider: reportProvider)
     }
 
     nonisolated static func dayTokensTitle(dayLabel: String, bundle: Bundle = .main) -> String {
@@ -221,7 +239,7 @@ struct CostDashboardView: View {
 
     private func select(_ entry: DailyCostReport.DayEntry?) {
         if let entry, entry.id != selected?.id, !entry.segments.isEmpty {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            HapticService.shared.playChartSelection()
         }
         selected = entry
     }
@@ -269,21 +287,33 @@ struct CostDashboardView: View {
     private static let tooltipRowSpacing: CGFloat = 3
     private static let tooltipVerticalPadding: CGFloat = 5
 
-    private func tooltipRows(
-        _ e: DailyCostReport.DayEntry, r: DailyCostReport) -> [(color: Color, label: String)]
-    {
-        e.segments.map { s in
-            let name: String
-            if let series = segmentSeries(s) {
-                name = series.name
-            } else if s.models.count == 1 {
-                name = CostStatFormatter.modelName(s.models[0])
-            } else {
-                name = String(localized: "Other")
+    /// As many as fit the default chart height.
+    private static let maxTooltipRows = 6
+
+    /// Names every model of the day. Past the limit, the cheapest models sharing the last color share an
+    /// "Other" row; a model with its own color keeps its row, so rows match the bar.
+    static func tooltipRows(
+        _ e: DailyCostReport.DayEntry, series: [CostSeries]
+    ) -> [(segment: DailyCostReport.Segment, label: String)] {
+        e.segments.flatMap { s -> [(segment: DailyCostReport.Segment, label: String)] in
+            if let series = segmentSeries(s, in: series) {
+                return [(s, tooltipLabel(series.name, s.costUSD))]
             }
-            return (segmentColor(s, reportProvider: r.provider),
-                    "\(name) \(CostStatFormatter.usd(s.costUSD))")
+            let availableRows = max(maxTooltipRows - (e.segments.count - 1), 1)
+            let namedCount = s.modelCosts.count <= availableRows ? s.modelCosts.count : availableRows - 1
+            var labels = s.modelCosts.prefix(namedCount).map {
+                tooltipLabel(CostStatFormatter.modelName($0.model), $0.costUSD)
+            }
+            let unnamed = s.modelCosts.dropFirst(namedCount)
+            if !unnamed.isEmpty {
+                labels.append(tooltipLabel(String(localized: "Other"), unnamed.reduce(0) { $0 + $1.costUSD }))
+            }
+            return labels.map { (s, $0) }
         }
+    }
+
+    private static func tooltipLabel(_ name: String, _ costUSD: Double) -> String {
+        "\(name) \(CostStatFormatter.usd(costUSD))"
     }
 
     private func tooltip(_ rows: [(color: Color, label: String)]) -> some View {
@@ -301,9 +331,7 @@ struct CostDashboardView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, Self.tooltipVerticalPadding)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.13, green: 0.13, blue: 0.13)))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white.opacity(0.12), lineWidth: 1))
-        .allowsHitTesting(false)
+        .hoverBubble()
     }
 
     @ViewBuilder private func chart(_ r: DailyCostReport) -> some View {
@@ -349,7 +377,8 @@ struct CostDashboardView: View {
                         }
                     }
                 if let selected = currentEntry(r), let plotFrame = proxy.plotFrame {
-                    let rows = tooltipRows(selected, r: r)
+                    let rows = Self.tooltipRows(selected, series: series)
+                        .map { (color: segmentColor($0.segment, reportProvider: r.provider), label: $0.label) }
                     if !rows.isEmpty,
                        let barX = proxy.position(forX: selected.date.addingTimeInterval(Self.halfDay))
                     {

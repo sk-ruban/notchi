@@ -5,6 +5,15 @@ nonisolated struct UsagePeriodDisplay: Equatable {
     let percentUsed: Int
     let resetText: String?
     var isStale: Bool = false
+    /// Where even use would be by now, in percent.
+    var evenPercent: Double?
+    /// When the limit runs out at the current speed. Nil when it lasts until the reset.
+    var runOutText: String?
+
+    /// VoiceOver can't hover to swap the run-out time for the reset time, so it reads both.
+    var spokenTimes: String {
+        [runOutText, resetText].compactMap { $0 }.formatted(.list(type: .and, width: .narrow))
+    }
 }
 
 nonisolated struct ExtraUsageDisplay: Equatable {
@@ -21,11 +30,14 @@ nonisolated enum UsageMetrics {
     static func periodDisplay(title: String, usage: QuotaPeriod?, isStale: Bool = false) -> UsagePeriodDisplay? {
         guard let usage else { return nil }
         let resetText = usage.formattedResetTime.map { String(localized: "resets in \($0)") }
+        let pace = isStale ? nil : UsagePace(usage: usage)
         return UsagePeriodDisplay(
             title: title,
             percentUsed: min(max(usage.usagePercentage, 0), 100),
             resetText: resetText,
-            isStale: isStale
+            isStale: isStale,
+            evenPercent: pace?.evenPercent,
+            runOutText: pace?.formattedRunOutTime.map { String(localized: "out in \($0)") }
         )
     }
 

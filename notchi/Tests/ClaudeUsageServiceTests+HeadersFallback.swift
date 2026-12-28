@@ -34,6 +34,26 @@ extension ClaudeUsageServiceTests {
         }
     }
 
+    func testClaudeLimitsCarryTheirWindowLength() async throws {
+        let (oauthService, _) = makeService(fetchUsage: { _ in
+            (self.makeSuccessPayload(utilization: 10, weeklyUtilization: 20), self.makeResponse(statusCode: 200))
+        })
+        await oauthService.performFetch(with: "token")
+        XCTAssertEqual(oauthService.currentUsage?.windowLength, 18_000)
+        XCTAssertEqual(oauthService.currentWeeklyUsage?.windowLength, 604_800)
+
+        let (headersService, _) = makeService(
+            fetchUsage: oauth403ThenHeaders(
+                recorder: RequestRecorder(),
+                oauthResponse: { (Data(), self.makeResponse(statusCode: 403)) }
+            ) { _, _ in
+                (Data(), self.makeHeadersResponse(utilization: "0.42", reset: "2099-01-01T01:00:00Z"))
+            }
+        )
+        await headersService.performFetch(with: "token")
+        XCTAssertEqual(headersService.currentUsage?.windowLength, 18_000)
+    }
+
     func testOAuth403TriggersHeadersFallbackAndSucceeds() async throws {
         let recorder = RequestRecorder()
         let (service, scheduler) = makeService(

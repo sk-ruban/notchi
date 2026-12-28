@@ -139,7 +139,8 @@ final class GitPullRequestResolverTests: XCTestCase {
     }
 
     func testRunProcessTerminatesStalledProcessAtTimeout() {
-        let start = Date()
+        // Date would also count time the Mac spends asleep mid-test.
+        let start = SuspendingClock.now
         let output = GitPullRequestResolver.runProcess(
             executable: "/bin/sleep",
             arguments: ["30"],
@@ -148,12 +149,12 @@ final class GitPullRequestResolverTests: XCTestCase {
         )
 
         XCTAssertNil(output)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        XCTAssertLessThan(start.duration(to: .now), .seconds(5))
     }
 
     func testRunProcessKillsProcessThatIgnoresSigterm() throws {
         let childPIDFile = try makeChildPIDFile()
-        let start = Date()
+        let start = SuspendingClock.now
         let output = GitPullRequestResolver.runProcess(
             executable: "/bin/sh",
             arguments: ["-c", "trap \'\' TERM; sleep 30 & echo $! > \(childPIDFile.path); wait $!"],
@@ -162,12 +163,12 @@ final class GitPullRequestResolverTests: XCTestCase {
         )
 
         XCTAssertNil(output)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 8)
+        XCTAssertLessThan(start.duration(to: .now), .seconds(8))
     }
 
     func testRunProcessReturnsOutputWhenChildHoldsPipeOpen() throws {
         let childPIDFile = try makeChildPIDFile()
-        let start = Date()
+        let start = SuspendingClock.now
         let output = GitPullRequestResolver.runProcess(
             executable: "/bin/sh",
             arguments: ["-c", "sleep 30 & echo $! > \(childPIDFile.path); echo captured"],
@@ -176,7 +177,7 @@ final class GitPullRequestResolverTests: XCTestCase {
         )
 
         XCTAssertEqual(output.flatMap { String(data: $0.output, encoding: .utf8) }, "captured\n")
-        XCTAssertLessThan(Date().timeIntervalSince(start), 8)
+        XCTAssertLessThan(start.duration(to: .now), .seconds(8))
     }
 
     private func makeChildPIDFile() throws -> URL {

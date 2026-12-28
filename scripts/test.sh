@@ -55,9 +55,13 @@ fi
 
 CI_ARGS=()
 if [[ -n "${CI:-}" ]]; then
+    # Nothing on CI reads coverage, the index store or the system-log diagnostics, and they cost build and upload time.
     CI_ARGS=(
+        "-enableCodeCoverage" "NO"
+        "-collect-test-diagnostics" "never"
         "CODE_SIGNING_ALLOWED=NO"
         "CODE_SIGNING_REQUIRED=NO"
+        "COMPILER_INDEX_STORE_ENABLE=NO"
     )
 fi
 

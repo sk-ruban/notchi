@@ -118,6 +118,11 @@ if hook_event in PROCESS_CONTEXT_EVENTS:
     if process_id:
         output['devin_process_id'] = process_id
 
+# The Rex pane the agent's terminal is in.
+rex_pane_id = os.environ.get('REX_BLOCK')
+if rex_pane_id:
+    output['rex_pane_id'] = rex_pane_id
+
 if hook_event == 'UserPromptSubmit':
     prompt = input_data.get('prompt', '')
     if prompt:
@@ -154,6 +159,15 @@ if tool_input:
     if tool not in WHOLE_TOOL_INPUT_TOOLS:
         tool_input = trimmed_tool_input(tool_input)
     output['tool_input'] = tool_input
+
+# The result only names the subagent in text, like: Background subagent started with agent_id=5dd889ff.
+if hook_event == 'PostToolUse' and tool == 'run_subagent':
+    import re
+    tool_response = input_data.get('tool_response')
+    result = tool_response.get('output') if isinstance(tool_response, dict) else None
+    started = re.search('agent_id=([0-9A-Za-z-]+)', result) if isinstance(result, str) else None
+    if started:
+        output['spawned_agent_id'] = started.group(1)
 
 try:
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

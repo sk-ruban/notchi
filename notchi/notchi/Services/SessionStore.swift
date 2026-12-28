@@ -35,16 +35,31 @@ final class SessionStore {
     private var resolveClaudeSessionName: @Sendable (Int, String, URL?) -> String? = { processId, sessionId, directory in
         ClaudeSessionNameReader.name(forProcessId: processId, sessionId: sessionId, in: directory)
     }
+    private var resolveClaudeSessionNameBySessionId: @Sendable (String, URL?) -> String? = { sessionId, directory in
+        ClaudeSessionNameReader.name(forSessionId: sessionId, in: directory)
+    }
     private var invalidateGitPullRequestCache: @Sendable (String) -> Void = { cwd in
         GitPullRequestResolver.shared.invalidate(repositoryAt: cwd)
     }
     private var gitBranchGenerations: [ProviderSessionKey: Int] = [:]
     private var codexPermissionModeGenerations: [ProviderSessionKey: Int] = [:]
     private var claudeSessionNameGenerations: [ProviderSessionKey: Int] = [:]
+    // Sessions whose name was already looked up by session id; the scan reads every registry, so it runs once.
+    private var claudeSessionNamesLookedUpBySessionId: Set<ProviderSessionKey> = []
     private var noteClaudeAccountSession: @MainActor (URL?, String?) -> Void = { directory, configDir in
         ClaudeAccountStore.shared.noteSession(directory: directory, rawConfigDir: configDir)
     }
     private var recordLastUsedProvider: @MainActor (AgentProvider) -> Void = SessionStore.persistLastUsedProvider
+    /// T3 Code delegations by the delegate's thread, so its session is listed under the chat that started it.
+    private(set) var t3Delegations: [String: T3Delegation] = [:]
+    // Threads already checked against T3 Code's database; each lookup starts a process, so it runs once.
+    private var t3ThreadsLookedUp: Set<String> = []
+    private var resolveT3Delegation: @Sendable (String) -> T3Delegation? = { threadId in
+        T3ThreadLineageReader.delegation(ofThread: threadId)
+    }
+    // A delegation outlives its delegate's session so a resumed delegate is grouped again; past this many,
+    // those without a session are dropped.
+    static let maxT3Delegations = 128
     // T3 Code names a thread about a second after its first reply; reading again after a reply catches that.
     private static let defaultClaudeSessionNameRecheckDelay: Duration = .seconds(3)
     private var claudeSessionNameRecheckDelay = SessionStore.defaultClaudeSessionNameRecheckDelay
@@ -69,27 +84,60 @@ final class SessionStore {
         }
     }
 
-    static let islandSessionLimit = 7
+    /// The session list's rows: `sortedSessions`, with T3 Code delegates under the chat that started them.
+    var sessionListEntries: [SessionListEntry] {
+        SessionListEntry.entries(sessions: sortedSessions, delegations: t3Delegations)
+    }
+
+    static let islandSessionLimit = 5
+
+    /// T3 Code delegates of a running chat, by that chat's session id; the island shows them as minis beside it.
+    var t3DelegatesByParentSession: [String: [SessionData]] {
+        T3Delegation.delegatesByParentSession(sessions: Array(sessions.values), delegations: t3Delegations)
+    }
+
+    func stopIsFinalResult(of session: SessionData) -> Bool {
+        T3Delegation.stopIsFinalResult(of: session, sessions: Array(sessions.values), delegations: t3Delegations)
+    }
+
+    /// The sessions that could get a full-size sprite: all but the delegates shown as minis.
+    private var fullSpriteSessions: [SessionData] {
+        let miniSessionIds = Set(t3DelegatesByParentSession.values.joined().map(\.id))
+        return sessions.values.filter { !miniSessionIds.contains($0.id) }
+    }
 
     /// The sessions that get a sprite on the island: the selected one, those waiting on the user, the busy ones, then the most recent.
     var islandSessions: [SessionData] {
-        Self.islandSessions(from: Array(sessions.values), selected: selectedSessionKey)
+        Self.islandSessions(
+            from: fullSpriteSessions,
+            selected: selectedSessionKey,
+            delegatesBySession: t3DelegatesByParentSession
+        )
     }
 
     /// How many sessions the island leaves out, for its "+N" marker.
     var hiddenIslandSessionCount: Int {
-        sessions.count - islandSessions.count
+        fullSpriteSessions.count - islandSessions.count
     }
 
     static func islandSessions(
         from sessions: [SessionData],
         selected: ProviderSessionKey? = nil,
+        delegatesBySession: [String: [SessionData]] = [:],
         limit: Int = islandSessionLimit
     ) -> [SessionData] {
-        func relevanceRank(_ session: SessionData) -> Int {
+        func ownRank(_ session: SessionData) -> Int {
             if session.sessionKey == selected { return 0 }
             if session.task == .waiting { return 1 }
             return session.isProcessing ? 2 : 3
+        }
+        // A chat's delegates are minis beside its sprite, so the chat is as relevant as the most relevant of them.
+        let ranks = Dictionary(uniqueKeysWithValues: sessions.map { session in
+            let group = [session] + (delegatesBySession[session.id] ?? [])
+            return (session.id, group.map(ownRank).min() ?? ownRank(session))
+        })
+        func relevanceRank(_ session: SessionData) -> Int {
+            ranks[session.id] ?? ownRank(session)
         }
         let byRelevance = sessions.sorted { lhs, rhs in
             let lhsRank = relevanceRank(lhs)
@@ -182,8 +230,19 @@ final class SessionStore {
             isInteractive: isInteractive,
             sessionStartTime: sessionStartTimeOverride
         )
+        if let devinCloudSession = event.devinCloudSession {
+            updateDevinCloudSession(devinCloudSession, for: event.sessionKey)
+        }
         let isProcessing = Self.isProcessingStatus(event.status)
-        session.updateProcessingState(isProcessing: isProcessing)
+        let agentId = event.agentId
+        // A subagent's events say nothing about whether its parent is still working.
+        if agentId == nil, event.event != .subagentStop {
+            session.updateProcessingState(isProcessing: isProcessing)
+        }
+        if session.task == .sleeping, agentId != nil || event.event == .subagentStop {
+            let awakeTask: NotchiTask = session.isProcessing ? .working : .idle
+            session.updateTask(session.pendingQuestions.isEmpty ? awakeTask : .waiting)
+        }
 
         if event.provider == .codex {
             refreshCodexPermissionMode(
@@ -191,7 +250,7 @@ final class SessionStore {
                 sessionKey: event.sessionKey,
                 transcriptPath: event.transcriptPath ?? session.codexTranscriptPath
             )
-        } else if let mode = event.permissionMode {
+        } else if agentId == nil, let mode = event.permissionMode {
             session.updatePermissionMode(mode)
         }
         let eventCommandChangesPullRequests = (event.toolInput?["command"]?.value as? String)
@@ -223,6 +282,10 @@ final class SessionStore {
         }
         session.updateCodexRuntime(processId: event.codexProcessId, origin: event.codexOrigin)
         session.updateDevinRuntime(processId: event.devinProcessId)
+        session.updateT3ThreadId(event.t3ThreadId)
+        session.updateRexPaneId(event.rexPaneId)
+        recordT3Delegation(from: event, parent: session)
+        lookUpT3DelegationIfNeeded(for: session)
         if event.claudeProcessId != nil, let processId = session.claudeProcessId {
             refreshClaudeSessionName(for: session, sessionKey: event.sessionKey, processId: processId)
         } else if event.event == .stop, let processId = session.claudeProcessId {
@@ -232,6 +295,11 @@ final class SessionStore {
                 processId: processId,
                 after: claudeSessionNameRecheckDelay
             )
+        } else if event.provider == .claude,
+                  session.claudeProcessId == nil,
+                  session.claudeSessionName == nil,
+                  claudeSessionNamesLookedUpBySessionId.insert(event.sessionKey).inserted {
+            refreshClaudeSessionNameBySessionId(for: session, sessionKey: event.sessionKey)
         }
         if let hostProcessId = session.hostProcessId,
            hostProcessId != previousHostProcessId,
@@ -256,14 +324,21 @@ final class SessionStore {
                     hasOtherAttachments: event.userPromptHasOtherAttachments
                 )
             }
-            session.clearRecentEvents()
-            session.clearAssistantMessages()
-            session.clearPendingQuestions()
+            // A finished subagent's notification continues the conversation: its feed stays, and so
+            // does a card a still-running subagent is waiting on.
+            let isTaskNotification = SessionData.isTaskNotificationPrompt(event.userPrompt)
+            if !isTaskNotification {
+                session.clearRecentEvents()
+                session.clearAssistantMessages()
+            }
+            if !isTaskNotification || session.pendingQuestionLiveAgentId == nil {
+                session.clearPendingQuestions()
+            }
             if Self.isLocalSlashCommand(event.userPrompt) {
                 session.updateTask(.idle)
             } else {
                 session.advanceSpinnerVerbForReply()
-                session.updateTask(.working)
+                session.updateTask(session.pendingQuestions.isEmpty ? .working : .waiting)
             }
 
         case .preCompact:
@@ -274,49 +349,107 @@ final class SessionStore {
                 session.updateTask(.working)
             }
 
+        case .subagentStarted:
+            if let agentId {
+                session.startSubagent(id: agentId, type: event.agentType)
+            }
+
         case .preToolUse:
             let toolInput = event.toolInput?.mapValues { $0.value }
-            session.recordPreToolUse(tool: event.tool, toolInput: toolInput, toolUseId: event.toolUseId)
-            if event.tool == "AskUserQuestion" {
+            let isQuestion = event.tool == "AskUserQuestion"
+            if let agentId {
+                session.updateSubagentTask(id: agentId, type: event.agentType, task: isQuestion ? .waiting : .working)
+            } else if let tool = event.tool, SessionEvent.subagentSpawnTools.contains(tool) {
+                session.recordSubagentSpawn(
+                    toolUseId: event.toolUseId,
+                    type: toolInput?["subagent_type"] as? String,
+                    description: toolInput?["description"] as? String
+                )
+            }
+            session.recordPreToolUse(tool: event.tool, toolInput: toolInput, toolUseId: event.toolUseId, agentId: agentId)
+            // Only Claude has a reading sprite.
+            if event.provider == .claude {
+                if let tool = event.tool, SessionEvent.webTools.contains(tool) {
+                    session.startReading(toolUseId: event.toolUseId, agentId: agentId)
+                } else {
+                    session.endReadingIfMovedOn(agentId: agentId)
+                }
+            }
+            if isQuestion {
                 session.updateTask(.waiting)
                 session.setPendingQuestions(
                     Self.parseQuestions(from: event.toolInput),
-                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .askUserQuestion)
+                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .askUserQuestion),
+                    agentId: agentId
                 )
             } else {
-                session.clearPendingQuestions()
-                session.updateTask(.working)
+                Self.settlePendingQuestion(in: session, afterToolEventFrom: agentId)
             }
 
         case .permissionRequest:
+            if let agentId {
+                session.updateSubagentTask(id: agentId, type: event.agentType, task: .waiting)
+            }
             session.updateTask(.waiting)
             if event.tool == "AskUserQuestion" {
                 session.setPendingQuestions(
                     Self.parseQuestions(from: event.toolInput),
-                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .askUserQuestion)
+                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .askUserQuestion),
+                    agentId: agentId
                 )
             } else {
                 let question = Self.buildPermissionQuestion(
                     provider: event.provider,
                     tool: event.tool,
                     toolInput: event.toolInput,
-                    permissionSuggestions: event.permissionSuggestions
+                    permissionSuggestions: event.permissionSuggestions,
+                    header: agentId.flatMap { session.subagents[$0]?.label }
                 )
                 session.setPendingQuestions(
                     [question],
-                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .permissionRequest)
+                    responseContext: Self.buildQuestionResponseContext(for: event, kind: .permissionRequest),
+                    agentId: agentId
                 )
             }
 
         case .postToolUse:
             let success = event.status != "error"
-            session.recordPostToolUse(tool: event.tool, toolUseId: event.toolUseId, success: success)
-            session.clearPendingQuestions()
-            session.updateTask(.working)
+            if let agentId {
+                session.updateSubagentTask(id: agentId, type: event.agentType, task: .working)
+            } else if let tool = event.tool, SessionEvent.subagentSpawnTools.contains(tool), let spawnedAgentId = event.spawnedAgentId {
+                let toolInput = event.toolInput?.mapValues { $0.value }
+                session.linkSubagentSpawn(
+                    toolUseId: event.toolUseId,
+                    agentId: spawnedAgentId,
+                    type: toolInput?["subagent_type"] as? String,
+                    description: toolInput?["description"] as? String
+                )
+            }
+            session.recordPostToolUse(tool: event.tool, toolUseId: event.toolUseId, success: success, agentId: agentId)
+            session.finishReading(toolUseId: event.toolUseId, agentId: agentId)
+            Self.settlePendingQuestion(in: session, afterToolEventFrom: agentId)
 
-        case .stop, .subagentStop:
-            session.clearPendingQuestions()
-            session.updateTask(.idle)
+        case .stop:
+            if let runningSubagents = event.runningSubagents {
+                session.reconcileSubagents(running: runningSubagents)
+            }
+            session.clearSubagentSpawns()
+            // A background subagent can still be waiting on its card after the parent's turn ends.
+            if session.pendingQuestionLiveAgentId != nil, !session.pendingQuestions.isEmpty {
+                session.updateTask(.waiting)
+            } else {
+                session.clearPendingQuestions()
+                session.updateTask(.idle)
+            }
+
+        case .subagentStop:
+            if let agentId {
+                session.finishSubagent(id: agentId)
+                if session.pendingQuestionAgentId == agentId, !session.pendingQuestions.isEmpty {
+                    session.clearPendingQuestions()
+                    session.updateTask(session.isProcessing ? .working : .idle)
+                }
+            }
 
         case .sessionEnded:
             session.endSession()
@@ -332,21 +465,46 @@ final class SessionStore {
         return session
     }
 
+    /// A tool event means its agent moved past any card it raised. The parent keeps waiting while
+    /// another agent's card is open; otherwise its own events mean it's working.
+    private static func settlePendingQuestion(in session: SessionData, afterToolEventFrom agentId: String?) {
+        let settledOwnCard = session.isPendingQuestion(ownedBy: agentId)
+        if settledOwnCard {
+            session.clearPendingQuestions()
+        }
+        if agentId == nil {
+            session.updateTask(session.pendingQuestions.isEmpty ? .working : .waiting)
+        } else if settledOwnCard {
+            session.updateTask(session.isProcessing ? .working : .idle)
+        }
+    }
+
     func displaySessionNumber(for session: SessionData) -> Int {
         displaySessionNumbersById[session.id] ?? 1
     }
 
+    private func t3DelegateTitle(of session: SessionData) -> String? {
+        session.t3ThreadId.flatMap { t3Delegations[$0]?.title }
+    }
+
     func displaySessionLabel(for session: SessionData) -> String {
+        if let title = t3DelegateTitle(of: session) {
+            return title
+        }
         let number = displaySessionNumber(for: session)
-        guard let name = session.claudeSessionName else {
+        guard let name = session.providerSessionName else {
             return "\(session.projectName) #\(number)"
         }
-        let isShared = sessions.values.contains { $0 !== session && $0.claudeSessionName == name }
+        let isShared = sessions.values.contains { $0 !== session && $0.providerSessionName == name }
         return isShared ? "\(name) #\(number)" : name
     }
 
     func displayTitle(for session: SessionData) -> String {
         let label = displaySessionLabel(for: session)
+        // A delegate's prompt is its whole brief; the title its parent gave it already says what it is.
+        if t3DelegateTitle(of: session) != nil {
+            return label
+        }
         if let detail = session.codexTitle ?? session.lastUserPrompt {
             return "\(label) - \(detail.truncatedForPrompt())"
         }
@@ -412,6 +570,8 @@ final class SessionStore {
     }
 
     private func refreshGitBranch(for session: SessionData, sessionKey: ProviderSessionKey, cwd: String) {
+        // A Devin cloud session has no folder on this Mac; Devin reports its pull request.
+        guard !cwd.isEmpty else { return }
         let generation = (gitBranchGenerations[sessionKey] ?? 0) + 1
         gitBranchGenerations[sessionKey] = generation
         let resolvePullRequest = resolveGitPullRequest
@@ -441,16 +601,36 @@ final class SessionStore {
         processId: Int,
         after delay: Duration = .zero
     ) {
-        let generation = (claudeSessionNameGenerations[sessionKey] ?? 0) + 1
-        claudeSessionNameGenerations[sessionKey] = generation
         let resolve = resolveClaudeSessionName
         let sessionId = session.rawSessionId
         let configDirectory = session.claudeConfigDirectory
+        applyClaudeSessionName(for: session, sessionKey: sessionKey, after: delay) {
+            resolve(processId, sessionId, configDirectory)
+        }
+    }
+
+    private func refreshClaudeSessionNameBySessionId(for session: SessionData, sessionKey: ProviderSessionKey) {
+        let resolve = resolveClaudeSessionNameBySessionId
+        let sessionId = session.rawSessionId
+        let configDirectory = session.claudeConfigDirectory
+        applyClaudeSessionName(for: session, sessionKey: sessionKey) {
+            resolve(sessionId, configDirectory)
+        }
+    }
+
+    private func applyClaudeSessionName(
+        for session: SessionData,
+        sessionKey: ProviderSessionKey,
+        after delay: Duration = .zero,
+        lookup: @escaping @Sendable () -> String?
+    ) {
+        let generation = (claudeSessionNameGenerations[sessionKey] ?? 0) + 1
+        claudeSessionNameGenerations[sessionKey] = generation
         Task.detached(priority: .utility) {
             if delay > .zero {
                 try? await Task.sleep(for: delay)
             }
-            let name = resolve(processId, sessionId, configDirectory)
+            let name = lookup()
             await MainActor.run {
                 guard self.sessions[sessionKey] === session,
                       self.claudeSessionNameGenerations[sessionKey] == generation else { return }
@@ -482,11 +662,48 @@ final class SessionStore {
         }
     }
 
+    private func recordT3Delegation(from event: HookEvent, parent: SessionData) {
+        guard event.event == .postToolUse,
+              let delegateThreadId = event.t3DelegatedThreadId,
+              let parentThreadId = parent.t3ThreadId else { return }
+        let title = (event.toolInput?["title"]?.value as? String).flatMap { $0.isEmpty ? nil : $0 }
+        t3Delegations[delegateThreadId] = T3Delegation(
+            parentThreadId: parentThreadId,
+            parentName: displaySessionLabel(for: parent),
+            title: title
+        )
+        if t3Delegations.count > Self.maxT3Delegations {
+            let trackedThreadIds = Set(sessions.values.compactMap(\.t3ThreadId))
+            t3Delegations = t3Delegations.filter { $0.key == delegateThreadId || trackedThreadIds.contains($0.key) }
+        }
+    }
+
+    /// Covers a delegate whose parent delegated before notchi was running to see it.
+    private func lookUpT3DelegationIfNeeded(for session: SessionData) {
+        guard let threadId = session.t3ThreadId,
+              threadId.hasPrefix(T3ThreadLineageReader.delegatedThreadPrefix),
+              t3Delegations[threadId] == nil,
+              t3ThreadsLookedUp.insert(threadId).inserted else { return }
+        let resolve = resolveT3Delegation
+        Task.detached(priority: .utility) {
+            let delegation = resolve(threadId)
+            await MainActor.run {
+                // The parent's own hook event may have arrived meanwhile, and it names the delegate itself.
+                guard let delegation, self.t3Delegations[threadId] == nil else { return }
+                self.t3Delegations[threadId] = delegation
+            }
+        }
+    }
+
     private func removeSession(_ sessionKey: ProviderSessionKey) {
+        if let threadId = sessions[sessionKey]?.t3ThreadId {
+            t3ThreadsLookedUp.remove(threadId)
+        }
         sessions.removeValue(forKey: sessionKey)
         gitBranchGenerations.removeValue(forKey: sessionKey)
         codexPermissionModeGenerations.removeValue(forKey: sessionKey)
         claudeSessionNameGenerations.removeValue(forKey: sessionKey)
+        claudeSessionNamesLookedUpBySessionId.remove(sessionKey)
         armedPullRequestInvalidations.removeValue(forKey: sessionKey)
         recomputeDisplaySessionNumbers()
         postActiveSessionCountChange()
@@ -622,6 +839,13 @@ final class SessionStore {
         sessions[sessionKey]?.updateFastMode(isFastMode)
     }
 
+    func updateDevinCloudSession(_ info: DevinCloudSessionInfo, for sessionKey: ProviderSessionKey) {
+        guard let session = sessions[sessionKey], session.devinCloudSession != info else { return }
+        session.updateDevinCloudSession(info)
+        // Its title names it, and sessions sharing a name are numbered.
+        recomputeDisplaySessionNumbers()
+    }
+
     func session(for sessionKey: ProviderSessionKey) -> SessionData? {
         sessions[sessionKey]
     }
@@ -682,13 +906,11 @@ final class SessionStore {
             responseData,
             for: context.requestId
         ) else {
-            session.clearPendingQuestions()
-            session.updateTask(.idle)
+            session.resolvePendingQuestion(relayed: false)
             return false
         }
 
-        session.clearPendingQuestions()
-        session.updateTask(.working)
+        session.resolvePendingQuestion(relayed: true)
         return true
     }
 
@@ -715,13 +937,11 @@ final class SessionStore {
             responseData,
             for: context.requestId
         ) else {
-            session.clearPendingQuestions()
-            session.updateTask(.idle)
+            session.resolvePendingQuestion(relayed: false)
             return false
         }
 
-        session.clearPendingQuestions()
-        session.updateTask(.working)
+        session.resolvePendingQuestion(relayed: true)
         return true
     }
 
@@ -732,8 +952,8 @@ final class SessionStore {
             return false
         }
 
-        // .working only when the broker actually relays the deny back to the hook;
-        // otherwise Claude isn't waiting on us, so drop to .idle.
+        // Working only when the broker actually relays the deny back to the hook;
+        // otherwise Claude isn't waiting on us, so drop to idle.
         let denySubmitted: Bool
         if let context = session.pendingQuestionResponseContext,
            let responseData = Self.cancellationResponse(for: context) {
@@ -745,8 +965,7 @@ final class SessionStore {
             denySubmitted = false
         }
 
-        session.clearPendingQuestions()
-        session.updateTask(denySubmitted ? .working : .idle)
+        session.resolvePendingQuestion(relayed: denySubmitted)
         return true
     }
 
@@ -828,6 +1047,10 @@ final class SessionStore {
         noteClaudeAccountSession = observer
     }
 
+    func setT3DelegationResolverForTesting(_ resolver: @escaping @Sendable (String) -> T3Delegation?) {
+        resolveT3Delegation = resolver
+    }
+
     func setLastUsedProviderRecorderForTesting(_ recorder: @escaping @MainActor (AgentProvider) -> Void) {
         recordLastUsedProvider = recorder
     }
@@ -838,6 +1061,10 @@ final class SessionStore {
 
     func setClaudeSessionNameResolverForTesting(_ resolver: @escaping @Sendable (Int, String, URL?) -> String?) {
         resolveClaudeSessionName = resolver
+    }
+
+    func setClaudeSessionNameBySessionIdResolverForTesting(_ resolver: @escaping @Sendable (String, URL?) -> String?) {
+        resolveClaudeSessionNameBySessionId = resolver
     }
 
     func setHostBundleIdentifierResolverForTesting(_ resolver: @escaping @MainActor (pid_t) -> String?) {
@@ -881,6 +1108,15 @@ final class SessionStore {
         resolveClaudeSessionName = { processId, sessionId, directory in
             ClaudeSessionNameReader.name(forProcessId: processId, sessionId: sessionId, in: directory)
         }
+        resolveT3Delegation = { threadId in
+            T3ThreadLineageReader.delegation(ofThread: threadId)
+        }
+        t3Delegations = [:]
+        t3ThreadsLookedUp = []
+        resolveClaudeSessionNameBySessionId = { sessionId, directory in
+            ClaudeSessionNameReader.name(forSessionId: sessionId, in: directory)
+        }
+        claudeSessionNamesLookedUpBySessionId = []
         claudeSessionNameRecheckDelay = Self.defaultClaudeSessionNameRecheckDelay
         noteClaudeAccountSession = { directory, configDir in
             ClaudeAccountStore.shared.noteSession(directory: directory, rawConfigDir: configDir)
@@ -904,7 +1140,7 @@ final class SessionStore {
 
     private func recomputeDisplaySessionNumbers() {
         let groupedSessions = Dictionary(grouping: sessions.values) { session in
-            session.claudeSessionName.map { "name:\($0)" } ?? "project:\(session.projectName)"
+            session.providerSessionName.map { "name:\($0)" } ?? "project:\(session.projectName)"
         }
         var displayNumbers: [String: Int] = [:]
 
@@ -984,7 +1220,8 @@ final class SessionStore {
         provider: AgentProvider,
         tool: String?,
         toolInput: [String: AnyCodable]?,
-        permissionSuggestions: [AnyCodable]?
+        permissionSuggestions: [AnyCodable]?,
+        header: String? = nil
     ) -> PendingQuestion {
         let toolName = tool ?? String(localized: "Tool", comment: "Stands in for the tool's name in a permission request that doesn't give one.")
         let input = toolInput?.mapValues { $0.value }
@@ -999,7 +1236,7 @@ final class SessionStore {
 
         return PendingQuestion(
             question: description ?? String(localized: "\(toolName) wants to proceed", comment: "A permission request for a tool call; the argument is the tool's name."),
-            header: String(localized: "Permission Request"),
+            header: header ?? String(localized: "Permission Request"),
             options: options
         )
     }

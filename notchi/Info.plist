@@ -22,5 +22,7 @@
 	<string>ZfouVFLXx9vyEimCHW+JWgAtikAq19KsWbig7FkB2QA=</string>
 	<key>SUVerifyUpdateBeforeExtraction</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Notchi uses this to jump to the exact terminal tab your session is running in.</string>
 </dict>
 </plist>

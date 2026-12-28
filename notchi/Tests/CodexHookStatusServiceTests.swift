@@ -57,9 +57,25 @@ final class CodexHookStatusServiceTests: XCTestCase {
         }
     }
 
-    func testConfigurationWarningsAndErrorsAreNotReportedAsApproved() throws {
-        XCTAssertEqual(CodexHookStatusService.readiness(from: try response(warnings: ["policy restriction"]), command: command), .unverified)
-        XCTAssertEqual(CodexHookStatusService.readiness(from: try response(errors: [["message": "invalid configuration"]]), command: command), .unverified)
+    func testWarningsAboutOtherHooksDoNotHideApproval() throws {
+        let warning = "loading hooks from both ~/.codex/hooks.json and ~/.codex/config.toml; prefer a single representation for this layer"
+        XCTAssertEqual(CodexHookStatusService.readiness(from: try response(warnings: [warning]), command: command), .approved)
+    }
+
+    func testWarningsAboutOtherHooksDoNotHideMissingApproval() throws {
+        let warning = "skipping prompt hook in ~/.codex/hooks.json: prompt hooks are not supported yet"
+        XCTAssertEqual(
+            CodexHookStatusService.readiness(from: try response(trust: ["untrusted", "trusted", "trusted"], warnings: [warning]), command: command),
+            .needsApproval
+        )
+    }
+
+    func testUnreadableCodexConfigIsReportedAsInvalidConfig() throws {
+        let error = ["path": "/Users/test", "message": "/Users/test/.codex/config.toml:1:9: string values must be quoted"]
+        XCTAssertEqual(
+            CodexHookStatusService.readiness(from: try response(count: 0, errors: [error]), command: command),
+            .invalidConfig
+        )
     }
 
     func testDesktopExecutableIsPreferredWithoutPATH() {
@@ -131,11 +147,31 @@ final class CodexHookStatusServiceTests: XCTestCase {
         XCTAssertNotNil(object["result"])
     }
 
+    func testApproveTrustsOnlyNotchisUnapprovedHooks() throws {
+        let executable = try approvalFixture(savesApprovals: true)
+
+        let readiness = CodexHookStatusService.approve(executable: executable, command: command)
+
+        XCTAssertEqual(readiness, .approved)
+        let saved = try Data(contentsOf: executable.deletingLastPathComponent().appendingPathComponent("edits.json"))
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: saved) as? NSArray, [[
+            "keyPath": "hooks.state",
+            "mergeStrategy": "upsert",
+            "value": ["start-key": ["trusted_hash": "sha256:start"], "stop-key": ["trusted_hash": "sha256:stop"]],
+        ]] as NSArray)
+    }
+
+    func testApproveReportsStillNeedingApprovalWhenCodexDoesNotSaveIt() throws {
+        let executable = try approvalFixture(savesApprovals: false)
+        XCTAssertEqual(CodexHookStatusService.approve(executable: executable, command: command), .needsApproval)
+    }
+
     func testHungStatusQueryHasBoundedTimeout() throws {
         let executable = try fixture("import time\ntime.sleep(30)")
-        let started = Date()
+        // Date would also count time the Mac spends asleep mid-test.
+        let started = SuspendingClock.now
         XCTAssertNil(CodexHookStatusService.queryHooks(executable: executable, timeout: 0.1))
-        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        XCTAssertLessThan(started.duration(to: .now), .seconds(2))
     }
 
     func testFailedInitializationReturnsNoApproval() throws {
@@ -150,6 +186,35 @@ final class CodexHookStatusServiceTests: XCTestCase {
     func testRuntimeExitingBeforeReadingInputDoesNotCrashTheApp() throws {
         let executable = try fixture("import sys\nsys.exit(1)")
         XCTAssertNil(CodexHookStatusService.queryHooks(executable: executable, timeout: 2))
+    }
+
+    /// A stand-in Codex with another tool's unapproved hook, notchi's prompt hook approved, and its other two not.
+    private func approvalFixture(savesApprovals: Bool) throws -> URL {
+        try fixture("""
+        import json, os, sys
+        hooks = [
+            {'key': 'other-key', 'eventName': 'stop', 'command': '/tmp/other.sh', 'currentHash': 'sha256:other', 'trustStatus': 'untrusted'},
+            {'key': 'start-key', 'eventName': 'sessionStart', 'command': '\(command)', 'currentHash': 'sha256:start', 'trustStatus': 'untrusted'},
+            {'key': 'prompt-key', 'eventName': 'userPromptSubmit', 'command': '\(command)', 'currentHash': 'sha256:prompt', 'trustStatus': 'trusted'},
+            {'key': 'stop-key', 'eventName': 'stop', 'command': '\(command)', 'currentHash': 'sha256:stop', 'trustStatus': 'modified'},
+        ]
+        for line in sys.stdin:
+            message = json.loads(line)
+            method = message['method']
+            if method == 'initialized':
+                continue
+            result = {}
+            if method == 'hooks/list':
+                result = {'data': [{'hooks': [dict(hook, enabled=True) for hook in hooks], 'warnings': [], 'errors': []}]}
+            elif method == 'config/batchWrite':
+                edits = message['params']['edits']
+                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'edits.json'), 'w') as saved:
+                    json.dump(edits, saved)
+                for hook in hooks:
+                    if \(savesApprovals ? "True" : "False") and hook['key'] in edits[0]['value']:
+                        hook['trustStatus'] = 'trusted'
+            print(json.dumps({'id': message['id'], 'result': result}), flush=True)
+        """)
     }
 
     private func fixture(_ source: String) throws -> URL {

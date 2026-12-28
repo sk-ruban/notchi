@@ -15,6 +15,27 @@ final class HookInstallerTests: XCTestCase {
         XCTAssertEqual(sessionStartHooks.first?["command"] as? String, HookInstaller.hookCommand)
     }
 
+    func testUpsertHookSettingsRegistersTheSubagentStartHook() throws {
+        let data = HookInstaller.upsertHookSettings(from: nil, command: HookInstaller.hookCommand)
+
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(data)) as? [String: Any])
+        let hooks = try XCTUnwrap(json["hooks"] as? [String: Any])
+        let subagentStart = try XCTUnwrap(hooks["SubagentStart"] as? [[String: Any]])
+        let subagentStartHooks = try XCTUnwrap(subagentStart.first?["hooks"] as? [[String: Any]])
+        XCTAssertEqual(subagentStartHooks.first?["command"] as? String, HookInstaller.hookCommand)
+    }
+
+    func testUpsertHookSettingsRegistersTheFailedToolHookForEveryTool() throws {
+        let data = HookInstaller.upsertHookSettings(from: nil, command: HookInstaller.hookCommand)
+
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: XCTUnwrap(data)) as? [String: Any])
+        let hooks = try XCTUnwrap(json["hooks"] as? [String: Any])
+        let failedTool = try XCTUnwrap(hooks["PostToolUseFailure"] as? [[String: Any]])
+        let failedToolHooks = try XCTUnwrap(failedTool.first?["hooks"] as? [[String: Any]])
+        XCTAssertEqual(failedToolHooks.first?["command"] as? String, HookInstaller.hookCommand)
+        XCTAssertEqual(failedTool.first?["matcher"] as? String, "*")
+    }
+
     func testUpsertHookSettingsPreservesExistingEntriesAndAvoidsDuplicates() throws {
         let existing = try JSONSerialization.data(withJSONObject: [
             "hooks": [

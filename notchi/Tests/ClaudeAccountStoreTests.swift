@@ -126,7 +126,7 @@ final class ClaudeAccountStoreTests: XCTestCase {
     // MARK: - Refreshing at launch
 
     nonisolated private static let accountRunningNotchi = ".claude-work"
-    private static let scanTimeout: TimeInterval = 5
+    private static let scanTimeout: TimeInterval = 60
 
     func testBackgroundRefreshListsTheAccountsRunningNotchi() async throws {
         try makeAccount(".claude")

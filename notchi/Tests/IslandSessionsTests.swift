@@ -18,18 +18,18 @@ final class IslandSessionsTests: XCTestCase {
         try await super.tearDown()
     }
 
-    func testIslandKeepsEverySessionAtTheLimitOfSeven() {
-        let sessions = (0..<7).map { makeIdleSession("at-limit-\($0)") }
-        let newestFirst = [6, 5, 4, 3, 2, 1, 0].map { sessions[$0].id }
+    func testIslandKeepsEverySessionAtTheLimitOfFive() {
+        let sessions = (0..<5).map { makeIdleSession("at-limit-\($0)") }
+        let newestFirst = [4, 3, 2, 1, 0].map { sessions[$0].id }
 
         XCTAssertEqual(SessionStore.islandSessions(from: sessions).map(\.id), newestFirst)
     }
 
-    func testIslandDropsTheLeastRecentIdleSessionsPastSeven() {
+    func testIslandDropsTheLeastRecentIdleSessionsPastFive() {
         let sessions = (0..<9).map { makeIdleSession("over-limit-\($0)") }
-        let sevenNewestFirst = [8, 7, 6, 5, 4, 3, 2].map { sessions[$0].id }
+        let fiveNewestFirst = [8, 7, 6, 5, 4].map { sessions[$0].id }
 
-        XCTAssertEqual(SessionStore.islandSessions(from: sessions).map(\.id), sevenNewestFirst)
+        XCTAssertEqual(SessionStore.islandSessions(from: sessions).map(\.id), fiveNewestFirst)
     }
 
     func testIslandPutsWaitingThenWorkingSessionsAheadOfNewerIdleOnes() {
@@ -37,7 +37,7 @@ final class IslandSessionsTests: XCTestCase {
         waiting.updateTask(.waiting)
         let working = makeSession("working", event: .userPromptSubmitted, status: "processing")
         let idle = (0..<7).map { makeIdleSession("idle-\($0)") }
-        let expected = [waiting.id, working.id] + [6, 5, 4, 3, 2].map { idle[$0].id }
+        let expected = [waiting.id, working.id] + [6, 5, 4].map { idle[$0].id }
 
         let island = SessionStore.islandSessions(from: [waiting, working] + idle)
 
@@ -46,7 +46,7 @@ final class IslandSessionsTests: XCTestCase {
 
     func testIslandKeepsTheSelectedSessionEvenWhenItIsTheLeastRecent() {
         let sessions = (0..<9).map { makeIdleSession("selected-\($0)") }
-        let expected = [0, 8, 7, 6, 5, 4, 3].map { sessions[$0].id }
+        let expected = [0, 8, 7, 6, 5].map { sessions[$0].id }
 
         let island = SessionStore.islandSessions(from: sessions, selected: sessions[0].sessionKey)
 
@@ -55,21 +55,21 @@ final class IslandSessionsTests: XCTestCase {
 
     func testStoreIslandSessionsIncludeItsSelectedSession() {
         let sessions = (0..<9).map { makeIdleSession("store-\($0)") }
-        let expected = [0, 8, 7, 6, 5, 4, 3].map { sessions[$0].id }
+        let expected = [0, 8, 7, 6, 5].map { sessions[$0].id }
         SessionStore.shared.selectSession(sessions[0].sessionKey)
 
         XCTAssertEqual(SessionStore.shared.islandSessions.map(\.id), expected)
     }
 
     func testHiddenIslandSessionCountIsTheSessionsPastTheLimit() {
-        let expectedHidden = 2
+        let expectedHidden = 4
         (0..<9).forEach { _ = makeIdleSession("hidden-\($0)") }
 
         XCTAssertEqual(SessionStore.shared.hiddenIslandSessionCount, expectedHidden)
     }
 
     func testHiddenIslandSessionCountIsZeroAtTheLimit() {
-        (0..<7).forEach { _ = makeIdleSession("none-hidden-\($0)") }
+        (0..<5).forEach { _ = makeIdleSession("none-hidden-\($0)") }
 
         XCTAssertEqual(SessionStore.shared.hiddenIslandSessionCount, 0)
     }

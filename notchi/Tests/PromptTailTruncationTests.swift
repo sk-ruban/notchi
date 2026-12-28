@@ -45,6 +45,20 @@ final class PromptTailTruncationTests: XCTestCase {
         XCTAssertEqual(collapsed(word), String(repeating: "a", count: 32) + "…")
     }
 
+    func testOversizedWordAfterOtherWordsIsCutInsideTheWord() {
+        // Lines: "aaaa" / eleven b's / ten b's and the ellipsis. Cutting back to "aaaa" would empty two lines.
+        let prompt = "aaaa " + String(repeating: "b", count: 40)
+
+        XCTAssertEqual(collapsed(prompt), "aaaa " + String(repeating: "b", count: 21) + "…")
+    }
+
+    func testOversizedWordReachingOnlyTheLastVisibleLineIsDroppedWhole() {
+        // Lines: "aaaa bbbb" / "cccc dddd" / eleven e's. The two lines before it keep the bubble wide.
+        let prompt = "aaaa bbbb cccc dddd " + String(repeating: "e", count: 30)
+
+        XCTAssertEqual(collapsed(prompt), "aaaa bbbb cccc dddd…")
+    }
+
     // The truncation slices the attributed string by character offsets taken from the measured
     // layout, so the measurement string must map 1:1 onto the display string's characters.
     func testMeasurementStringMatchesDisplayCharactersForChipsAndLinks() {
@@ -76,6 +90,22 @@ final class PromptTailTruncationTests: XCTestCase {
         let next = original[original.index(original.startIndex, offsetBy: kept.count)]
         XCTAssertTrue(next.isWhitespace, "cut landed inside a token before \(next)")
         XCTAssertFalse(kept.last?.isWhitespace ?? true)
+    }
+
+    func testDelegatedTaskPromptKeepsTheStartOfItsLongId() throws {
+        let prompt = "Delegated task node:delegated-task:command%3Amcp%3A0bcf4a00-2e90-486b-a5e2-d0e63927bc6c"
+            + "%3Adelegate-task%3Acc71352c-33c9-4efa-9d1e-5b7a0c2f4e61%3Aworker%3A7f3e2d1c-0b9a-4876-a5c4-d3e2f1a0b9c8"
+            + "%3Aattempt%3A2f1e0d9c-8b7a-4f65-9e43-d2c1b0a99887"
+        let display = FileChipText.displayAttributed(FileChipText.inlineAttributed(prompt))
+
+        let result = try XCTUnwrap(PromptTailTruncation.collapsed(display, width: 560, lineLimit: Self.lineLimit) {
+            FileChipText.measurementAttributedString(from: $0, fontSize: 13)
+        })
+
+        XCTAssertTrue(
+            String(result.characters).hasPrefix("Delegated task node:delegated-task:command%3Amcp%3A0bcf4a00"),
+            "collapsed to \(String(result.characters))"
+        )
     }
 
     func testKeepsAttributesOnRetainedPrefix() throws {

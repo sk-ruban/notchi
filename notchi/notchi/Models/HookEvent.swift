@@ -8,11 +8,18 @@ enum NormalizedAgentEvent: String, CaseIterable, Codable, Sendable {
     case permissionRequest = "PermissionRequest"
     case preCompact = "PreCompact"
     case stop = "Stop"
+    case subagentStarted = "SubagentStart"
     case subagentStop = "SubagentStop"
     case sessionEnded = "SessionEnd"
 
     nonisolated static func claudeEvent(named rawValue: String) -> Self? {
-        Self(rawValue: rawValue)
+        switch rawValue {
+        // Sent in place of PostToolUse; the event's status says the tool failed.
+        case "PostToolUseFailure":
+            .postToolUse
+        default:
+            Self(rawValue: rawValue)
+        }
     }
 
     nonisolated static func codexEvent(named rawValue: String) -> Self? {
@@ -74,6 +81,13 @@ struct AgentHookEnvelope: Decodable, Sendable {
     let devinProcessId: Int?
     let hasAttachments: Bool?
     let lastAssistantMessage: String?
+    let agentId: String?
+    let agentType: String?
+    let spawnedAgentId: String?
+    let runningSubagents: [RunningSubagent]?
+    let t3ThreadId: String?
+    let rexPaneId: String?
+    let t3DelegatedThreadId: String?
 
     enum CodingKeys: String, CodingKey {
         case provider
@@ -93,6 +107,13 @@ struct AgentHookEnvelope: Decodable, Sendable {
         case devinProcessId = "devin_process_id"
         case hasAttachments = "has_attachments"
         case lastAssistantMessage = "last_assistant_message"
+        case agentId = "agent_id"
+        case agentType = "agent_type"
+        case spawnedAgentId = "spawned_agent_id"
+        case runningSubagents = "running_subagents"
+        case t3ThreadId = "t3_thread_id"
+        case rexPaneId = "rex_pane_id"
+        case t3DelegatedThreadId = "t3_delegated_thread_id"
     }
 
     nonisolated init(from decoder: Decoder) throws {
@@ -118,6 +139,25 @@ struct AgentHookEnvelope: Decodable, Sendable {
         devinProcessId = try container.decodeIfPresent(Int.self, forKey: .devinProcessId)
         hasAttachments = try container.decodeIfPresent(Bool.self, forKey: .hasAttachments)
         lastAssistantMessage = try container.decodeIfPresent(String.self, forKey: .lastAssistantMessage)
+        agentId = try container.decodeIfPresent(String.self, forKey: .agentId)
+        agentType = try container.decodeIfPresent(String.self, forKey: .agentType)
+        spawnedAgentId = try container.decodeIfPresent(String.self, forKey: .spawnedAgentId)
+        runningSubagents = try container.decodeIfPresent([RunningSubagent].self, forKey: .runningSubagents)
+        t3ThreadId = try container.decodeIfPresent(String.self, forKey: .t3ThreadId)
+        rexPaneId = try container.decodeIfPresent(String.self, forKey: .rexPaneId)
+        t3DelegatedThreadId = try container.decodeIfPresent(String.self, forKey: .t3DelegatedThreadId)
+    }
+}
+
+nonisolated struct RunningSubagent: Decodable, Equatable, Sendable {
+    let id: String
+    let agentType: String?
+    let description: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case agentType = "agent_type"
+        case description
     }
 }
 
@@ -146,6 +186,21 @@ struct HookEvent: Sendable {
     let devinProcessId: Int?
     let lastAssistantMessage: String?
     let interactionRequestId: String?
+    /// Set when a subagent fired the event; nil for the session's own agent.
+    let agentId: String?
+    let agentType: String?
+    /// The subagent a parent's Agent tool call started, read from that call's result.
+    let spawnedAgentId: String?
+    /// Subagents still running when the parent stopped; nil when the provider doesn't report them.
+    let runningSubagents: [RunningSubagent]?
+    /// The T3 Code thread the session runs in; nil outside T3 Code.
+    let t3ThreadId: String?
+    /// The Rex pane the session runs in; nil outside Rex.
+    let rexPaneId: String?
+    /// The thread of the delegate a parent's T3 Code delegate call started, read from that call's result.
+    let t3DelegatedThreadId: String?
+    /// Set when the session runs on Devin's servers and notchi follows it through Devin's API.
+    let devinCloudSession: DevinCloudSessionInfo?
 
     nonisolated var sessionId: String {
         sessionKey.stableId
@@ -178,7 +233,15 @@ struct HookEvent: Sendable {
         codexOrigin: CodexOrigin? = nil,
         devinProcessId: Int? = nil,
         lastAssistantMessage: String? = nil,
-        interactionRequestId: String? = nil
+        interactionRequestId: String? = nil,
+        agentId: String? = nil,
+        agentType: String? = nil,
+        spawnedAgentId: String? = nil,
+        runningSubagents: [RunningSubagent]? = nil,
+        t3ThreadId: String? = nil,
+        rexPaneId: String? = nil,
+        t3DelegatedThreadId: String? = nil,
+        devinCloudSession: DevinCloudSessionInfo? = nil
     ) {
         self.provider = provider
         self.sessionKey = ProviderSessionKey(provider: provider, rawSessionId: rawSessionId)
@@ -203,6 +266,14 @@ struct HookEvent: Sendable {
         self.devinProcessId = devinProcessId
         self.lastAssistantMessage = lastAssistantMessage
         self.interactionRequestId = interactionRequestId
+        self.agentId = agentId
+        self.agentType = agentType
+        self.spawnedAgentId = spawnedAgentId
+        self.runningSubagents = runningSubagents
+        self.t3ThreadId = t3ThreadId
+        self.rexPaneId = rexPaneId
+        self.t3DelegatedThreadId = t3DelegatedThreadId
+        self.devinCloudSession = devinCloudSession
     }
 }
 

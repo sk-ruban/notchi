@@ -24,7 +24,8 @@ struct TerminalFocusDetector {
         "com.jetbrains.intellij.ce",
         "com.jetbrains.pycharm",
         "com.jetbrains.pycharm.ce",
-        "com.t3tools.t3code"
+        T3ThreadOpener.bundleIdentifier,
+        RexPaneFocuser.bundleIdentifier
     ]
 
     static func isTerminalFocused() -> Bool {

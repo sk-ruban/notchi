@@ -217,7 +217,7 @@ final class ModelCatalogTests: XCTestCase {
     func testCustomModelsGetABudgetThatSurvivesReasoningTokens() {
         let custom = EmotionAnalysisModel.custom("gemma-4-26b-a4b-it", provider: .openAI)
 
-        XCTAssertEqual(custom.maxOutputTokens, EmotionAnalysisModel.customModelOutputTokens)
+        XCTAssertEqual(custom.maxOutputTokens, EmotionAnalysisModel.reasoningOutputTokens)
         XCTAssertGreaterThan(custom.maxOutputTokens, EmotionAnalysisModel.openAIGPT54Mini.maxOutputTokens)
     }
 

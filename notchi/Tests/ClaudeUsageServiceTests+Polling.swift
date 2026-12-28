@@ -154,6 +154,34 @@ extension ClaudeUsageServiceTests {
         XCTAssertEqual(service.currentModelUsageName, "Opus")
     }
 
+    func testEveryModelLimitIsWatchedForTheHeadsUp() async throws {
+        let dependencies = makeDependencies(
+            scheduler: PollSchedulerSpy(),
+            resolveUserAgent: { "claude-code/2.1.77" },
+            fetchUsage: { _ in
+                (
+                    self.makeSuccessPayload(
+                        utilization: 42,
+                        weeklyUtilization: 58,
+                        sonnetUtilization: 85,
+                        opusUtilization: 31
+                    ),
+                    self.makeResponse(statusCode: 200)
+                )
+            }
+        )
+        let service = ClaudeUsageService(dependencies: dependencies)
+
+        await service.performFetch(with: "token")
+
+        let limits = NotchContentView.watchedUsageLimits(
+            claude: [.init(usage: service)],
+            codex: CodexUsageService(),
+            devin: DevinUsageService(readUsage: { _ in nil })
+        )
+        XCTAssertEqual(limits.map(\.kind), [.session, .weekly, .weeklyModel("Opus"), .weeklyModel("Sonnet")])
+    }
+
     func testScopedWeeklyLimitTakesPrecedenceOverSevenDaySonnet() async throws {
         let dependencies = makeDependencies(
             scheduler: PollSchedulerSpy(),

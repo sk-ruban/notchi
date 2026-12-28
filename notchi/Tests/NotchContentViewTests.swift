@@ -7,6 +7,16 @@ private enum VisibleScreenHeight {
     static let lgSDQHD: CGFloat = 2855
 }
 
+private enum RingExtraUsageFixture {
+    static let maxedSessionPercent = 100
+    static let lightSessionPercent = 6
+    // $3,309.96 of a $4,000 limit, in cents.
+    static let extraUsage = ExtraUsage(isEnabled: true, monthlyLimit: 400_000, usedCredits: 330_996, utilization: 82.749)
+    static let extraUsagePercent = 83
+    static let maxedSession = QuotaPeriod(utilization: 100, resetsAt: nil)
+    static let lightSession = QuotaPeriod(utilization: 6, resetsAt: nil)
+}
+
 final class NotchContentViewTests: XCTestCase {
     func testSameNonNothingContentsConflict() {
         XCTAssertTrue(NotchSlotContent.conflict(.ring, .ring))
@@ -218,6 +228,102 @@ final class NotchContentViewTests: XCTestCase {
         )
     }
 
+    func testCollapsedRingContentShowsExtraUsagePercentWhileClaudeIsUsingExtraUsage() {
+        XCTAssertEqual(
+            NotchContentView.collapsedRingContent(
+                isUsageEnabled: true,
+                provider: .claude,
+                claudeUsage: RingExtraUsageFixture.maxedSession,
+                codexSessionUsage: nil,
+                codexWeeklyUsage: nil,
+                codexHasUnlimitedCredits: false,
+                claudeIsUsingExtraUsage: true,
+                claudeExtraUsage: RingExtraUsageFixture.extraUsage
+            ),
+            .percentage(RingExtraUsageFixture.extraUsagePercent)
+        )
+    }
+
+    func testCollapsedRingContentShowsSessionPercentWhenClaudeIsNotUsingExtraUsage() {
+        XCTAssertEqual(
+            NotchContentView.collapsedRingContent(
+                isUsageEnabled: true,
+                provider: .claude,
+                claudeUsage: RingExtraUsageFixture.lightSession,
+                codexSessionUsage: nil,
+                codexWeeklyUsage: nil,
+                codexHasUnlimitedCredits: false,
+                claudeIsUsingExtraUsage: false,
+                claudeExtraUsage: RingExtraUsageFixture.extraUsage
+            ),
+            .percentage(RingExtraUsageFixture.lightSessionPercent)
+        )
+    }
+
+    func testCollapsedRingContentShowsSessionPercentWhenExtraUsageAmountsAreUnknown() {
+        XCTAssertEqual(
+            NotchContentView.collapsedRingContent(
+                isUsageEnabled: true,
+                provider: .claude,
+                claudeUsage: RingExtraUsageFixture.maxedSession,
+                codexSessionUsage: nil,
+                codexWeeklyUsage: nil,
+                codexHasUnlimitedCredits: false,
+                claudeIsUsingExtraUsage: true,
+                claudeExtraUsage: nil
+            ),
+            .percentage(RingExtraUsageFixture.maxedSessionPercent)
+        )
+    }
+
+    func testCollapsedRingContentShowsSessionPercentWhenExtraUsageAmountsAreHeldOver() {
+        XCTAssertEqual(
+            NotchContentView.collapsedRingContent(
+                isUsageEnabled: true,
+                provider: .claude,
+                claudeUsage: RingExtraUsageFixture.maxedSession,
+                codexSessionUsage: nil,
+                codexWeeklyUsage: nil,
+                codexHasUnlimitedCredits: false,
+                claudeIsUsingExtraUsage: true,
+                claudeExtraUsage: RingExtraUsageFixture.extraUsage,
+                claudeExtraUsageIsHeldOver: true
+            ),
+            .percentage(RingExtraUsageFixture.maxedSessionPercent)
+        )
+    }
+
+    func testCollapsedRingContentIgnoresClaudeExtraUsageForCodexRing() {
+        XCTAssertEqual(
+            NotchContentView.collapsedRingContent(
+                isUsageEnabled: true,
+                provider: .codex,
+                claudeUsage: RingExtraUsageFixture.maxedSession,
+                codexSessionUsage: RingExtraUsageFixture.lightSession,
+                codexWeeklyUsage: nil,
+                codexHasUnlimitedCredits: false,
+                claudeIsUsingExtraUsage: true,
+                claudeExtraUsage: RingExtraUsageFixture.extraUsage
+            ),
+            .percentage(RingExtraUsageFixture.lightSessionPercent)
+        )
+    }
+
+    func testCollapsedRingContentIsNilWhileUsingExtraUsageWithUsageDisabled() {
+        XCTAssertNil(
+            NotchContentView.collapsedRingContent(
+                isUsageEnabled: false,
+                provider: .claude,
+                claudeUsage: RingExtraUsageFixture.maxedSession,
+                codexSessionUsage: nil,
+                codexWeeklyUsage: nil,
+                codexHasUnlimitedCredits: false,
+                claudeIsUsingExtraUsage: true,
+                claudeExtraUsage: RingExtraUsageFixture.extraUsage
+            )
+        )
+    }
+
     func testCollapsedRingContentShowsUnlimitedForCodexWithoutQuota() {
         XCTAssertEqual(
             NotchContentView.collapsedRingContent(
@@ -405,6 +511,15 @@ final class NotchContentViewTests: XCTestCase {
             NotchContentView.expandedPanelHeight(mode: .islandOnly, notchHeight: notchHeight),
             NotchContentView.islandOnlyPanelHeight
         )
+    }
+
+    func testOnlyTheIslandOnlyPanelGrowsForAnOutage() {
+        let notchHeight: CGFloat = 38
+        let growth = [ExpandedPanelMode.full, .compact, .islandOnly].map { mode in
+            NotchContentView.expandedPanelHeight(mode: mode, notchHeight: notchHeight, showsOutage: true)
+                - NotchContentView.expandedPanelHeight(mode: mode, notchHeight: notchHeight)
+        }
+        XCTAssertEqual(growth, [0, 0, 17])
     }
 
     func testTextIsUnscaledWhenPanelIsNotEnlarged() {

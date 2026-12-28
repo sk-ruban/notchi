@@ -32,22 +32,26 @@ struct SessionSpriteView: View {
     private static let sobTrembleAmplitude: CGFloat = 0.2
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: state.motionFrameInterval, paused: isAnimationPaused || (bobAmplitude == 0 && trembleAmplitude == 0))) { timeline in
+        // Core Animation plays the frames and the bob; SwiftUI only wakes to re-check the
+        // seeded mirroring, whose windows are whole seconds.
+        TimelineView(SpriteClockSchedule(interval: 1, paused: isAnimationPaused || !hasTimedMirroring)) { timeline in
             let presentation = mirroring.spriteSheetPresentation(state: state, seed: mirrorSeed, at: timeline.date)
-            SpriteSheetView(
-                spriteSheet: presentation.spriteSheetName,
-                frameCount: state.frameCount,
-                columns: state.columns,
-                fps: state.animationFPS,
-                animationStartDate: effectiveAnimationStartDate,
-                repeatsAnimation: repeatsAnimation,
+            SpriteLayerView(
+                motion: SpriteLayerMotion(
+                    spriteSheet: presentation.spriteSheetName,
+                    frameCount: state.frameCount,
+                    columns: state.columns,
+                    fps: state.animationFPS,
+                    animationStartDate: effectiveAnimationStartDate,
+                    repeatsAnimation: repeatsAnimation,
+                    bobDuration: state.bobDuration,
+                    bobAmplitude: bobAmplitude,
+                    trembleAmplitude: trembleAmplitude,
+                    isPaused: isAnimationPaused
+                ),
                 isMirrored: presentation.renderMirrored
             )
             .frame(width: 32, height: 32)
-            .offset(
-                x: trembleOffset(at: timeline.date, amplitude: trembleAmplitude),
-                y: bobOffset(at: timeline.date, duration: state.bobDuration, amplitude: bobAmplitude)
-            )
             .offset(y: animatedVerticalOffset)
         }
         .spriteMirroring($mirroring, seed: mirrorSeed, state: state)
@@ -61,6 +65,11 @@ struct SessionSpriteView: View {
                 withAnimation(.easeInOut(duration: 0.2)) { animatedVerticalOffset = newValue }
             }
         }
+    }
+
+    private var hasTimedMirroring: Bool {
+        if case .timed = state.mirrorPolicy { return true }
+        return false
     }
 
     private var effectiveAnimationStartDate: Date {

@@ -9,7 +9,7 @@ final class ClaudeCostScanner {
     nonisolated private static let assistantMarker = LogLineMarker(#""type":"assistant""#)
     nonisolated private static let usageMarker = LogLineMarker(#""usage""#)
 
-    nonisolated(unsafe) private var seen = Set<String>()
+    nonisolated(unsafe) private var seen = Set<UInt64>()
 
     nonisolated init(projectsRoots: [URL], pricing: any ClaudePricingProviding, windowDays: Int, calendar: Calendar) {
         self.projectsRoots = projectsRoots
@@ -21,7 +21,6 @@ final class ClaudeCostScanner {
     nonisolated deinit {}
 
     nonisolated func scan(cache input: CostUsageCache, now: Date) -> CostUsageCache {
-        seen.removeAll()
         var cache = input
         let windowStart = calendar.date(byAdding: .day, value: -(windowDays - 1),
                                         to: calendar.startOfDay(for: now))!
@@ -29,6 +28,10 @@ final class ClaudeCostScanner {
         let cutoffDay = CostLogLine.cutoffDay(forWindowStart: windowStart, timeZone: calendar.timeZone)
         let logs = CostLogFiles.list(in: projectsRoots)
         cache.track(logs, windowStart: windowStart)
+        let dedupKeysByDay = (cache.dedupKeysByDay ?? [:]).filter { $0.key >= sinceKey }
+        cache.dedupKeysByDay = dedupKeysByDay
+        // A resumed or forked session's log repeats replies already counted from a log this scan skips as unchanged.
+        seen = dedupKeysByDay.values.reduce(into: []) { $0.formUnion($1) }
         var models = ModelPricingLookup(pricing: pricing, normalize: CostPricing.normalizeClaudeModel)
 
         for log in logs {
@@ -43,13 +46,9 @@ final class ClaudeCostScanner {
                 continue
             }
             // `track` rebuilt the cache if any file shrank, so every tracked offset is still valid.
-            let startOffset = state.offset
-            if startOffset > 0 { seen.formUnion(state.recentDedupKeys ?? []) }
-
-            let parsed = parseFile(url: url, startOffset: startOffset, sinceKey: sinceKey, cutoffDay: cutoffDay,
-                                   models: &models, into: &cache.buckets)
-            state.offset = parsed.offset
-            state.recentDedupKeys = state.dedupKeys(afterReadingFrom: startOffset, adding: parsed.dedupKeys)
+            state.offset = CostLogFiles.forEachLine(in: url, from: state.offset) { line in
+                handleLine(line, sinceKey: sinceKey, cutoffDay: cutoffDay, models: &models, into: &cache)
+            }
             state.size = log.size
             state.mtime = log.mtime
             cache.files[path] = state
@@ -58,34 +57,20 @@ final class ClaudeCostScanner {
         return cache
     }
 
-    nonisolated private func parseFile(url: URL, startOffset: Int64, sinceKey: String, cutoffDay: [UInt8],
-                                       models: inout ModelPricingLookup,
-                                       into buckets: inout DayModelBuckets) -> (offset: Int64, dedupKeys: [String]) {
-        var dedupKeys: [String] = []
-        let consumed = CostLogFiles.forEachLine(in: url, from: startOffset) { line in
-            if let dedupKey = handleLine(line, sinceKey: sinceKey, cutoffDay: cutoffDay, models: &models,
-                                         into: &buckets) {
-                dedupKeys.append(dedupKey)
-            }
-        }
-        return (consumed, dedupKeys)
-    }
-
     nonisolated private func handleLine(_ line: UnsafeRawBufferPointer, sinceKey: String, cutoffDay: [UInt8],
-                                        models: inout ModelPricingLookup,
-                                        into buckets: inout DayModelBuckets) -> String? {
+                                        models: inout ModelPricingLookup, into cache: inout CostUsageCache) {
         guard Self.assistantMarker.occurs(in: line),
               Self.usageMarker.occurs(in: line),
-              !CostLogLine.isDated(line, before: cutoffDay) else { return nil }
+              !CostLogLine.isDated(line, before: cutoffDay) else { return }
         guard let obj = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any],
               obj["type"] as? String == "assistant",
               let ts = obj["timestamp"] as? String,
-              let date = CostLogLine.date(fromTimestamp: ts) else { return nil }
+              let date = CostLogLine.date(fromTimestamp: ts) else { return }
         let dayKey = DailyCostReport.dayKey(date, calendar: calendar)
-        guard dayKey >= sinceKey else { return nil }
+        guard dayKey >= sinceKey else { return }
         guard let message = obj["message"] as? [String: Any],
               let model = message["model"] as? String,
-              let usage = message["usage"] as? [String: Any] else { return nil }
+              let usage = message["usage"] as? [String: Any] else { return }
 
         let input = intval(usage["input_tokens"])
         let output = intval(usage["output_tokens"])
@@ -93,13 +78,15 @@ final class ClaudeCostScanner {
         let cacheRead = intval(usage["cache_read_input_tokens"])
         let cacheCreate1h = intval((usage["cache_creation"] as? [String: Any])?["ephemeral_1h_input_tokens"])
         let speedMultiplier = usage["speed"] as? String == "fast" ? CostPricing.fastModeMultiplier : 1
-        if input == 0, output == 0, cacheCreate == 0, cacheRead == 0 { return nil }
+        if input == 0, output == 0, cacheCreate == 0, cacheRead == 0 { return }
 
         let msgId = message["id"] as? String ?? ""
         let reqId = obj["requestId"] as? String ?? ""
-        let hasDedupKey = !(msgId.isEmpty && reqId.isEmpty)
-        let dedupKey = msgId + "|" + reqId
-        if hasDedupKey, !seen.insert(dedupKey).inserted { return dedupKey }
+        if !(msgId.isEmpty && reqId.isEmpty) {
+            let dedupKey = CostUsageCache.dedupKey(msgId + "|" + reqId)
+            guard seen.insert(dedupKey).inserted else { return }
+            cache.dedupKeysByDay?[dayKey, default: []].insert(dedupKey)
+        }
 
         let resolved = models.resolve(model)
         let cost = resolved.pricing.flatMap {
@@ -108,12 +95,11 @@ final class ClaudeCostScanner {
         }.map { $0 * speedMultiplier }
         let nanos = cost.map { Int(($0 * 1_000_000_000).rounded()) } ?? 0
         let key = resolved.model
-        var dayModels = buckets[dayKey] ?? [:]
+        var dayModels = cache.buckets[dayKey] ?? [:]
         dayModels[key] = (dayModels[key] ?? ModelTokenTotals()) + ModelTokenTotals(
             input: input, cacheRead: cacheRead, cacheCreation: cacheCreate, cacheCreation1h: cacheCreate1h,
             output: output, costNanos: nanos, requestCount: 1, pricedCount: cost == nil ? 0 : 1)
-        buckets[dayKey] = dayModels
-        return hasDedupKey ? dedupKey : nil
+        cache.buckets[dayKey] = dayModels
     }
 
     nonisolated private func intval(_ v: Any?) -> Int { (v as? NSNumber)?.intValue ?? 0 }

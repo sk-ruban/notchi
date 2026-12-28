@@ -21,80 +21,45 @@ enum SpriteLayout {
     }
 }
 
-/// Where the island is shown. In the notch its top edge is the screen's, behind the notch and the header
-/// buttons, so nothing can be drawn high on it; a floating island has that room.
-enum IslandPlacement {
-    case notch
-    case floating
-}
+/// Places each session's subagents as minis around its sprite.
+enum SubagentLayout {
+    static let scale: CGFloat = 0.5
+    static let visibleLimit = 3
+    /// Minis stand slightly in front of their parent.
+    static let forwardOffset: CGFloat = 3
 
-private struct IslandPlacementKey: EnvironmentKey {
-    static let defaultValue: IslandPlacement = .notch
-}
+    // All in full-size sprite widths.
+    /// Distances from the parent's center, in order of preference; positive ones point at the island's middle.
+    private static let slots: [CGFloat] = [0.6, -0.6, 1.1, -1.1, 1.6, -1.6]
+    private static let clearanceFromSprites: CGFloat = 0.55
+    private static let clearanceFromMinis: CGFloat = 0.45
 
-extension EnvironmentValues {
-    var islandPlacement: IslandPlacement {
-        get { self[IslandPlacementKey.self] }
-        set { self[IslandPlacementKey.self] = newValue }
-    }
-}
-
-/// Where a hovered sprite's name is drawn. `offset` runs from the middle of the island's bottom edge to the
-/// point of the label that `anchor` names, so the label never has to be measured to be placed.
-struct SpriteNameLabelPosition: Equatable {
-    enum Side {
-        case above, below, left, right
-    }
-
-    let side: Side
-    let offset: CGSize
-
-    static let gap: CGFloat = 2
-    private static let baseLabelHeight: CGFloat = 17
-
-    /// The room the label's single line takes; its text follows the panel's font scale.
-    static func labelHeight(panelScale: CGFloat) -> CGFloat {
-        baseLabelHeight * PanelTypography.fontScale(panelScale: panelScale)
-    }
-
-    var anchor: Alignment {
-        switch side {
-        case .above: .bottom
-        case .below: .top
-        case .left: .bottomTrailing
-        case .right: .bottomLeading
-        }
-    }
-
-    /// `spriteX` is the sprite's center from the island's center, and `spriteYOffset` its feet from the
-    /// island's bottom edge (negative is up), as the sprite itself is offset.
-    static func resolve(
-        placement: IslandPlacement,
-        spriteX: CGFloat,
-        spriteYOffset: CGFloat,
+    /// Each session's mini positions relative to its own sprite. Minis take spots clear of every
+    /// other sprite and mini first, and only overlap one when the island is too crowded.
+    static func xOffsets(
+        for sessions: [(xPosition: CGFloat, subagentCount: Int)],
         spriteSize: CGFloat,
-        labelHeight: CGFloat
-    ) -> SpriteNameLabelPosition {
-        switch placement {
-        case .floating:
-            return SpriteNameLabelPosition(
-                side: .above,
-                offset: CGSize(width: spriteX, height: spriteYOffset - spriteSize - gap)
-            )
-        case .notch:
-            // Above a sprite at the back of the island is the notch itself, so the name goes under its feet.
-            if -spriteYOffset >= labelHeight + gap * 2 {
-                return SpriteNameLabelPosition(
-                    side: .below,
-                    offset: CGSize(width: spriteX, height: spriteYOffset + gap)
-                )
+        islandWidth: CGFloat,
+        hiddenEdgeWidth: CGFloat
+    ) -> [[CGFloat]] {
+        let middle = islandWidth / 2
+        let edgeInset = hiddenEdgeWidth + spriteSize * scale / 2
+        let sprites = sessions.map { middle + SpriteLayout.xOffset(xPosition: $0.xPosition, totalWidth: islandWidth) }
+        var minis: [CGFloat] = []
+
+        return zip(sessions, sprites).map { session, parent in
+            let towardMiddle: CGFloat = parent < middle ? 1 : -1
+            let spots = slots
+                .map { parent + $0 * towardMiddle * spriteSize }
+                .filter { (edgeInset...(islandWidth - edgeInset)).contains($0) }
+            let isClear = { (spot: CGFloat) in
+                sprites.allSatisfy { abs($0 - spot) >= clearanceFromSprites * spriteSize }
+                    && minis.allSatisfy { abs($0 - spot) >= clearanceFromMinis * spriteSize }
             }
-            // A sprite at the front stands too close to the island's bottom edge, which clips. Its name
-            // goes beside it at foot height, toward the middle, where there is more island to fit it.
-            let reach = spriteSize / 2 + gap
-            return spriteX < 0
-                ? SpriteNameLabelPosition(side: .right, offset: CGSize(width: spriteX + reach, height: spriteYOffset))
-                : SpriteNameLabelPosition(side: .left, offset: CGSize(width: spriteX - reach, height: spriteYOffset))
+            let placed = (spots.filter(isClear) + spots.filter { !isClear($0) })
+                .prefix(min(session.subagentCount, visibleLimit))
+            minis += placed
+            return placed.map { $0 - parent }
         }
     }
 }
@@ -180,31 +145,51 @@ struct GrassIslandView: View {
     @Environment(\.islandPlacement) private var islandPlacement
 
     let sessions: [SessionData]
+    /// T3 Code delegates by the session of the chat that started them, shown as minis beside it.
+    var delegatesBySession: [String: [SessionData]] = [:]
     var selectedSessionId: String?
     var hoveredSessionId: String?
     var handoffSessionId: String?
     var handoffProgress: CGFloat = 1
     var isHandoffCollapsing = false
 
+    @Environment(\.panelScale) private var panelScale
+
     var body: some View {
+        let spriteSize = SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
         GeometryReader { geometry in
             ZStack(alignment: .bottom) {
                 IslandBackgroundView(background: IslandBackground.resolve(backgroundRaw))
                     .frame(width: geometry.size.width, height: geometry.size.height)
 
                 if !sessions.isEmpty {
-                    ForEach(SpriteLayout.depthSorted(sessions)) { session in
+                    let sorted = SpriteLayout.depthSorted(sessions)
+                    ForEach(sorted) { session in
                         GrassSpriteView(
                             state: session.state,
-                            sessionId: session.id,
-                            xPosition: session.spriteXPosition,
-                            yOffset: session.spriteYOffset,
-                            totalWidth: geometry.size.width,
-                            glowOpacity: glowOpacity(for: session.id),
-                            hueRotation: SessionColorStore.shared.spriteHueRotation(for: session)
+                            seed: session.id,
+                            size: spriteSize,
+                            glowOpacity: glowOpacity(for: session.id)
+                        )
+                        .offset(
+                            x: SpriteLayout.xOffset(xPosition: session.spriteXPosition, totalWidth: geometry.size.width),
+                            y: session.spriteYOffset
                         )
                         .opacity(spriteOpacity(for: session.id))
                         .blur(radius: spriteBlur(for: session.id))
+                    }
+
+                    // Above every full-size sprite, so a neighbor never hides a mini.
+                    let minis = sorted.map { IslandMini.minis(of: $0, delegates: delegatesBySession[$0.id] ?? []) }
+                    let miniOffsets = miniOffsets(for: sorted, miniCounts: minis.map(\.count), spriteSize: spriteSize)
+                    ForEach(Array(zip(sorted, zip(minis, miniOffsets))), id: \.0.id) { session, placed in
+                        MiniSprites(minis: placed.0, xOffsets: placed.1, size: spriteSize * SubagentLayout.scale)
+                            .offset(
+                                x: SpriteLayout.xOffset(xPosition: session.spriteXPosition, totalWidth: geometry.size.width),
+                                y: session.spriteYOffset + SubagentLayout.forwardOffset
+                            )
+                            .opacity(spriteOpacity(for: session.id))
+                            .blur(radius: spriteBlur(for: session.id))
                     }
                 }
 
@@ -226,9 +211,15 @@ struct GrassIslandView: View {
         .allowsHitTesting(false)
     }
 
-    /// The name shown by a hovered sprite: its Claude Code session name, else its folder.
-    static func hoverLabel(for session: SessionData) -> String {
-        session.claudeSessionName ?? session.projectName
+    private func miniOffsets(for sessions: [SessionData], miniCounts: [Int], spriteSize: CGFloat) -> [[CGFloat]] {
+        SubagentLayout.xOffsets(
+            for: zip(sessions, miniCounts).map { ($0.spriteXPosition, $1) },
+            spriteSize: spriteSize,
+            // The open panel's width, so minis don't change places while the panel animates open.
+            islandWidth: NotchConstants.expandedPanelContentWidth * panelScale + NotchConstants.expandedPanelHorizontalPadding,
+            // The island runs under the panel's side padding, which the notch shape cuts off.
+            hiddenEdgeWidth: NotchConstants.expandedPanelHorizontalPadding / 2
+        )
     }
 
     private func glowOpacity(for sessionId: String) -> Double {
@@ -279,20 +270,27 @@ struct SpriteNameLabel: View {
 struct IslandHiddenSessionsBadge: View {
     let count: Int
 
-    private static let fontSize: CGFloat = 10
-
     static func tooltip(count: Int, bundle: Bundle = .main) -> String {
         String(localized: "+\(count) sessions", bundle: bundle)
     }
 
     var body: some View {
+        IslandCountBadge(count: count, fontSize: 10)
+            .help(Self.tooltip(count: count))
+    }
+}
+
+private struct IslandCountBadge: View {
+    let count: Int
+    let fontSize: CGFloat
+
+    var body: some View {
         Text(verbatim: "+\(count)")
-            .panelFont(size: Self.fontSize, weight: .bold, design: .rounded)
+            .panelFont(size: fontSize, weight: .bold, design: .rounded)
             .foregroundColor(.white)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(Color.black.opacity(0.45), in: Capsule())
-            .help(Self.tooltip(count: count))
     }
 }
 
@@ -416,18 +414,75 @@ struct GrassSpriteMotion {
     }
 }
 
+/// A mini beside a session's sprite: one of its subagents, or a T3 Code delegate it started.
+struct IslandMini: Identifiable {
+    let id: String
+    let state: NotchiState
+
+    /// A delegate has no full-size sprite of its own, so its subagents stand beside the chat too.
+    static func minis(of session: SessionData, delegates: [SessionData]) -> [IslandMini] {
+        subagentMinis(of: session) + delegates.flatMap { delegate in
+            [IslandMini(id: delegate.id, state: delegate.state)] + subagentMinis(of: delegate)
+        }
+    }
+
+    private static func subagentMinis(of session: SessionData) -> [IslandMini] {
+        session.activeSubagents.map { subagent in
+            IslandMini(
+                id: subagent.id,
+                state: NotchiState(task: subagent.displayedTask, spriteFamily: session.provider.spriteFamily)
+            )
+        }
+    }
+}
+
+/// A session's minis, positioned relative to its sprite.
+private struct MiniSprites: View {
+    let minis: [IslandMini]
+    let xOffsets: [CGFloat]
+    let size: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let badgeFontSize: CGFloat = 8
+    private static let animation = Animation.spring(response: 0.4, dampingFraction: 0.75)
+
+    var body: some View {
+        let hiddenCount = minis.count - xOffsets.count
+
+        ZStack(alignment: .bottom) {
+            ForEach(Array(zip(minis, xOffsets)), id: \.0.id) { mini, xOffset in
+                GrassSpriteView(
+                    state: mini.state,
+                    seed: mini.id,
+                    size: size
+                )
+                .offset(x: xOffset)
+                // Scaling around the shared base makes a mini emerge from its parent and return to it.
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.1, anchor: .bottom).combined(with: .opacity))
+            }
+
+            if hiddenCount > 0, let lastOffset = xOffsets.last {
+                IslandCountBadge(count: hiddenCount, fontSize: Self.badgeFontSize)
+                    .fixedSize()
+                    .offset(x: lastOffset, y: -size)
+                    .transition(.opacity)
+            }
+        }
+        .animation(Self.animation, value: minis.map(\.id))
+        .animation(Self.animation, value: xOffsets)
+    }
+}
+
 private struct GrassSpriteView: View {
     let state: NotchiState
-    let sessionId: String
-    let xPosition: CGFloat
-    let yOffset: CGFloat
-    let totalWidth: CGFloat
+    let seed: String
+    let size: CGFloat
     var glowOpacity: Double = 0
     var hueRotation: Angle?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isAnimationPaused) private var isAnimationPaused
-    @Environment(\.panelScale) private var panelScale
     @State private var mirroring = SpriteMirroring()
 
     private let swayDuration: Double = 2.0
@@ -442,26 +497,24 @@ private struct GrassSpriteView: View {
 
     var body: some View {
         let motion = GrassSpriteMotion(state: state, reduceMotion: reduceMotion)
-        let spriteSize = SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale)
         return TimelineView(.animation(minimumInterval: motion.frameInterval, paused: isAnimationPaused || !motion.isAnimating)) { timeline in
-            let presentation = mirroring.spriteSheetPresentation(state: state, seed: sessionId, at: timeline.date)
+            let presentation = mirroring.spriteSheetPresentation(state: state, seed: seed, at: timeline.date)
             SpriteSheetView(
                 spriteSheet: presentation.spriteSheetName,
                 frameCount: state.frameCount,
                 columns: state.columns,
                 fps: state.animationFPS,
-                animationStartDate: SpriteAnimationPhase.variedLoopAnchor(for: sessionId, spriteSheet: state.spriteSheetName),
+                animationStartDate: SpriteAnimationPhase.variedLoopAnchor(for: seed, spriteSheet: state.spriteSheetName),
                 isMirrored: presentation.renderMirrored
             )
-            .modifier(SpriteHueRotation(angle: hueRotation))
-            .frame(width: spriteSize, height: spriteSize)
+            .frame(width: size, height: size)
             .background(alignment: .bottom) {
                 if glowOpacity > 0 {
                     Ellipse()
                         .fill(glowColor.opacity(glowOpacity))
                         .frame(
-                            width: spriteSize * 0.85,
-                            height: spriteSize * 0.25
+                            width: size * 0.85,
+                            height: size * 0.25
                         )
                         .blur(radius: 8)
                         .offset(y: 4)
@@ -469,11 +522,10 @@ private struct GrassSpriteView: View {
             }
             .rotationEffect(.degrees(swayDegrees(at: timeline.date, amplitude: motion.swayAmplitude)), anchor: .bottom)
             .offset(
-                x: SpriteLayout.xOffset(xPosition: xPosition, totalWidth: totalWidth)
-                    + trembleOffset(at: timeline.date, amplitude: motion.trembleAmplitude),
-                y: yOffset + bobOffset(at: timeline.date, duration: motion.bobDuration, amplitude: motion.bobAmplitude)
+                x: trembleOffset(at: timeline.date, amplitude: motion.trembleAmplitude),
+                y: bobOffset(at: timeline.date, duration: motion.bobDuration, amplitude: motion.bobAmplitude)
             )
         }
-        .spriteMirroring($mirroring, seed: sessionId, state: state)
+        .spriteMirroring($mirroring, seed: seed, state: state)
     }
 }

@@ -2,6 +2,7 @@ import Foundation
 
 struct AppSettings {
     static let showSpriteWhenIdleKey = "showSpriteWhenIdle"
+    static let hideInFullScreenKey = "hideInFullScreen"
     static let islandBackgroundKey = "islandBackground"
     static let showGrassIslandKey = "showGrassIsland"
     static let showGitBranchAndPullRequestKey = "showGitBranchAndPullRequest"
@@ -17,6 +18,10 @@ struct AppSettings {
     private static let notificationSoundSelectionKey = "notificationSoundSelection"
     private static let customNotificationSoundsKey = "customNotificationSounds"
     static let isMutedKey = "isMuted"
+    static let quietWhenTerminalFocusedKey = "quietWhenTerminalFocused"
+    static let isHapticFeedbackEnabledKey = "isHapticFeedbackEnabled"
+    static let isUsageHeadsUpEnabledKey = "isUsageHeadsUpEnabled"
+    static let warnedUsageResetsKey = "warnedUsageResets"
     private static let previousSoundKey = "previousNotificationSound"
     private static let previousSoundSelectionKey = "previousNotificationSoundSelection"
     private static let isUsageEnabledKey = "isUsageEnabled"
@@ -112,7 +117,26 @@ struct AppSettings {
             showSpriteWhenIdleKey: true,
             showGrassIslandKey: true,
             showGitBranchAndPullRequestKey: true,
+            quietWhenTerminalFocusedKey: true,
+            isHapticFeedbackEnabledKey: true,
+            isUsageHeadsUpEnabledKey: true,
         ])
+    }
+
+    /// On by default: a finished reply stays silent while a terminal is in front, on the guess that you're
+    /// already looking at it. People with several sessions in one terminal's tabs turn it off to hear every one.
+    static var quietWhenTerminalFocused: Bool {
+        get { UserDefaults.standard.bool(forKey: quietWhenTerminalFocusedKey) }
+        set { UserDefaults.standard.set(newValue, forKey: quietWhenTerminalFocusedKey) }
+    }
+
+    static var isHapticFeedbackEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: isHapticFeedbackEnabledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: isHapticFeedbackEnabledKey) }
+    }
+
+    static func isUsageHeadsUpEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: isUsageHeadsUpEnabledKey) as? Bool ?? true
     }
 
     static func sleepRetirement(fromRaw raw: String?) -> SleepRetirement {
@@ -140,6 +164,10 @@ struct AppSettings {
             }
             UserDefaults.standard.set(newValue.rawValue, forKey: islandBackgroundKey)
         }
+    }
+
+    static func hideInFullScreen(in defaults: UserDefaults) -> Bool {
+        defaults.bool(forKey: hideInFullScreenKey)
     }
 
     static var expandOnHover: Bool {

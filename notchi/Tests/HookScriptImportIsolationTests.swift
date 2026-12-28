@@ -294,6 +294,220 @@ final class HookScriptImportIsolationTests: XCTestCase {
         XCTAssertEqual(envelope.interactive, false)
     }
 
+    func testClaudeHookForwardsTheSubagentThatFiredAnEvent() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-subagent-tool",
+            payload: #"{"hook_event_name":"PreToolUse","session_id":"claude-subagent-tool","tool_name":"Bash","tool_use_id":"t1","agent_id":"a925e7f0f08007ab6","agent_type":"Explore"}"#
+        )
+
+        XCTAssertEqual(envelope.agentId, "a925e7f0f08007ab6")
+        XCTAssertEqual(envelope.agentType, "Explore")
+    }
+
+    func testClaudeHookDropsTheAgentTypeOfAMainSessionRunningAsAnAgent() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-main-agent",
+            payload: #"{"hook_event_name":"PreToolUse","session_id":"claude-main-agent","tool_name":"Bash","tool_use_id":"t1","agent_type":"security-reviewer"}"#
+        )
+
+        XCTAssertNil(envelope.agentType)
+    }
+
+    func testClaudeHookForwardsTheSubagentAnAgentCallStarted() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-agent-result",
+            payload: #"{"hook_event_name":"PostToolUse","session_id":"claude-agent-result","tool_name":"Agent","tool_use_id":"t1","tool_input":{"description":"Count txt files","subagent_type":"Explore"},"tool_response":{"isAsync":true,"status":"async_launched","agentId":"a925e7f0f08007ab6"}}"#
+        )
+
+        XCTAssertEqual(envelope.spawnedAgentId, "a925e7f0f08007ab6")
+    }
+
+    func testClaudeHookReportsAFailedToolAsAnError() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-failed-tool",
+            payload: #"{"hook_event_name":"PostToolUseFailure","session_id":"claude-failed-tool","tool_name":"WebFetch","tool_use_id":"t1","tool_input":{"url":"https://example.com"},"error":"Request failed with status code 404","is_interrupt":false}"#
+        )
+
+        XCTAssertEqual(envelope.toolUseId, "t1")
+        XCTAssertEqual(envelope.status, "error")
+    }
+
+    func testClaudeHookKeepsTheStartOfAFailedToolsLongInputText() async throws {
+        try skipUnlessStdlibPythonRuns()
+        let longContent = String(repeating: "x", count: Self.maxToolInputTextLength * 3)
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-failed-write",
+            payload: #"{"hook_event_name":"PostToolUseFailure","session_id":"claude-failed-write","tool_name":"Write","tool_use_id":"t1","tool_input":{"content":"\#(longContent)"},"error":"EACCES"}"#
+        )
+
+        XCTAssertEqual(envelope.toolInput?["content"]?.value as? String, String(longContent.prefix(Self.maxToolInputTextLength)))
+    }
+
+    private static let t3ThreadId = "f54ed277-26c9-4c11-a74e-1427f4f247f0"
+    private static let t3DelegateThreadId = "thread:delegated-task:command%3Amcp%3A868d6e81%3Adelegate-task%3A615870a1"
+
+    func testClaudeHookForwardsTheT3CodeThreadItRunsIn() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverClaudeStop(
+            sessionId: "claude-t3-thread",
+            extraEnvironment: ["T3CODE_THREAD_ID": Self.t3ThreadId]
+        )
+
+        XCTAssertEqual(envelope.t3ThreadId, Self.t3ThreadId)
+    }
+
+    private static let rexPaneId = "block:01a2aaab-22ca-7dee-a34b-0585505f3399"
+
+    func testEveryHookForwardsTheRexPaneItRunsIn() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        var forwardedPaneIds: [String: String] = [:]
+        for scriptName in Self.bundledHookNames {
+            let sessionId = "rex-\(scriptName)"
+            forwardedPaneIds[scriptName] = try await deliver(
+                scriptName: scriptName,
+                sessionId: sessionId,
+                payload: #"{"hook_event_name":"Stop","session_id":"\#(sessionId)","cwd":"/tmp"}"#,
+                extraEnvironment: ["REX_BLOCK": Self.rexPaneId]
+            ).rexPaneId
+        }
+
+        XCTAssertEqual(forwardedPaneIds, [
+            "notchi-hook": Self.rexPaneId,
+            "notchi-codex-hook": Self.rexPaneId,
+            "notchi-devin-hook": Self.rexPaneId,
+        ])
+    }
+
+    func testClaudeHookForwardsNoT3CodeThreadOutsideT3Code() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverClaudeStop(sessionId: "claude-no-t3-thread", extraEnvironment: [:])
+
+        XCTAssertNil(envelope.t3ThreadId)
+    }
+
+    func testClaudeHookForwardsTheDelegateThreadFromAJSONTextResult() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-delegate-text",
+            toolResponse: #""{\"taskId\":\"node:1\",\"childThreadId\":\"\#(Self.t3DelegateThreadId)\",\"status\":\"running\"}""#
+        )
+
+        XCTAssertEqual(envelope.t3DelegatedThreadId, Self.t3DelegateThreadId)
+    }
+
+    func testClaudeHookForwardsTheDelegateThreadFromATextBlockResult() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-delegate-blocks",
+            toolResponse: #"[{"type":"text","text":"{\"childThreadId\":\"\#(Self.t3DelegateThreadId)\"}"}]"#
+        )
+
+        XCTAssertEqual(envelope.t3DelegatedThreadId, Self.t3DelegateThreadId)
+    }
+
+    func testClaudeHookForwardsTheDelegateThreadFromAStructuredResult() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-delegate-structured",
+            toolResponse: #"{"structuredContent":{"childThreadId":"\#(Self.t3DelegateThreadId)"}}"#
+        )
+
+        XCTAssertEqual(envelope.t3DelegatedThreadId, Self.t3DelegateThreadId)
+    }
+
+    func testClaudeHookForwardsTheDelegateThreadFromAContentWrappedTextBlockResult() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-delegate-wrapped",
+            toolResponse: #"{"content":[{"type":"text","text":"{\"childThreadId\":\"\#(Self.t3DelegateThreadId)\"}"}]}"#
+        )
+
+        XCTAssertEqual(envelope.t3DelegatedThreadId, Self.t3DelegateThreadId)
+    }
+
+    func testClaudeHookForwardsNoDelegateThreadForAResultThatIsNotJSON() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-delegate-error",
+            toolResponse: #""Delegation failed: provider unavailable""#
+        )
+
+        XCTAssertNil(envelope.t3DelegatedThreadId)
+    }
+
+    func testClaudeHookForwardsNoDelegateThreadFromAnotherToolsResult() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverT3DelegateResult(
+            sessionId: "claude-t3-other-tool",
+            tool: "mcp__t3-code__task_status",
+            toolResponse: #"{"childThreadId":"\#(Self.t3DelegateThreadId)"}"#
+        )
+
+        XCTAssertNil(envelope.t3DelegatedThreadId)
+    }
+
+    private func deliverT3DelegateResult(
+        sessionId: String,
+        tool: String = "mcp__t3-code__delegate_task",
+        toolResponse: String
+    ) async throws -> AgentHookEnvelope {
+        try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: sessionId,
+            payload: #"{"hook_event_name":"PostToolUse","session_id":"\#(sessionId)","tool_name":"\#(tool)","tool_use_id":"t1","tool_input":{"title":"Review"},"tool_response":\#(toolResponse)}"#,
+            extraEnvironment: ["T3CODE_THREAD_ID": Self.t3ThreadId]
+        )
+    }
+
+    func testClaudeHookForwardsOnlyTheSubagentsAmongTheStillRunningBackgroundTasks() async throws {
+        try skipUnlessStdlibPythonRuns()
+        let expectedRunning = [RunningSubagent(id: "adff7a3ac860c1eb8", agentType: "Explore", description: "Count md files")]
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-stop-background",
+            payload: #"{"hook_event_name":"Stop","session_id":"claude-stop-background","background_tasks":[{"id":"adff7a3ac860c1eb8","type":"subagent","status":"running","description":"Count md files","agent_type":"Explore"},{"id":"bash-1","type":"shell","status":"running","description":"npm run dev"}]}"#
+        )
+
+        XCTAssertEqual(envelope.runningSubagents, expectedRunning)
+    }
+
+    func testClaudeHookSkipsMalformedBackgroundTasksAndKeepsTheValidSubagent() async throws {
+        try skipUnlessStdlibPythonRuns()
+        let expectedRunning = [RunningSubagent(id: "adff7a3ac860c1eb8", agentType: nil, description: "Count md files")]
+
+        let envelope = try await deliver(
+            scriptName: "notchi-hook",
+            sessionId: "claude-stop-malformed",
+            payload: #"{"hook_event_name":"Stop","session_id":"claude-stop-malformed","background_tasks":["junk",{"type":"subagent"},{"type":"subagent","id":7},{"id":"adff7a3ac860c1eb8","type":"subagent","description":"Count md files","agent_type":42}]}"#
+        )
+
+        XCTAssertEqual(envelope.runningSubagents, expectedRunning)
+    }
+
     func testClaudeHookKeepsTheStartOfLongToolInputTextAndFieldsNotchiReadsWhole() async throws {
         try skipUnlessStdlibPythonRuns()
         let filePath = "/tmp/project/notes.md"
@@ -312,6 +526,18 @@ final class HookScriptImportIsolationTests: XCTestCase {
         XCTAssertEqual(envelope.toolInput?["file_path"]?.value as? String, filePath)
         XCTAssertEqual(envelope.toolInput?["command"]?.value as? String, longCommand)
         XCTAssertEqual(envelope.toolInput?["content"]?.value as? String, String(longContent.prefix(Self.maxToolInputTextLength)))
+    }
+
+    func testDevinHookForwardsTheSubagentARunSubagentCallStarted() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliver(
+            scriptName: "notchi-devin-hook",
+            sessionId: "devin-subagent",
+            payload: #"{"hook_event_name":"PostToolUse","session_id":"devin-subagent","tool_name":"run_subagent","tool_use_id":"t1","tool_response":{"success":true,"output":"Background subagent started with agent_id=5dd889ff. You can wait for it."}}"#
+        )
+
+        XCTAssertEqual(envelope.spawnedAgentId, "5dd889ff")
     }
 
     func testDevinHookKeepsTheStartOfLongToolInputText() async throws {

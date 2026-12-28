@@ -8,6 +8,7 @@ struct UsageDetailView: View {
     let codexCostStore: CostHistoryStore
     let devinCostStore: CostHistoryStore
     let defaultProvider: AgentProvider
+    let outages: [AgentProvider: ProviderOutage]
     /// Every Claude account running notchi; with two or more, the Claude tab can switch between them.
     let claudeAccounts: [ClaudeAccountUsage]
 
@@ -50,6 +51,7 @@ struct UsageDetailView: View {
         codexCostStore: CostHistoryStore,
         devinCostStore: CostHistoryStore,
         defaultProvider: AgentProvider,
+        outages: [AgentProvider: ProviderOutage] = ProviderStatusService.shared.outages,
         claudeAccounts: [ClaudeAccountUsage] = [],
         initialClaudeAccountId: String? = nil
     ) {
@@ -60,6 +62,7 @@ struct UsageDetailView: View {
         self.codexCostStore = codexCostStore
         self.devinCostStore = devinCostStore
         self.defaultProvider = defaultProvider
+        self.outages = outages
         self.claudeAccounts = claudeAccounts
         _selectedClaudeAccountId = State(initialValue: initialClaudeAccountId)
         _selectedTab = State(initialValue: .provider(defaultProvider))
@@ -415,7 +418,8 @@ struct UsageDetailView: View {
 
     /// Sits on the header line, so switching accounts never changes the page's height.
     private var claudeAccountPicker: some View {
-        HStack(spacing: 6) {
+        // The name and the All chip use different font sizes, so centring them leaves their bottoms uneven.
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             // The highlighted All chip already says it, so no label then.
             if !isShowingAllClaudeAccounts, let selected = selectedClaudeAccount {
                 Text(selected.name)
@@ -473,6 +477,9 @@ struct UsageDetailView: View {
                 Text(resolvedProvider.displayName)
                     .panelFont(size: 16, weight: .bold)
                     .foregroundColor(TerminalColors.primaryText)
+                if let outage = outages[resolvedProvider] {
+                    ProviderOutageDot(outage: outage, provider: resolvedProvider)
+                }
             }
 
             Spacer()
@@ -568,10 +575,12 @@ struct UsageDetailView: View {
         }
     }
 
-    private static func breakdownDetail(_ report: DailyCostReport) -> String {
+    static func breakdownDetail(_ report: DailyCostReport) -> String {
         var parts = [
             CostStatFormatter.usd(report.windowCostUSD),
-            String(localized: "\(CostStatFormatter.tokens(report.windowTokens)) toks"),
+            report.countsSessions
+                ? String(localized: "\(report.windowSessions) sessions")
+                : String(localized: "\(CostStatFormatter.tokens(report.windowTokens)) toks"),
         ]
         if let topModel = report.topModel {
             parts.append(CostStatFormatter.modelName(topModel))
@@ -590,13 +599,18 @@ struct UsageDetailView: View {
         HStack(spacing: 4) {
             ForEach(tabs, id: \.self) { tab in
                 Button(action: { selectedTab = tab }) {
-                    Text(Self.tabTitle(tab))
-                        .panelFont(size: 14, weight: .semibold)
-                        .foregroundColor(
-                            resolvedTab == tab
-                                ? TerminalColors.primaryText
-                                : TerminalColors.dimmedText
-                        )
+                    HStack(spacing: 5) {
+                        Text(Self.tabTitle(tab))
+                            .panelFont(size: 14, weight: .semibold)
+                            .foregroundColor(
+                                resolvedTab == tab
+                                    ? TerminalColors.primaryText
+                                    : TerminalColors.dimmedText
+                            )
+                        if case .provider(let provider) = tab, let outage = outages[provider] {
+                            ProviderOutageDot(outage: outage, provider: provider)
+                        }
+                    }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 4)
                         .background(
@@ -614,6 +628,7 @@ struct UsageDetailView: View {
 private struct UsageProgressBar: View {
     let percentUsed: Int
     let color: Color
+    var evenPercent: Double?
 
     var body: some View {
         GeometryReader { geometry in
@@ -623,6 +638,9 @@ private struct UsageProgressBar: View {
                 RoundedRectangle(cornerRadius: 3)
                     .fill(color)
                     .frame(width: geometry.size.width * Double(min(max(percentUsed, 0), 100)) / 100)
+                if let evenPercent {
+                    UsagePaceTick(evenPercent: evenPercent)
+                }
             }
         }
         .frame(height: 5)
@@ -631,6 +649,8 @@ private struct UsageProgressBar: View {
 
 struct UsagePeriodRowView: View {
     let display: UsagePeriodDisplay
+
+    @State private var isLabelHovered = false
 
     var body: some View {
         let color = display.isStale
@@ -648,6 +668,12 @@ struct UsagePeriodRowView: View {
                         .panelFont(size: 10)
                         .foregroundColor(TerminalColors.secondaryText)
                         .lineLimit(1)
+                } else if let runOutText = display.runOutText, !isLabelHovered {
+                    Text(runOutText)
+                        .panelFont(size: 10)
+                        .foregroundColor(TerminalColors.amber)
+                        .lineLimit(1)
+                        .accessibilityLabel(display.spokenTimes)
                 } else if let resetText = display.resetText {
                     Text(resetText)
                         .panelFont(size: 10)
@@ -661,7 +687,9 @@ struct UsagePeriodRowView: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            UsageProgressBar(percentUsed: display.percentUsed, color: color)
+            .contentShape(Rectangle())
+            .onHover { isLabelHovered = $0 }
+            UsageProgressBar(percentUsed: display.percentUsed, color: color, evenPercent: display.evenPercent)
         }
     }
 }

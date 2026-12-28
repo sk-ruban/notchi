@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 import os
 @testable import notchi
@@ -232,12 +233,28 @@ final class CostHistoryStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testSameUnpricedModelIsNotRefetchedAfterAnHour() async {
+    func testUnpricedModelIsRefetchedAnHourAfterAFetchThatDidNotListIt() async {
+        let counter = FetchCounter()
+        let clock = PricingRefreshClock()
+        let store = storeReportingUnpriced(OSAllocatedUnfairLock(initialState: ["claude-released-today"]),
+                                           catalog: countingCatalog(counter), clock: clock)
+        await store.refresh()
+        clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
+
+        await store.refresh()
+
+        let fetches = await counter.count
+        XCTAssertEqual(fetches, 2)
+    }
+
+    @MainActor
+    func testModelStillUnlistedAfterADayIsNotRefetchedAfterAnHour() async {
         let counter = FetchCounter()
         let clock = PricingRefreshClock()
         let store = storeReportingUnpriced(OSAllocatedUnfairLock(initialState: ["proxy-model"]),
                                            catalog: countingCatalog(counter), clock: clock)
         await store.refresh()
+        clock.unlistedSince["proxy-model"] = Date().addingTimeInterval(-Self.pastDailyRetry)
         clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
 
         await store.refresh()
@@ -247,12 +264,40 @@ final class CostHistoryStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testSameUnpricedModelIsRefetchedAfterADay() async {
+    func testRefetchKeepsWhenAModelWasFirstUnlisted() async {
+        let clock = PricingRefreshClock()
+        let store = storeReportingUnpriced(OSAllocatedUnfairLock(initialState: ["proxy-model"]),
+                                           catalog: countingCatalog(FetchCounter()), clock: clock)
+        let firstUnlisted = Date().addingTimeInterval(-Self.pastHourlyRetry)
+        clock.unlistedSince["proxy-model"] = firstUnlisted
+
+        await store.refresh()
+
+        XCTAssertEqual(clock.unlistedSince, ["proxy-model": firstUnlisted])
+    }
+
+    @MainActor
+    func testRelaunchKeepsWhenAModelWasFirstUnlisted() async throws {
+        let key = "unlistedSince"
+        let suiteName = "CostHistoryStoreTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let firstUnlisted = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        PricingRefreshClock(unlistedSinceKey: key, defaults: defaults).unlistedSince = ["proxy-model": firstUnlisted]
+
+        let relaunched = PricingRefreshClock(unlistedSinceKey: key, defaults: defaults)
+
+        XCTAssertEqual(relaunched.unlistedSince, ["proxy-model": firstUnlisted])
+    }
+
+    @MainActor
+    func testModelStillUnlistedAfterADayIsRefetchedDaily() async {
         let counter = FetchCounter()
         let clock = PricingRefreshClock()
         let store = storeReportingUnpriced(OSAllocatedUnfairLock(initialState: ["proxy-model"]),
                                            catalog: countingCatalog(counter), clock: clock)
         await store.refresh()
+        clock.unlistedSince["proxy-model"] = Date().addingTimeInterval(-Self.pastDailyRetry)
         clock.lastRefresh = Date().addingTimeInterval(-Self.pastDailyRetry)
 
         await store.refresh()
@@ -268,6 +313,7 @@ final class CostHistoryStoreTests: XCTestCase {
         let unpricedModels = OSAllocatedUnfairLock(initialState: ["proxy-model"])
         let store = storeReportingUnpriced(unpricedModels, catalog: countingCatalog(counter), clock: clock)
         await store.refresh()
+        clock.unlistedSince["proxy-model"] = Date().addingTimeInterval(-Self.pastDailyRetry)
         unpricedModels.withLock { $0.append("claude-released-today") }
         clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
 
@@ -308,7 +354,23 @@ final class CostHistoryStoreTests: XCTestCase {
     }
 
     @MainActor
-    func testStoresSharingAPriceListFetchForEachUnpricedModelOnce() async {
+    func testModelUnlistedForOverADayIsRetriedAfterAnHourWhenTheFetchFailed() async {
+        let counter = FetchCounter()
+        let clock = PricingRefreshClock()
+        clock.unlistedSince["proxy-model"] = Date().addingTimeInterval(-Self.pastDailyRetry)
+        let store = storeReportingUnpriced(OSAllocatedUnfairLock(initialState: ["proxy-model"]),
+                                           catalog: countingCatalog(counter, succeeds: false), clock: clock)
+        await store.refresh()
+        clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
+
+        await store.refresh()
+
+        let fetches = await counter.count
+        XCTAssertEqual(fetches, 2)
+    }
+
+    @MainActor
+    func testStoresSharingAPriceListFetchOnceAnHourBetweenThem() async {
         let counter = FetchCounter()
         let catalog = countingCatalog(counter)
         let clock = PricingRefreshClock()
@@ -320,7 +382,6 @@ final class CostHistoryStoreTests: XCTestCase {
         await personal.refresh()
         clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
         await personal.refresh()
-        clock.lastRefresh = Date().addingTimeInterval(-Self.pastHourlyRetry)
 
         await work.refresh()
 
@@ -608,9 +669,60 @@ final class DailyCostReportTests: XCTestCase {
 
         XCTAssertEqual(
             report.entries[2].segments,
-            [DailyCostReport.Segment(rank: 1, costUSD: 3.0, models: ["claude-sonnet-4"])])
+            [DailyCostReport.Segment(rank: 1, modelCosts: [.init(model: "claude-sonnet-4", costUSD: 3.0)])])
 
         XCTAssertEqual(report.entries[1].segments, [])
+    }
+
+    /// The window's top two models are only used on its first day.
+    private func lastDayTooltipLabels(costs: [String: Int], series: [CostSeries] = []) throws -> [String] {
+        func models(_ dollars: [String: Int]) -> [String: ModelTokenTotals] {
+            dollars.mapValues { ModelTokenTotals(output: 1, costNanos: $0 * 1_000_000_000, requestCount: 1, pricedCount: 1) }
+        }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let report = DailyCostReport.make(
+            provider: .claude,
+            buckets: [
+                "2026-06-22": models(["claude-fable-5": 900, "claude-opus-4-5": 800]),
+                "2026-06-24": models(costs),
+            ],
+            windowStart: day("2026-06-22"), today: day("2026-06-24"), calendar: cal)
+        return try CostDashboardView.tooltipRows(XCTUnwrap(report.entries.last), series: series).map(\.label)
+    }
+
+    func testTooltipNamesEveryModelOutsideTheWindowsTopTwo() throws {
+        XCTAssertEqual(
+            try lastDayTooltipLabels(costs: ["claude-sonnet-5-6": 2, "claude-opus-5-6": 16]),
+            ["Opus 5.6 $16.00", "Sonnet 5.6 $2.00"])
+    }
+
+    func testTooltipNamesSixModelsWithoutAnOtherRow() throws {
+        XCTAssertEqual(
+            try lastDayTooltipLabels(costs: [
+                "claude-fable-5": 9, "claude-opus-4-5": 8,
+                "claude-a": 6, "claude-b": 5, "claude-c": 4, "claude-d": 3,
+            ]),
+            ["Fable 5 $9.00", "Opus 4.5 $8.00", "A $6.00", "B $5.00", "C $4.00", "D $3.00"])
+    }
+
+    func testTooltipFoldsTheCheapestModelsPastSixRowsIntoOther() throws {
+        XCTAssertEqual(
+            try lastDayTooltipLabels(costs: [
+                "claude-fable-5": 9, "claude-opus-4-5": 8,
+                "claude-a": 6, "claude-b": 5, "claude-c": 4, "claude-d": 3, "claude-e": 2,
+            ]),
+            ["Fable 5 $9.00", "Opus 4.5 $8.00", "A $6.00", "B $5.00", "C $4.00", "Other $5.00"])
+    }
+
+    func testTooltipOfADayWithNoSpendHasNoRows() throws {
+        XCTAssertEqual(try lastDayTooltipLabels(costs: [:]), [])
+    }
+
+    func testTooltipNamesASeriesInsteadOfItsKey() throws {
+        let account = CostSeries(key: "claude-fable-5", name: "Work", color: .orange)
+
+        XCTAssertEqual(try lastDayTooltipLabels(costs: ["claude-fable-5": 9], series: [account]), ["Work $9.00"])
     }
 
     func testCombinedReportStacksProvidersAndRanksRealModels() {

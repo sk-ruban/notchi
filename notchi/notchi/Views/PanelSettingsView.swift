@@ -65,8 +65,14 @@ struct PanelSettingsView: View {
     @State private var devinHooksEnabled = AppSettings.areHooksEnabled(for: .devin)
     @State private var areHooksExpanded = false
     @State private var failedAccountKeys: Set<String> = []
+    @State private var hasHookPython = true
+    @State private var isCheckingPython = false
     @State private var codexSetup: CodexHookSetup?
     @State private var isCheckingCodex = false
+    @State private var isApprovingCodex = false
+    @State private var codexApprovalFailed = false
+    /// Keeps the setup view up after Approve, to say what to do next.
+    @State private var didApproveCodex = false
     @State private var codexCheckRevision = 0
     @State private var codexCheckTask: Task<CodexHookSetup, Never>?
     @State private var emotionAnalysisStatus: StatusBadge?
@@ -111,6 +117,7 @@ struct PanelSettingsView: View {
         // The emotion analysis screen saves its key as it closes, after the path has already changed.
         .onChange(of: EmotionAnalysisCredentials.shared.revision) { _, _ in refreshEmotionAnalysisStatus() }
         .task(id: codexCheckRevision) {
+            await checkHookPython()
             await checkCodexSetup()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -129,6 +136,8 @@ struct PanelSettingsView: View {
             EmotionAnalysisSettingsView()
         case .claudeAccount(let id):
             ClaudeAccountSettingsView(accountId: id)
+        case .devinCloud:
+            DevinCloudSettingsView()
         }
     }
 
@@ -199,19 +208,33 @@ struct PanelSettingsView: View {
 
     private var hooksProviderList: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if !hasHookPython {
+                DeveloperToolsSetupView(
+                    isChecking: isCheckingPython,
+                    install: DeveloperTools.requestInstall,
+                    recheck: refreshHookStatuses
+                )
+            }
             ForEach(ClaudeAccountStore.shared.accounts) { account in
                 claudeAccountRow(account)
             }
             hookProviderRow(for: .codex, status: codexHooksStatus)
-            if codexHooksStatus == .installed, codexSetup?.readiness != .approved {
+            if hasHookPython, codexHooksStatus == .installed, codexSetup?.readiness != .approved || didApproveCodex {
                 CodexHookSetupView(
                     setup: codexSetup,
                     isChecking: isCheckingCodex,
                     hasSession: hasCodexSession,
-                    recheck: refreshHookStatuses
+                    isApproving: isApprovingCodex,
+                    approvalFailed: codexApprovalFailed,
+                    approve: approveCodexHooks,
+                    recheck: {
+                        codexApprovalFailed = false
+                        refreshHookStatuses()
+                    }
                 )
             }
             hookProviderRow(for: .devin, status: devinHooksStatus)
+            devinCloudRow
         }
         .padding(.vertical, SettingsLayout.pickerInset)
         .background(TerminalColors.subtleBackground)
@@ -223,12 +246,52 @@ struct PanelSettingsView: View {
             dotColor: provider.accentColor,
             title: provider.displayName,
             detail: nil,
-            badge: provider == .codex && status == .installed ? codexSetupBadge() : hookProviderStatus(status),
+            badge: provider == .codex && status == .installed && hasHookPython ? codexSetupBadge() : hookProviderStatus(status),
             isOn: hooksEnabled(for: provider),
             isAvailable: status != .providerUnavailable,
             toggle: { toggleHooks(for: provider) },
             open: nil
         )
+    }
+
+    /// Cloud sessions come from Devin's API, not hooks, so the row opens its token screen and has no switch.
+    private var devinCloudRow: some View {
+        Button(action: { path.append(.devinCloud) }) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(AgentProvider.devin.accentColor)
+                    .frame(width: Self.providerDotSize * SettingsLayout.scale, height: Self.providerDotSize * SettingsLayout.scale)
+
+                Text(verbatim: DevinCloudSessionInfo.providerName)
+                    .panelFont(size: 11)
+                    .foregroundColor(TerminalColors.primaryText)
+                    .lineLimit(1)
+
+                Spacer()
+
+                statusBadge(devinCloudBadge)
+
+                Image(systemName: "chevron.right")
+                    .panelFont(size: 9, weight: .semibold)
+                    .foregroundColor(TerminalColors.dimmedText)
+                    .frame(width: Self.providerChevronWidth * SettingsLayout.scale)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, SettingsLayout.pickerOptionHorizontalPadding)
+        .padding(.vertical, SettingsLayout.pickerOptionVerticalPadding)
+    }
+
+    private var devinCloudBadge: StatusBadge {
+        switch DevinCloudService.shared.connection {
+        case .connected:
+            StatusBadge(text: PanelUsageBadgeState.connected.text, color: PanelUsageBadgeState.connected.color)
+        case .disconnected:
+            StatusBadge(text: PanelUsageBadgeState.setup.text, color: PanelUsageBadgeState.setup.color)
+        case .tokenRejected:
+            StatusBadge(text: String(localized: "Error"), color: TerminalColors.red)
+        }
     }
 
     /// Each Claude config folder is its own provider entry, like Codex and Devin.
@@ -489,6 +552,10 @@ struct PanelSettingsView: View {
             return StatusBadge(text: String(localized: "Error"), color: TerminalColors.red)
         }
 
+        guard hasHookPython else {
+            return StatusBadge(text: String(localized: "Set Up"), color: TerminalColors.amber)
+        }
+
         if codexHooksStatus == .installed, codexSetup?.readiness != .approved {
             return codexSetupBadge(includeProvider: true)
         }
@@ -513,6 +580,8 @@ struct PanelSettingsView: View {
 
     private func hookProviderStatus(_ status: AgentHookInstallStatus) -> StatusBadge {
         switch status {
+        case .installed where !hasHookPython:
+            StatusBadge(text: String(localized: "Set Up"), color: TerminalColors.amber)
         case .installed:
             StatusBadge(text: String(localized: "Installed"), color: TerminalColors.green)
         case .notInstalled:
@@ -546,8 +615,33 @@ struct PanelSettingsView: View {
             return StatusBadge(text: String(localized: "Disabled in Codex"), color: TerminalColors.amber)
         case .notRegistered:
             return StatusBadge(text: String(localized: "Set Up"), color: TerminalColors.amber)
+        case .invalidConfig:
+            return StatusBadge(text: String(localized: "Error"), color: TerminalColors.red)
         case .unverified:
             return StatusBadge(text: String(localized: "Not Verified"), color: TerminalColors.amber)
+        }
+    }
+
+    private func checkHookPython() async {
+        isCheckingPython = true
+        hasHookPython = await Task.detached(priority: .utility) { DeveloperTools.hasPython() }.value
+        isCheckingPython = false
+    }
+
+    private func approveCodexHooks() {
+        guard let executable = codexSetup?.executableURL, !isApprovingCodex else { return }
+        isApprovingCodex = true
+        Task {
+            // Utility, like the check: it blocks on Codex's replies, which arrive on a lower-priority thread.
+            let readiness = await Task.detached(priority: .utility) {
+                CodexHookStatusService.approve(executable: executable)
+            }.value
+            isApprovingCodex = false
+            didApproveCodex = readiness == .approved
+            codexApprovalFailed = readiness != .approved
+            if didApproveCodex {
+                codexSetup = CodexHookSetup(executableURL: executable, readiness: readiness)
+            }
         }
     }
 
@@ -614,6 +708,8 @@ struct PanelSettingsView: View {
             codexHooksEnabled = enabled
             codexHooksStatus = status
             codexSetup = nil
+            codexApprovalFailed = false
+            didApproveCodex = false
             codexCheckRevision += 1
         case .devin:
             devinHooksEnabled = enabled

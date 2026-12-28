@@ -13,7 +13,7 @@ func bobOffset(at date: Date, duration: Double, amplitude: CGFloat) -> CGFloat {
     return wave * amplitude
 }
 
-private let trembleFrequencyHz: Double = 2
+let trembleFrequencyHz: Double = 2
 
 /// Rapid horizontal shake for distressed states (e.g., sobbing).
 func trembleOffset(at date: Date, amplitude: CGFloat) -> CGFloat {

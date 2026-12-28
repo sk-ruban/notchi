@@ -89,6 +89,40 @@ final class SessionDataTests: XCTestCase {
         XCTAssertTrue(SpinnerVerbs.all.contains(session.currentSpinnerVerb))
     }
 
+    func testAgentToolActivityDescriptionIsTheSubagentDescription() {
+        let expectedDescription = "Find auth handlers"
+        let session = SessionData(sessionId: "session-1", cwd: "/tmp/project")
+
+        session.recordPreToolUse(
+            tool: "Agent",
+            toolInput: [
+                "description": expectedDescription,
+                "prompt": "Search the codebase for every place that validates a session token and report back.",
+                "subagent_type": "Explore",
+                "model": "haiku",
+                "name": "auth-scout",
+                "mode": "plan",
+                "isolation": "worktree",
+            ],
+            toolUseId: "agent-1"
+        )
+
+        XCTAssertEqual(session.recentEvents.last?.description, expectedDescription)
+    }
+
+    func testSubagentSpawnsBeyondTheCapDropTheOldestUnmatchedCall() {
+        let spawnCount = SessionData.maxPendingSubagentSpawns + 1
+        let expectedDescription = "spawn-1"
+        let session = SessionData(sessionId: "session-1", cwd: "/tmp/project")
+        for index in 0..<spawnCount {
+            session.recordSubagentSpawn(toolUseId: "tu-\(index)", type: "Explore", description: "spawn-\(index)")
+        }
+
+        session.startSubagent(id: "agent-1", type: "Explore")
+
+        XCTAssertEqual(session.subagents["agent-1"]?.description, expectedDescription)
+    }
+
     func testSessionStartsWithProviderSpecificSpinnerVerb() {
         let claude = SessionData(sessionId: "claude-session", provider: .claude, cwd: "/tmp/project")
         let codex = SessionData(sessionId: "codex-session", provider: .codex, cwd: "/tmp/project")

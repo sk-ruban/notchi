@@ -1200,6 +1200,11 @@ final class CredentialReadGate {
         heldReads.removeFirst().resume(returning: credentials)
     }
 
+    func releaseNewest(returning credentials: ClaudeOAuthCredentials?) {
+        guard !heldReads.isEmpty else { return }
+        heldReads.removeLast().resume(returning: credentials)
+    }
+
     func release(returning credentials: ClaudeOAuthCredentials?) {
         let reads = heldReads
         heldReads.removeAll()

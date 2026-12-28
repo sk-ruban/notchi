@@ -73,6 +73,8 @@ struct NotchContentView: View {
     var usageService: ClaudeUsageService = .shared
     var codexUsageService: CodexUsageService = .shared
     var devinUsageService: DevinUsageService = .shared
+    var providerStatusService: ProviderStatusService = .shared
+    var usageHeadsUpService: UsageHeadsUpService = .shared
     var haptics: HapticService = .shared
     var animationVisibility: AnimationVisibility = .shared
     @Environment(\.accessibilityReduceMotion) var accessibilityReduceMotion
@@ -85,6 +87,7 @@ struct NotchContentView: View {
     @State private var usageDetailProvider: AgentProvider?
     @State private var usageDetailClaudeAccountId: String?
     @State private var showingSessionActivity = false
+    @State private var openSubagentId: String?
     // Sound pickers also write this key, so read it live rather than caching it at launch.
     @AppStorage(AppSettings.isMutedKey) private var isMuted = false
     @State private var isActivityCollapsed = false
@@ -229,6 +232,12 @@ struct NotchContentView: View {
             : .spring(response: 0.36, dampingFraction: 0.88)
     }
 
+    private var headsUpAnimation: Animation {
+        visibleHeadsUp == nil
+            ? .spring(response: 0.36, dampingFraction: 0.88)
+            : .spring(response: 0.5, dampingFraction: 0.78)
+    }
+
     private var collapsedHoverAnimation: Animation {
         panelManager.isCollapsedHovered
             ? .spring(response: 0.36, dampingFraction: 0.74)
@@ -292,7 +301,9 @@ struct NotchContentView: View {
 
     private func ringOffsetX(side: NotchSide) -> CGFloat {
         var magnitude = sideWidth / 4 + cornerRadiusInsets.closed.top
-        if !isExpanded && panelManager.isCollapsedHovered {
+        if visibleHeadsUp != nil {
+            magnitude = (headsUpWidth - headerWidth + sideWidth) / 2 - UsageHeadsUpView.spriteCenterX
+        } else if !isExpanded && panelManager.isCollapsedHovered {
             magnitude += 6
         }
         return side == .left ? -magnitude : magnitude
@@ -302,8 +313,11 @@ struct NotchContentView: View {
         side == .left ? -collapsedHeaderSpriteOffsetX : collapsedHeaderSpriteOffsetX
     }
 
+    private static let headsUpRingDiameter: CGFloat = 20
+
     private var collapsedUsageRingOffsetY: CGFloat {
-        !isExpanded && panelManager.isCollapsedHovered ? 2 : -1
+        if visibleHeadsUp != nil { return 3 }
+        return !isExpanded && panelManager.isCollapsedHovered ? 2 : -1
     }
 
     private var isLaunchWaveActive: Bool {
@@ -367,8 +381,43 @@ struct NotchContentView: View {
             codexHasUnlimitedCredits: codexUsageService.hasUnlimitedCredits,
             devinDailyUsage: devinUsageService.currentUsage,
             devinWeeklyUsage: devinUsageService.currentWeeklyUsage,
-            devinHasNoQuota: devinUsageService.hasNoQuota
+            devinHasNoQuota: devinUsageService.hasNoQuota,
+            claudeIsUsingExtraUsage: ringClaudeUsageService.isUsingExtraUsage,
+            claudeExtraUsage: ringClaudeUsageService.currentExtraUsage,
+            claudeExtraUsageIsHeldOver: ringClaudeUsageService.isWeeklyUsageHeldOver
         )
+    }
+
+    private var visibleHeadsUp: UsageLimit? {
+        isExpanded ? nil : usageHeadsUpService.current
+    }
+
+    private var canPresentHeadsUp: Bool {
+        !isExpanded && !panelManager.isHiddenForFullScreen && !isLaunchWaveActive && !launchGlowVisible
+    }
+
+    private var watchedUsageLimits: [UsageLimit] {
+        let accounts = ClaudeAccountStore.shared
+        let owners = accounts.accounts.filter(\.isNotchiEnabled).map { account in
+            ClaudeUsageOwner(
+                accountId: account.id,
+                name: accounts.showsAccountBadges ? account.name : nil,
+                usage: ClaudeUsageServices.shared.service(for: accounts.usageAccount(for: account))
+            )
+        }
+        return Self.watchedUsageLimits(
+            claude: owners.isEmpty ? [ClaudeUsageOwner(usage: usageService)] : owners,
+            codex: codexUsageService,
+            devin: devinUsageService
+        )
+    }
+
+    private func openUsage(for limit: UsageLimit) {
+        isActivityCollapsed = false
+        usageDetailProvider = limit.provider
+        usageDetailClaudeAccountId = limit.accountId
+        showingUsageDetail = true
+        panelManager.expand()
     }
 
     private var isCollapsedRingVisible: Bool {
@@ -379,17 +428,25 @@ struct NotchContentView: View {
         max(0, panelManager.compactNotchRect.width - (cornerRadiusInsets.closed.bottom * 2))
     }
 
+    private var headerWidth: CGFloat {
+        notchSize.width - cornerRadiusInsets.closed.top + sideWidth
+    }
+
+    private var headsUpWidth: CGFloat {
+        max(UsageHeadsUpView.minimumWidth, headerWidth)
+    }
+
     private var topCornerRadius: CGFloat {
         isExpanded ? cornerRadiusInsets.opened.top : cornerRadiusInsets.closed.top
     }
 
     private var bottomCornerRadius: CGFloat {
-        isExpanded ? cornerRadiusInsets.opened.bottom : cornerRadiusInsets.closed.bottom
+        isExpanded || visibleHeadsUp != nil ? cornerRadiusInsets.opened.bottom : cornerRadiusInsets.closed.bottom
     }
 
     /// Uses the system notch curve in collapsed mode when available.
     private var notchClipShape: AnyShape {
-        if !isExpanded, let systemPath = panelManager.systemNotchPath {
+        if !isExpanded, visibleHeadsUp == nil, let systemPath = panelManager.systemNotchPath {
             return AnyShape(SystemNotchShape(cgPath: systemPath))
         }
         return AnyShape(NotchShape(
@@ -406,26 +463,41 @@ struct NotchContentView: View {
     private var shouldShowBackButton: Bool {
         showingPanelSettings ||
         (showingUsageDetail && panelMode != .islandOnly) ||
+        isShowingSubagent ||
         (sessionStore.activeSessionCount >= 2 && showingSessionActivity)
     }
 
+    private var isShowingSubagent: Bool {
+        guard let openSubagentId,
+              panelMode != .islandOnly,
+              sessionStore.activeSessionCount < 2 || showingSessionActivity else { return false }
+        return sessionStore.effectiveSession?.feedSubagent(id: openSubagentId) != nil
+    }
+
     static let islandOnlyPanelHeight: CGFloat = 155
+    /// Keeps the outage line below the grass, which fills the rest of the island-only panel.
+    static let islandOnlyOutageHeight: CGFloat = 17
     static let expandedHeaderTopPadding: CGFloat = 4
 
     static var expandedHeaderRowHeight: CGFloat {
         PanelHeaderButton.baseSize + expandedHeaderTopPadding
     }
 
-    static func expandedPanelHeight(mode: ExpandedPanelMode, notchHeight: CGFloat) -> CGFloat {
+    static func expandedPanelHeight(mode: ExpandedPanelMode, notchHeight: CGFloat, showsOutage: Bool = false) -> CGFloat {
         mode == .islandOnly
-            ? islandOnlyPanelHeight
+            ? islandOnlyPanelHeight + (showsOutage ? islandOnlyOutageHeight : 0)
             : NotchConstants.expandedContentHeight(notchHeight: notchHeight)
     }
 
     private var panelScale: CGFloat { panelManager.panelScale }
 
     private var expandedPanelHeight: CGFloat {
-        Self.expandedPanelHeight(mode: panelMode, notchHeight: notchSize.height)
+        let provider = ExpandedPanelView.usageContextProvider(sessionStore: sessionStore, hoveredSessionId: hoveredSessionId)
+        return Self.expandedPanelHeight(
+            mode: panelMode,
+            notchHeight: notchSize.height,
+            showsOutage: providerStatusService.outages[provider] != nil
+        )
     }
 
     private static let islandBadgeLeadingInset: CGFloat = 30
@@ -452,6 +524,7 @@ struct NotchContentView: View {
                 if shouldRenderGrassIsland {
                     GrassIslandView(
                         sessions: sessionStore.islandSessions,
+                        delegatesBySession: sessionStore.t3DelegatesByParentSession,
                         selectedSessionId: sessionStore.selectedSessionId,
                         hoveredSessionId: hoveredSessionId,
                         handoffSessionId: spriteHandoff?.sessionId,
@@ -523,13 +596,14 @@ struct NotchContentView: View {
             }
         }
         .shadow(
-            color: isExpanded
+            color: isExpanded || visibleHeadsUp != nil
                 ? .black.opacity(0.7)
                 : (panelManager.isCollapsedHovered ? .black.opacity(0.3) : .clear),
             radius: 6
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(panelAnimation, value: isExpanded)
+        .animation(headsUpAnimation, value: visibleHeadsUp?.id)
         .animation(.easeInOut(duration: 0.18), value: collapsedMode)
         .animation(collapsedHoverAnimation, value: panelManager.isCollapsedHovered)
         .animation(launchWavePreparationAnimation, value: isLaunchWavePreparing)
@@ -544,6 +618,12 @@ struct NotchContentView: View {
             }
             panelManager.collapse()
         }
+        .onChange(of: watchedUsageLimits, initial: true) { _, limits in
+            usageHeadsUpService.update(limits: limits, canPresent: canPresentHeadsUp)
+        }
+        .onChange(of: canPresentHeadsUp) { _, canPresent in
+            usageHeadsUpService.update(limits: watchedUsageLimits, canPresent: canPresent)
+        }
         .onChange(of: isExpanded) { wasExpanded, expanded in
             startSpriteHandoff(
                 for: expanded,
@@ -554,6 +634,7 @@ struct NotchContentView: View {
                 showingPanelSettings = false
                 settingsPath = []
                 showingSessionActivity = false
+                openSubagentId = nil
                 showingUsageDetail = false
                 usageDetailProvider = nil
                 hoveredSessionId = nil
@@ -566,6 +647,9 @@ struct NotchContentView: View {
         .onChange(of: sessionStore.activeSessionCount) { _, count in
             if count < 2 {
                 showingSessionActivity = false
+            } else if !showingSessionActivity {
+                // The session picker took over; don't reopen the subagent when it goes away.
+                openSubagentId = nil
             }
         }
         .onChange(of: isCollapsedRingVisible) { _, _ in
@@ -595,6 +679,7 @@ struct NotchContentView: View {
                         showingSettings: $showingPanelSettings,
                         settingsPath: $settingsPath,
                         showingSessionActivity: $showingSessionActivity,
+                        openSubagentId: $openSubagentId,
                         showingUsageDetail: $showingUsageDetail,
                         isActivityCollapsed: $isActivityCollapsed,
                         hoveredSessionId: $hoveredSessionId
@@ -603,6 +688,14 @@ struct NotchContentView: View {
                     .frame(
                         width: NotchConstants.expandedPanelContentWidth * panelScale,
                         height: expandedPanelHeight * panelScale
+                    )
+                    .transition(expandedChromeTransition)
+                } else if let visibleHeadsUp {
+                    UsageHeadsUpView(
+                        limit: visibleHeadsUp,
+                        width: headsUpWidth,
+                        isSpriteOnRight: leftContent != .ring && rightContent == .ring,
+                        onOpen: { openUsage(for: visibleHeadsUp) }
                     )
                     .transition(expandedChromeTransition)
                 }
@@ -697,6 +790,8 @@ struct NotchContentView: View {
         } else if showingUsageDetail {
             showingUsageDetail = false
             usageDetailProvider = nil
+        } else if isShowingSubagent {
+            openSubagentId = nil
         } else if showingSessionActivity {
             showingSessionActivity = false
             sessionStore.clearSelectedSession()
@@ -706,6 +801,7 @@ struct NotchContentView: View {
     private func selectGrassSession(_ sessionId: String) {
         showingUsageDetail = false
         usageDetailProvider = nil
+        openSubagentId = nil
         guard sessionStore.activeSessionCount >= 2 else {
             if let sessionKey = ProviderSessionKey(stableId: sessionId),
                let session = sessionStore.session(for: sessionKey) {
@@ -769,16 +865,31 @@ struct NotchContentView: View {
 
     @ViewBuilder
     private func ringSlot(side: NotchSide) -> some View {
-        if let collapsedRingContent, !isLaunchWaveActive {
-            UsageRingView(content: collapsedRingContent, isStale: ringIsStale)
+        if let content = Self.ringContent(headsUp: visibleHeadsUp, usual: collapsedRingContent), !isLaunchWaveActive {
+            let ring = UsageRingView(content: content, isStale: visibleHeadsUp == nil && ringIsStale)
+            let provider = visibleHeadsUp?.provider ?? ringProvider
+            ring
+                .overlay(alignment: .topTrailing) {
+                    if let outage = providerStatusService.outages[provider] {
+                        ProviderOutageDot(outage: outage, provider: provider)
+                            .padding(1.5)
+                            .background(Circle().fill(.black))
+                            .offset(x: 4, y: -4)
+                    }
+                }
                 .opacity(collapsedHeaderSpriteVisuals.opacity)
                 .animation(collapsedHeaderSpriteVisibilityAnimation, value: isExpanded)
+                .scaleEffect(visibleHeadsUp == nil ? 1 : Self.headsUpRingDiameter / ring.diameter)
                 .frame(width: sideWidth)
                 .contentShape(Rectangle())
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { _ in
                             guard !isExpanded else { return }
+                            if let visibleHeadsUp {
+                                openUsage(for: visibleHeadsUp)
+                                return
+                            }
                             isActivityCollapsed = false
                             usageDetailProvider = ringProvider
                             usageDetailClaudeAccountId = ClaudeUsageServices.shared.account(forSession: collapsedSpriteSession ?? activeSession)?.id
@@ -808,7 +919,8 @@ struct NotchContentView: View {
             .offset(x: content.xOffset)
             .offset(x: spriteOffsetX(side: side), y: collapsedHeaderSpriteOffsetY)
             .frame(width: sideWidth)
-            .opacity(collapsedHeaderSpriteVisuals.opacity)
+            // The heads-up brings its own sprite.
+            .opacity(visibleHeadsUp == nil ? collapsedHeaderSpriteVisuals.opacity : 0)
             .blur(radius: collapsedHeaderSpriteVisuals.blur)
             .animation(collapsedHeaderSpriteVisibilityAnimation, value: isExpanded)
             .environment(\.isAnimationPaused, isCollapsedHeaderSpriteAnimationPaused)

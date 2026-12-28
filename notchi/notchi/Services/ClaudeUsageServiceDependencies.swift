@@ -8,6 +8,7 @@ struct ClaudeUsageServiceDependencies {
     var cacheOAuthToken: (_ token: String) -> Void
     var refreshAccessTokenSilently: () async -> String?
     var clearCachedOAuthToken: () -> Void
+    var forgetCredentialReads: () -> Void
     var loadRecoverySnapshot: () -> ClaudeUsageRecoverySnapshot?
     var saveRecoverySnapshot: (ClaudeUsageRecoverySnapshot) -> Void
     var clearRecoverySnapshot: () -> Void
@@ -88,6 +89,9 @@ extension ClaudeUsageServiceDependencies {
             },
             clearCachedOAuthToken: {
                 KeychainManager.clearCachedOAuthToken(service: service)
+            },
+            forgetCredentialReads: {
+                KeychainManager.forgetCredentialReads(service: service)
             },
             loadRecoverySnapshot: {
                 decoded(ClaudeUsageRecoverySnapshot.self, forKey: snapshotKey, in: defaults)

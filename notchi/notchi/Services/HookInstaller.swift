@@ -171,9 +171,11 @@ struct HookInstaller {
             ("SessionStart", withoutMatcher),
             ("PreToolUse", withMatcher),
             ("PostToolUse", withMatcher),
+            ("PostToolUseFailure", withMatcher),
             ("PermissionRequest", withMatcher),
             ("PreCompact", preCompactConfig),
             ("Stop", withoutMatcher),
+            ("SubagentStart", withoutMatcher),
             ("SubagentStop", withoutMatcher),
             ("SessionEnd", withoutMatcher),
         ]

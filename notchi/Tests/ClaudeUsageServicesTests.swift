@@ -45,6 +45,7 @@ final class ClaudeUsageServicesTests: XCTestCase {
             cacheOAuthToken: { _ in },
             refreshAccessTokenSilently: { nil },
             clearCachedOAuthToken: {},
+            forgetCredentialReads: {},
             loadRecoverySnapshot: { nil },
             saveRecoverySnapshot: { _ in },
             clearRecoverySnapshot: {},

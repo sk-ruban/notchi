@@ -101,6 +101,43 @@ final class CodexUsageAPITests: XCTestCase {
         XCTAssertEqual(reviewReset.timeIntervalSince1970, 4_600, accuracy: 0.001)
     }
 
+    func testWindowLengthComesFromTheResponse() throws {
+        let data = Data("""
+        { "rate_limit": {
+            "primary_window": { "used_percent": 10, "limit_window_seconds": 18000, "reset_at": 5000 },
+            "secondary_window": { "used_percent": 20, "limit_window_seconds": 2592000, "reset_at": 8000 } } }
+        """.utf8)
+        let response = try JSONDecoder().decode(CodexUsageAPIResponse.self, from: data)
+
+        let usage = CodexUsageAPI.usage(from: response, now: Date(timeIntervalSince1970: 1_000))
+
+        XCTAssertEqual(usage.session?.windowLength, 18_000)
+        XCTAssertEqual(usage.weekly?.windowLength, 2_592_000)
+    }
+
+    func testALoneShortWindowIsTheSession() throws {
+        let data = Data(#"{"rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000,"reset_at":5000}}}"#.utf8)
+        let response = try JSONDecoder().decode(CodexUsageAPIResponse.self, from: data)
+
+        let usage = CodexUsageAPI.usage(from: response, now: Date(timeIntervalSince1970: 1_000))
+
+        XCTAssertEqual(usage.session?.usagePercentage, 10)
+        XCTAssertNil(usage.weekly)
+    }
+
+    func testALoneWindowWithAZeroLengthIsTheWeeklyLimitOfUnknownLength() throws {
+        for lengthField in ["limit_window_seconds", "window_minutes"] {
+            let data = Data(#"{"rate_limit":{"primary_window":{"used_percent":20,"\#(lengthField)":0,"reset_at":8000}}}"#.utf8)
+            let response = try JSONDecoder().decode(CodexUsageAPIResponse.self, from: data)
+
+            let usage = CodexUsageAPI.usage(from: response, now: Date(timeIntervalSince1970: 1_000))
+
+            XCTAssertNil(usage.session, lengthField)
+            XCTAssertEqual(usage.weekly?.usagePercentage, 20, lengthField)
+            XCTAssertNil(usage.weekly?.windowLength, lengthField)
+        }
+    }
+
     func testUsageParsesStringCreditsBalance() throws {
         let data = Data(#"{ "credits": { "has_credits": true, "balance": "1250" } }"#.utf8)
         let response = try JSONDecoder().decode(CodexUsageAPIResponse.self, from: data)

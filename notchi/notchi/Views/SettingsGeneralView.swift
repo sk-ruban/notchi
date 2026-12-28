@@ -8,10 +8,27 @@ struct SettingsGeneralView: View {
     @State private var panelToggleShortcut = AppSettings.panelToggleShortcut
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @AppStorage(AppSettings.expandOnHoverKey) private var expandOnHover = false
+    @AppStorage(AppSettings.quietWhenTerminalFocusedKey) private var quietWhenTerminalFocused = true
+    @AppStorage(AppSettings.isHapticFeedbackEnabledKey) private var isHapticFeedbackEnabled = true
+    @AppStorage(AppSettings.isUsageHeadsUpEnabledKey) private var isUsageHeadsUpEnabled = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
             SoundPickerView()
+
+            Button(action: { quietWhenTerminalFocused.toggle() }) {
+                SettingsRowView(icon: "terminal", title: "Quiet When Terminal Is Focused") {
+                    ToggleSwitch(isOn: quietWhenTerminalFocused)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button(action: { isUsageHeadsUpEnabled.toggle() }) {
+                SettingsRowView(icon: "gauge.with.dots.needle.67percent", title: "Warn When a Limit Is Low") {
+                    ToggleSwitch(isOn: isUsageHeadsUpEnabled)
+                }
+            }
+            .buttonStyle(.plain)
 
             SettingsRowView(icon: "keyboard", title: "Toggle Panel") {
                 ShortcutRecorderView(
@@ -30,6 +47,13 @@ struct SettingsGeneralView: View {
             Button(action: { expandOnHover.toggle() }) {
                 SettingsRowView(icon: "cursorarrow.motionlines", title: "Expand on Hover") {
                     ToggleSwitch(isOn: expandOnHover)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button(action: { isHapticFeedbackEnabled.toggle() }) {
+                SettingsRowView(icon: "hand.tap", title: "Haptic Feedback") {
+                    ToggleSwitch(isOn: isHapticFeedbackEnabled)
                 }
             }
             .buttonStyle(.plain)

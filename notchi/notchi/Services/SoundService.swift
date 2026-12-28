@@ -27,7 +27,10 @@ final class SoundService {
             return
         }
 
-        if TerminalFocusDetector.isTerminalFocused() {
+        if Self.isSilencedByTerminal(
+            quietWhenTerminalFocused: AppSettings.quietWhenTerminalFocused,
+            isTerminalFocused: TerminalFocusDetector.isTerminalFocused
+        ) {
             return
         }
 
@@ -41,6 +44,11 @@ final class SoundService {
         playSound(selection)
     }
 
+    /// Only asks which app is in front when the setting could silence the sound.
+    static func isSilencedByTerminal(quietWhenTerminalFocused: Bool, isTerminalFocused: () -> Bool) -> Bool {
+        quietWhenTerminalFocused && isTerminalFocused()
+    }
+
     func clearCooldown(for sessionKey: ProviderSessionKey) {
         lastSoundTimes.removeValue(forKey: sessionKey)
     }
@@ -49,7 +57,11 @@ final class SoundService {
         playSound(selection)
     }
 
+    // Tests drive real stop and permission events through the app; they must not chime on the developer's Mac.
+    private static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     private func playSound(_ selection: NotificationSoundSelection) {
+        guard !Self.isRunningTests else { return }
         switch selection {
         case .system(let sound):
             guard let soundName = sound.soundName else { return }

@@ -60,6 +60,31 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertEqual(UsageMetrics.periodDisplay(title: "Weekly", usage: usage, isStale: true)?.isStale, true)
     }
 
+    private func fastSession() -> QuotaPeriod {
+        // 80% gone in 2 of 5 hours; the half minute keeps both countdowns away from a minute boundary.
+        QuotaPeriod(utilization: 80, resetDate: Date(timeIntervalSinceNow: 3 * 3600 - 30), windowLength: 5 * 3600)
+    }
+
+    func testPeriodDisplaySaysWhenAFastLimitRunsOut() throws {
+        let display = try XCTUnwrap(UsageMetrics.periodDisplay(title: "Session", usage: fastSession()))
+
+        XCTAssertEqual(try XCTUnwrap(display.evenPercent), 40.17, accuracy: 0.1)
+        XCTAssertEqual(display.runOutText, "out in 30m")
+    }
+
+    func testVoiceOverHearsBothTheRunOutAndTheResetTime() throws {
+        let display = try XCTUnwrap(UsageMetrics.periodDisplay(title: "Session", usage: fastSession()))
+
+        XCTAssertEqual(display.spokenTimes, "out in 30m, resets in 2h 59m")
+    }
+
+    func testPeriodDisplayHasNoPaceWhenStale() throws {
+        let display = try XCTUnwrap(UsageMetrics.periodDisplay(title: "Session", usage: fastSession(), isStale: true))
+
+        XCTAssertNil(display.evenPercent)
+        XCTAssertNil(display.runOutText)
+    }
+
     func testExtraUsageDisplayReturnsNilWhenDisabled() {
         let extra = ExtraUsage(isEnabled: false, monthlyLimit: 20, usedCredits: 4.2, utilization: nil)
         XCTAssertNil(UsageMetrics.extraUsageDisplay(extra))
@@ -147,6 +172,31 @@ final class UsageDisplayTests: XCTestCase {
         XCTAssertEqual(CostStatFormatter.modelName("swe-check"), "SWE Check")
         XCTAssertEqual(CostStatFormatter.modelName("gpt-5.4"), "GPT-5.4")
         XCTAssertEqual(CostStatFormatter.modelName("gpt-5"), "GPT-5")
+    }
+
+    func testDevinSessionWithNoModeIsNamedPreview() {
+        // Devin leaves the mode empty for a research-preview agent, which the ledger records as `unknownMode`.
+        XCTAssertEqual(CostStatFormatter.modelName(DevinCloudSpendLedger.unknownMode), "Preview")
+    }
+
+    func testDevinNormalModeIsNamedAgent() {
+        XCTAssertEqual(CostStatFormatter.modelName("normal"), "Agent")
+    }
+
+    func testDevinFastUltraModeCapitalizesBothWords() {
+        XCTAssertEqual(CostStatFormatter.modelName("fast-ultra"), "Fast Ultra")
+    }
+
+    func testSingleWordDevinModesAreCapitalized() {
+        XCTAssertEqual(CostStatFormatter.modelName("fusion"), "Fusion")
+        XCTAssertEqual(CostStatFormatter.modelName("fast"), "Fast")
+        XCTAssertEqual(CostStatFormatter.modelName("lite"), "Lite")
+        XCTAssertEqual(CostStatFormatter.modelName("ultra"), "Ultra")
+    }
+
+    func testDevinSwe2ModesShareTheCliModelsName() {
+        // The CLI logs models with the same ids, and their spend lands in the same report.
+        XCTAssertEqual(CostStatFormatter.modelName("swe-2-high"), "SWE-2")
     }
 
     func testClaudeNamesAreUnaffectedByGptShortening() {
