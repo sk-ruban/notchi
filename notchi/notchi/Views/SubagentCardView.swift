@@ -4,6 +4,7 @@ import SwiftUI
 struct SubagentCardView: View {
     let subagents: [Subagent]
     let spriteFamily: NotchiSpriteFamily
+    var hueRotation: Angle?
     let onOpen: (Subagent) -> Void
 
     @Environment(\.panelScale) private var panelScale
@@ -34,6 +35,7 @@ struct SubagentCardView: View {
                 isPrimarySprite: false,
                 mirrorSeed: subagent.id
             )
+            .modifier(SpriteHueRotation(angle: hueRotation))
             .scaleEffect(Self.spriteScale * panelScale)
             .frame(width: Self.spriteSize * panelScale, height: Self.spriteSize * panelScale)
 

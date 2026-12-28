@@ -141,8 +141,6 @@ private struct AutomaticIslandBackgroundView: View {
 
 struct GrassIslandView: View {
     @AppStorage(AppSettings.islandBackgroundKey) private var backgroundRaw = IslandBackground.grassland.rawValue
-    @Environment(\.panelScale) private var panelScale
-    @Environment(\.islandPlacement) private var islandPlacement
 
     let sessions: [SessionData]
     /// T3 Code delegates by the session of the chat that started them, shown as minis beside it.
@@ -169,7 +167,8 @@ struct GrassIslandView: View {
                             state: session.state,
                             seed: session.id,
                             size: spriteSize,
-                            glowOpacity: glowOpacity(for: session.id)
+                            glowOpacity: glowOpacity(for: session.id),
+                            hueRotation: SessionColorStore.shared.spriteHueRotation(for: session)
                         )
                         .offset(
                             x: SpriteLayout.xOffset(xPosition: session.spriteXPosition, totalWidth: geometry.size.width),
@@ -191,18 +190,6 @@ struct GrassIslandView: View {
                             .opacity(spriteOpacity(for: session.id))
                             .blur(radius: spriteBlur(for: session.id))
                     }
-                }
-
-                if let hovered = sessions.first(where: { $0.id == hoveredSessionId }) {
-                    let position = SpriteNameLabelPosition.resolve(
-                        placement: islandPlacement,
-                        spriteX: SpriteLayout.xOffset(xPosition: hovered.spriteXPosition, totalWidth: geometry.size.width),
-                        spriteYOffset: hovered.spriteYOffset,
-                        spriteSize: SpriteLayout.size * SpriteLayout.spriteScale(panelScale: panelScale),
-                        labelHeight: SpriteNameLabelPosition.labelHeight(panelScale: panelScale)
-                    )
-                    SpriteNameLabel(name: Self.hoverLabel(for: hovered), position: position)
-                        .transition(.opacity)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .bottom)
@@ -244,26 +231,6 @@ struct GrassIslandView: View {
         )
     }
 
-}
-
-/// Names the hovered sprite, so a sprite can be matched to its session without opening it.
-struct SpriteNameLabel: View {
-    let name: String
-    let position: SpriteNameLabelPosition
-
-    var body: some View {
-        Text(name)
-            .panelFont(size: 10, weight: .semibold)
-            .foregroundColor(.white)
-            .lineLimit(1)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Color.black.opacity(0.75), in: Capsule())
-            .fixedSize()
-            // No size of its own, so the label hangs from the one point `position` pins.
-            .frame(width: 0, height: 0, alignment: position.anchor)
-            .offset(position.offset)
-    }
 }
 
 /// The "+N" marker for sessions the island leaves out; it sits in an overlay so its tooltip can receive hover.
@@ -313,7 +280,7 @@ struct GrassTapOverlay: View {
                     ForEach(SpriteLayout.depthSorted(sessions)) { session in
                         if shouldAllowInteraction(for: session.id) {
                             SpriteTapTarget(
-                                session: session,
+                                sessionId: session.id,
                                 xPosition: session.spriteXPosition,
                                 yOffset: session.spriteYOffset,
                                 totalWidth: geometry.size.width,
@@ -340,7 +307,7 @@ struct GrassTapOverlay: View {
 // MARK: - Private views
 
 private struct SpriteTapTarget: View {
-    let session: SessionData
+    let sessionId: String
     let xPosition: CGFloat
     let yOffset: CGFloat
     let totalWidth: CGFloat
@@ -358,13 +325,10 @@ private struct SpriteTapTarget: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(NoHighlightButtonStyle())
-        .contextMenu {
-            SessionColorMenu(session: session)
-        }
         .onHover { hovering in
             if hovering {
-                hoveredSessionId = session.id
-            } else if hoveredSessionId == session.id {
+                hoveredSessionId = sessionId
+            } else if hoveredSessionId == sessionId {
                 hoveredSessionId = nil
             }
         }
@@ -418,19 +382,26 @@ struct GrassSpriteMotion {
 struct IslandMini: Identifiable {
     let id: String
     let state: NotchiState
+    var hueRotation: Angle?
 
     /// A delegate has no full-size sprite of its own, so its subagents stand beside the chat too.
     static func minis(of session: SessionData, delegates: [SessionData]) -> [IslandMini] {
         subagentMinis(of: session) + delegates.flatMap { delegate in
-            [IslandMini(id: delegate.id, state: delegate.state)] + subagentMinis(of: delegate)
+            [IslandMini(
+                id: delegate.id,
+                state: delegate.state,
+                hueRotation: SessionColorStore.shared.spriteHueRotation(for: delegate)
+            )] + subagentMinis(of: delegate)
         }
     }
 
     private static func subagentMinis(of session: SessionData) -> [IslandMini] {
-        session.activeSubagents.map { subagent in
+        let hueRotation = SessionColorStore.shared.spriteHueRotation(for: session)
+        return session.activeSubagents.map { subagent in
             IslandMini(
                 id: subagent.id,
-                state: NotchiState(task: subagent.displayedTask, spriteFamily: session.provider.spriteFamily)
+                state: NotchiState(task: subagent.displayedTask, spriteFamily: session.provider.spriteFamily),
+                hueRotation: hueRotation
             )
         }
     }
@@ -455,7 +426,8 @@ private struct MiniSprites: View {
                 GrassSpriteView(
                     state: mini.state,
                     seed: mini.id,
-                    size: size
+                    size: size,
+                    hueRotation: mini.hueRotation
                 )
                 .offset(x: xOffset)
                 // Scaling around the shared base makes a mini emerge from its parent and return to it.
@@ -507,6 +479,7 @@ private struct GrassSpriteView: View {
                 animationStartDate: SpriteAnimationPhase.variedLoopAnchor(for: seed, spriteSheet: state.spriteSheetName),
                 isMirrored: presentation.renderMirrored
             )
+            .modifier(SpriteHueRotation(angle: hueRotation))
             .frame(width: size, height: size)
             .background(alignment: .bottom) {
                 if glowOpacity > 0 {

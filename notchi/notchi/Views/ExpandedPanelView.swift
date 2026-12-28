@@ -530,7 +530,7 @@ struct ExpandedPanelView: View {
                             state: NotchiState(task: openSubagent.task),
                             workingVerb: currentSpinnerVerb,
                             workingSince: openSubagent.startedAt,
-                            color: effectiveSession?.provider.accentColor ?? TerminalColors.claudeOrange
+                            color: effectiveSession.map(SessionColorStore.shared.accentColor(for:)) ?? TerminalColors.claudeOrange
                         )
                     }
                 } else if showIndicator && panelMode != .islandOnly {
@@ -538,7 +538,7 @@ struct ExpandedPanelView: View {
                         state: state,
                         workingVerb: currentSpinnerVerb,
                         workingSince: effectiveSession?.promptSubmitTime,
-                        color: effectiveSession?.provider.accentColor ?? TerminalColors.claudeOrange
+                        color: effectiveSession.map(SessionColorStore.shared.accentColor(for:)) ?? TerminalColors.claudeOrange
                     )
                 }
             }
@@ -688,6 +688,7 @@ struct ExpandedPanelView: View {
                                         SubagentCardView(
                                             subagents: subagents,
                                             spriteFamily: effectiveSession?.provider.spriteFamily ?? .claude,
+                                            hueRotation: effectiveSession.flatMap(SessionColorStore.shared.spriteHueRotation(for:)),
                                             onOpen: { openSubagentId = $0.id }
                                         )
                                         .id(item.id)

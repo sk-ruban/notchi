@@ -5,15 +5,22 @@ struct SessionRowView: View {
     let title: String
     let isSelected: Bool
     let isHovered: Bool
+    var isPickingColor = false
     /// A T3 Code delegate, listed under the chat that started it.
     var isDelegate = false
     let onTap: () -> Void
+    let onPickColor: () -> Void
     let onHover: (Bool) -> Void
     let onDelete: () -> Void
 
     @State private var isTrashHovered = false
+    @State private var isDotHovered = false
 
     private static let delegateIndent: CGFloat = 12
+    private static let dotSize: CGFloat = 5
+    private static let dotRingSize: CGFloat = 13
+    /// Reaches from the row's edge to its title, because missing the dot would open the session instead.
+    private static let dotTarget = CGSize(width: 21, height: 24)
 
     var body: some View {
         Button(action: onTap) {
@@ -25,8 +32,7 @@ struct SessionRowView: View {
                         .accessibilityHidden(true)
                 }
 
-                stateIndicator
-                    .frame(width: 5, height: 5)
+                colorButton
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -75,29 +81,42 @@ struct SessionRowView: View {
             .cornerRadius(6)
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            SessionColorMenu(session: session)
-        }
         .onHover(perform: onHover)
+    }
+
+    private var colorButton: some View {
+        Button(action: onPickColor) {
+            stateIndicator
+                .frame(width: Self.dotSize, height: Self.dotSize)
+                .overlay {
+                    Circle()
+                        .stroke(accentColor.opacity(isDotHovered || isPickingColor ? 0.8 : 0), lineWidth: 1)
+                        .frame(width: Self.dotRingSize, height: Self.dotRingSize)
+                }
+                .frame(width: Self.dotTarget.width, height: Self.dotTarget.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Color"))
+        .onHover { isDotHovered = $0 }
+        .anchorPreference(key: SessionDotAnchorKey.self, value: .center) { [session.id: $0] }
+        // Takes no more room in the row than the dot itself.
+        .padding(.horizontal, (Self.dotSize - Self.dotTarget.width) / 2)
+        .padding(.vertical, (Self.dotSize - Self.dotTarget.height) / 2)
     }
 
     @ViewBuilder
     private var stateIndicator: some View {
         if session.isProcessing {
-            ProcessingSpinner(color: providerAccentColor)
+            ProcessingSpinner(color: accentColor)
         } else {
             Circle()
-                .fill(stateColor)
+                .fill(accentColor)
         }
     }
 
-    private var stateColor: Color {
-        providerAccentColor
-    }
-
-    /// The session's picked color when it has one, so the row matches its sprite.
-    private var providerAccentColor: Color {
-        SessionColorStore.shared.color(for: session)?.color ?? session.provider.accentColor
+    private var accentColor: Color {
+        SessionColorStore.shared.accentColor(for: session)
     }
 
     private var badgeAccount: ClaudeAccount? {

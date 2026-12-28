@@ -4,6 +4,12 @@ import XCTest
 
 @MainActor
 final class SessionColorStoreTests: XCTestCase {
+    private static let folder = "/tmp/project"
+    private static let sessionName = "billing-fix"
+    /// Purple is RGB (175, 135, 255), a hue of 260 degrees, and Claude's sprite is drawn at 19.
+    private static let claudeToPurpleDegrees = 241.0
+    private static let hueToleranceDegrees = 0.5
+
     private var defaults: UserDefaults!
     private var suiteName: String!
 
@@ -19,63 +25,82 @@ final class SessionColorStoreTests: XCTestCase {
         super.tearDown()
     }
 
-    func testNamedSessionIsKeyedByItsClaudeSessionName() {
-        let session = SessionData(sessionId: "named", provider: .claude, cwd: "/tmp/project")
-        session.updateClaudeSessionName("billing-fix")
-
-        XCTAssertEqual(SessionColorStore.key(for: session), "name:billing-fix")
+    private func session(_ id: String, named name: String? = nil) -> SessionData {
+        let session = SessionData(sessionId: id, provider: .claude, cwd: Self.folder)
+        if let name { session.updateClaudeSessionName(name) }
+        return session
     }
 
-    func testUnnamedSessionIsKeyedByItsDirectory() {
-        let session = SessionData(sessionId: "unnamed", provider: .claude, cwd: "/tmp/project")
-
-        XCTAssertEqual(SessionColorStore.key(for: session), "dir:/tmp/project")
-    }
-
-    func testSessionHasNoColorUntilOneIsPicked() {
+    func testAPickDoesNotReachAnotherSessionInTheSameFolder() {
         let store = SessionColorStore(defaults: defaults)
-        let session = SessionData(sessionId: "fresh", provider: .claude, cwd: "/tmp/project")
 
-        XCTAssertNil(store.color(for: session))
-        XCTAssertNil(store.spriteHueRotation(for: session))
+        store.setColor(.purple, for: session("first"))
+
+        XCTAssertNil(store.color(for: session("second")))
     }
 
-    func testPickedColorSurvivesANewStoreAndANewSessionWithTheSameName() {
-        let first = SessionData(sessionId: "first-run", provider: .claude, cwd: "/tmp/project")
-        first.updateClaudeSessionName("billing-fix")
-        SessionColorStore(defaults: defaults).setColor(.green, for: first)
+    func testAPickSurvivesARestart() {
+        SessionColorStore(defaults: defaults).setColor(.purple, for: session("first"))
 
-        let restarted = SessionData(sessionId: "second-run", provider: .claude, cwd: "/tmp/other")
-        restarted.updateClaudeSessionName("billing-fix")
-
-        XCTAssertEqual(SessionColorStore(defaults: defaults).color(for: restarted), .green)
+        XCTAssertEqual(SessionColorStore(defaults: defaults).color(for: session("first")), .purple)
     }
 
-    func testPickingDefaultClearsTheColor() {
+    func testNamingASessionLaterKeepsItsColor() {
         let store = SessionColorStore(defaults: defaults)
-        let session = SessionData(sessionId: "cleared", provider: .claude, cwd: "/tmp/project")
-        store.setColor(.blue, for: session)
+        let session = session("first")
+        store.setColor(.purple, for: session)
+
+        session.updateClaudeSessionName(Self.sessionName)
+
+        XCTAssertEqual(store.color(for: session), .purple)
+    }
+
+    func testANamedSessionKeepsItsColorUnderANewId() {
+        let store = SessionColorStore(defaults: defaults)
+
+        store.setColor(.purple, for: session("first", named: Self.sessionName))
+
+        XCTAssertEqual(store.color(for: session("resumed", named: Self.sessionName)), .purple)
+    }
+
+    func testASessionsOwnColorWinsOverOneSharedByName() {
+        let store = SessionColorStore(defaults: defaults)
+        let first = session("first", named: Self.sessionName)
+        store.setColor(.purple, for: first)
+
+        store.setColor(.green, for: session("second", named: Self.sessionName))
+
+        XCTAssertEqual(store.color(for: first), .purple)
+    }
+
+    func testPickingDefaultClearsTheColorForGood() {
+        let store = SessionColorStore(defaults: defaults)
+        let session = session("first", named: Self.sessionName)
+        store.setColor(.purple, for: session)
 
         store.setColor(nil, for: session)
 
-        XCTAssertNil(store.color(for: session))
         XCTAssertNil(SessionColorStore(defaults: defaults).color(for: session))
     }
 
-    func testUnknownStoredColorIsIgnored() {
-        defaults.set(["dir:/tmp/project": "chartreuse"], forKey: SessionColorStore.defaultsKey)
-        let session = SessionData(sessionId: "legacy", provider: .claude, cwd: "/tmp/project")
+    func testAnUnknownStoredColorIsIgnored() {
+        let session = session("first")
+        defaults.set(["id:\(session.id)": "chartreuse"], forKey: SessionColorStore.defaultsKey)
 
         XCTAssertNil(SessionColorStore(defaults: defaults).color(for: session))
     }
 
-    // The base hues were measured from the sprite sheets, so a color close to a family's own barely moves it.
-    func testPickingAFamilysOwnColorBarelyRotatesIt() {
-        XCTAssertLessThan(abs(ClaudeAccountColor.orange.spriteHueRotation(from: .claude).degrees), 15)
-        XCTAssertLessThan(abs(ClaudeAccountColor.blue.spriteHueRotation(from: .codex).degrees), 15)
+    func testAPickTurnsTheSpriteToThatColorsHue() throws {
+        let store = SessionColorStore(defaults: defaults)
+        let session = session("first")
+
+        store.setColor(.purple, for: session)
+
+        let rotation = try XCTUnwrap(store.spriteHueRotation(for: session))
+        XCTAssertEqual(rotation.degrees, Self.claudeToPurpleDegrees, accuracy: Self.hueToleranceDegrees)
     }
 
-    func testPickingADifferentColorRotatesTheSprite() {
-        XCTAssertGreaterThan(abs(ClaudeAccountColor.blue.spriteHueRotation(from: .claude).degrees), 90)
+    func testASessionWithoutAPickKeepsItsSpritesOwnColors() {
+        XCTAssertNil(SessionColorStore(defaults: defaults).spriteHueRotation(for: session("first")))
     }
 }
