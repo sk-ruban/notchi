@@ -17,11 +17,11 @@
   onfocusin={() => { isAwake = true; }}
   onfocusout={() => { isAwake = false; }}
 >
-  <h2>Wake them up.</h2>
+  <h2>Give your agents a face.</h2>
   {@render children()}
-  <div class="crew" aria-hidden="true">
+  <div class="hill" aria-hidden="true">
     {#each CREW as provider, index (provider)}
-      <span><Sprite {provider} task={isAwake ? 'idle' : 'sleeping'} mood={isAwake ? 'elated' : 'neutral'} size={192} phase={index * 0.7} /></span>
+      <span class={provider}><Sprite {provider} task={isAwake ? 'idle' : 'sleeping'} mood={isAwake ? 'elated' : 'neutral'} size={192} phase={index * 0.7} /></span>
     {/each}
   </div>
 </section>
@@ -39,33 +39,45 @@
     font-size: clamp(56px, 8.4vw, 112px);
   }
 
-  .crew {
-    z-index: 1;
+  /* Scales as a whole, so the mascots stay on the hill's level parts. generate-terrain.mjs draws those where they lie. */
+  .hill {
+    position: relative;
     display: flex;
     justify-content: center;
     gap: 40px;
-    /* The hill keeps its size on phones, so they have to sink into it by the same distance. */
-    margin: -8px 0 calc(-64px / var(--zoom));
+    width: 100%;
+    height: 268px;
+    margin-top: -8px;
     zoom: var(--zoom);
     --zoom: 1;
   }
 
-  section::after {
+  .hill::before {
     content: '';
-    width: 100%;
+    position: absolute;
+    inset: auto 0 0;
     height: 120px;
     background: var(--shade);
     mask: url('../assets/terrain/page-hill.png') 50% 0 / 1248px 120px;
     image-rendering: pixelated;
   }
 
+  /* Claude has the top; the others lie a little lower on either side. */
+  .hill > span {
+    position: relative;
+    top: var(--drop, 0px);
+  }
+
+  .codex { --drop: 16px; }
+  .devin { --drop: 20px; }
+
   @media (width < 700px) {
     section { gap: 28px; padding: 128px 0 0; }
-    h2 { font-size: min(56px, 15vw); }
-    .crew { --zoom: 0.5; }
+    h2 { font-size: min(56px, 14vw); }
+    .hill { --zoom: 0.5; }
   }
 
   @media (width < 360px) {
-    .crew { --zoom: 0.42; }
+    .hill { --zoom: 0.42; }
   }
 </style>

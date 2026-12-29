@@ -46,13 +46,14 @@ function fillDisc(canvas, cx, cy, radius, shade) {
 const rolling = (base, waves) => (x) =>
   waves.reduce((y, [length, height, phase]) => y + Math.sin((x / length) * Math.PI * 2 + phase) * height, base);
 
-/** Straight slopes between peaks, for mountains. */
-const peaks = (points) => (x) => {
+/** Slopes between points: straight for mountains, or eased in and out for hills. */
+const peaks = (points, ease = (t) => t) => (x) => {
   const next = Math.max(points.findIndex(([px]) => px >= x), 1);
   const [x0, y0] = points[next - 1];
   const [x1, y1] = points[next];
-  return y0 + ((x - x0) / (x1 - x0)) * (y1 - y0);
+  return y0 + ease((x - x0) / (x1 - x0)) * (y1 - y0);
 };
+const gently = (t) => t * t * (3 - 2 * t);
 
 /** Puffs along a flat base, lit from above. */
 function drawCloud(canvas, left, base, puffs, { light, body, shade }) {
@@ -363,7 +364,8 @@ function drawGroundTile() {
 /** The silhouette the page ends on. Used as a mask, so it takes the terrain's own color. */
 function drawHill() {
   const canvas = createCanvas(WALLPAPER.width, 30);
-  const ridge = rolling(15, [[312, 9, 1.9], [104, 3, 0.7], [52, 1, 0]]);
+  // Level under each of the three mascots. Closing.svelte places them, so the two have to change together.
+  const ridge = peaks([[0, 26], [22, 24], [72, 13], [122, 13], [132, 9], [180, 9], [190, 14], [240, 14], [284, 25], [312, 26]], gently);
   fillBelow(canvas, ridge, (x, y, depth) => (depth > 5 || dithers(x, y, 0.35 + depth * 0.13) || depth === 0 ? '#000000' : null));
   return canvas;
 }
