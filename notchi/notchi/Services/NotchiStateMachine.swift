@@ -102,7 +102,8 @@ final class NotchiStateMachine {
         trimPendingSessionStartTimes()
         startSleepRetirementTimerIfNeeded()
 
-        let transcriptPath = ConversationParser.resolvedTranscriptPath(
+        // A thread on another Mac keeps its transcript there.
+        let transcriptPath = event.t3RemoteThread != nil ? nil : ConversationParser.resolvedTranscriptPath(
             for: event.provider,
             sessionId: event.rawSessionId,
             cwd: event.cwd,
@@ -190,7 +191,9 @@ final class NotchiStateMachine {
                 analyzeEmotion(of: prompt, for: session)
             }
 
+            // Claude Code refreshes its own Mac's login, not this one's, so a thread elsewhere resumes nothing.
             if session.isInteractive,
+               event.t3RemoteThread == nil,
                event.provider.capabilities.supportsUsageResumeTriggers,
                !SessionStore.isLocalSlashCommand(event.userPrompt) {
                 handleClaudeUsageResumeTrigger(.userPromptSubmit)

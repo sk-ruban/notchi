@@ -660,6 +660,41 @@
         }
       }
     },
+    "Address" : {
+      "comment" : "Field for the network address of another Mac.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アドレス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주소"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Địa chỉ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "地址"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "位址"
+          }
+        }
+      }
+    },
     "Blue" : {
       "comment" : "A Claude account's badge color.",
       "localizations" : {
@@ -831,6 +866,146 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "顏色"
+          }
+        }
+      }
+    },
+    "Connect" : {
+      "comment" : "Button that pairs Notchi with T3 Code on another Mac.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線"
+          }
+        }
+      }
+    },
+    "Connecting" : {
+      "comment" : "Badge shown while Notchi connects to T3 Code on another Mac.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결 중"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang kết nối"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在连接"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在連線"
+          }
+        }
+      }
+    },
+    "Couldn't reach T3 Code at that address." : {
+      "comment" : "Shown when nothing answers at the address of another Mac.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "そのアドレスの T3 Code に接続できませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해당 주소의 T3 Code에 연결할 수 없습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể kết nối tới T3 Code tại địa chỉ đó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法连接到该地址的 T3 Code。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法連線到該位址的 T3 Code。"
+          }
+        }
+      }
+    },
+    "Couldn't save the connection to your keychain." : {
+      "comment" : "Shown when the Keychain refuses the sign-in to T3 Code on another Mac.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続情報をキーチェーンに保存できませんでした。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결 정보를 키체인에 저장할 수 없습니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể lưu kết nối vào chuỗi khóa của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法将连接信息保存到钥匙串。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法將連線資訊儲存到鑰匙圈。"
           }
         }
       }
@@ -1429,6 +1604,41 @@
         }
       }
     },
+    "Notchi doesn't work with that Mac's version of T3 Code. Update both, then try again." : {
+      "comment" : "Shown when T3 Code on another Mac is too old or too new for Notchi.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi はその Mac の T3 Code のバージョンに対応していません。両方をアップデートしてから、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi가 해당 Mac의 T3 Code 버전과 호환되지 않습니다. 둘 다 업데이트한 후 다시 시도하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi không tương thích với phiên bản T3 Code trên máy Mac đó. Hãy cập nhật cả hai rồi thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi 不兼容那台 Mac 上的 T3 Code 版本。请更新两者后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi 不相容於那台 Mac 上的 T3 Code 版本。請更新兩者後再試一次。"
+          }
+        }
+      }
+    },
     "Orange" : {
       "comment" : "A Claude account's badge color.",
       "localizations" : {
@@ -1528,6 +1738,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@後用盡"
+          }
+        }
+      }
+    },
+    "Pair Again" : {
+      "comment" : "Badge shown when T3 Code on another Mac no longer accepts Notchi's sign-in.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再ペアリングが必要"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 페어링 필요"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ghép nối lại"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需重新配对"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需重新配對"
+          }
+        }
+      }
+    },
+    "Pairing Code" : {
+      "comment" : "Field for the one-time code T3 Code gives to pair with it.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングコード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링 코드"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mã ghép nối"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配对码"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配對碼"
           }
         }
       }
@@ -1912,6 +2192,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重新命名"
+          }
+        }
+      }
+    },
+    "Reply in T3 Code" : {
+      "comment" : "Hint under a question from an agent on another Mac, which Notchi can't answer.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 Code で返信してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "T3 Code에서 답변하세요"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trả lời trong T3 Code"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 T3 Code 中回复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請在 T3 Code 中回覆"
           }
         }
       }
@@ -2619,6 +2934,41 @@
         }
       }
     },
+    "Shows the T3 Code threads running on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, choose the other Mac and create a link. Paste it below, or enter the other Mac's address and the code. Notchi can only read your threads." : {
+      "comment" : "Explains the T3 Code pairing screen. \"Settings → Sharing & access\" is a screen in the T3 Code app.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別の Mac で実行中の T3 Code スレッドを表示します。この Mac の T3 Code で「Settings → Sharing & access」を開き、もう一方の Mac を選んでリンクを作成してください。リンクを下に貼り付けるか、もう一方の Mac のアドレスとコードを入力します。Notchi はスレッドを読み取るだけです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 Mac에서 실행 중인 T3 Code 스레드를 표시합니다. 이 Mac의 T3 Code에서 Settings → Sharing & access를 열고 다른 Mac을 선택한 다음 링크를 만드세요. 링크를 아래에 붙여넣거나 다른 Mac의 주소와 코드를 입력하세요. Notchi는 스레드를 읽기만 합니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị các luồng T3 Code đang chạy trên máy Mac khác. Trong T3 Code trên máy Mac này, mở Settings → Sharing & access, chọn máy Mac kia rồi tạo liên kết. Dán liên kết vào bên dưới, hoặc nhập địa chỉ của máy Mac kia và mã. Notchi chỉ có thể đọc các luồng của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示在另一台 Mac 上运行的 T3 Code 线程。在本机的 T3 Code 中打开 Settings → Sharing & access，选择那台 Mac 并创建链接。将链接粘贴到下方，或输入那台 Mac 的地址和配对码。Notchi 只能读取你的线程。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示在另一台 Mac 上執行的 T3 Code 執行緒。在本機的 T3 Code 中開啟 Settings → Sharing & access，選擇那台 Mac 並建立連結。將連結貼到下方，或輸入那台 Mac 的位址和配對碼。Notchi 只能讀取你的執行緒。"
+          }
+        }
+      }
+    },
     "since %@" : {
       "localizations" : {
         "ja" : {
@@ -2823,6 +3173,76 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "藍綠色"
+          }
+        }
+      }
+    },
+    "That code has expired or was already used. Create a new one." : {
+      "comment" : "Shown when T3 Code refuses a pairing code.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコードは有効期限切れか、すでに使用されています。新しいコードを作成してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드가 만료되었거나 이미 사용되었습니다. 새 코드를 만드세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mã này đã hết hạn hoặc đã được sử dụng. Hãy tạo mã mới."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此配对码已过期或已被使用。请创建新的配对码。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此配對碼已過期或已被使用。請建立新的配對碼。"
+          }
+        }
+      }
+    },
+    "That's this Mac, whose threads already show up." : {
+      "comment" : "Shown when pairing with T3 Code on the Mac Notchi itself runs on.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これはこの Mac です。この Mac のスレッドはすでに表示されています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 사용 중인 Mac입니다. 이 Mac의 스레드는 이미 표시됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đó chính là máy Mac này, các luồng của nó đã được hiển thị."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这就是本机，它的线程已经会显示。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這就是本機，它的執行緒已經會顯示。"
           }
         }
       }
@@ -3068,6 +3488,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消固定面板"
+          }
+        }
+      }
+    },
+    "Use an https:// address for a Mac outside your network." : {
+      "comment" : "Shown when the address of another Mac would be reached unencrypted over the internet.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネットワーク外の Mac には https:// のアドレスを使用してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네트워크 외부의 Mac에는 https:// 주소를 사용하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng địa chỉ https:// cho máy Mac bên ngoài mạng của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "对于网络之外的 Mac，请使用 https:// 地址。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對於網路以外的 Mac，請使用 https:// 位址。"
           }
         }
       }
@@ -9758,6 +10213,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在等待活動"
+          }
+        }
+      }
+    },
+    "Waiting for you" : {
+      "comment" : "Heads the card of a T3 Code thread on another Mac that needs something only given in T3 Code, such as a sign-in. Also the card's text when T3 Code doesn't say what it needs.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あなたの対応待ち"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용자 조치 대기 중"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chờ bạn"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待你处理"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待你處理"
           }
         }
       }

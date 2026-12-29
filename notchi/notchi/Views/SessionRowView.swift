@@ -37,7 +37,7 @@ struct SessionRowView: View {
                             .lineLimit(1)
                             .layoutPriority(1)
 
-                        if let account = badgeAccount {
+                        if let account = ClaudeAccountStore.shared.badgeAccount(for: session) {
                             ClaudeAccountBadge(account: account)
                         }
                     }
@@ -77,12 +77,6 @@ struct SessionRowView: View {
         }
         .buttonStyle(.plain)
         .onHover(perform: onHover)
-    }
-
-    private var badgeAccount: ClaudeAccount? {
-        let accounts = ClaudeAccountStore.shared
-        guard session.provider == .claude, accounts.showsAccountBadges else { return nil }
-        return accounts.account(forSessionDirectory: session.claudeConfigDirectory)
     }
 }
 

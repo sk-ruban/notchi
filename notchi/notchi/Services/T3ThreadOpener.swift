@@ -11,6 +11,12 @@ nonisolated enum T3ThreadOpener {
     /// Nil when nothing can say which thread the session is in. The action returns whether a thread was opened.
     @MainActor
     static func openAction(for session: SessionData) -> (@MainActor () async -> Bool)? {
+        if let remoteThread = session.t3RemoteThread {
+            guard let url = threadURL(threadId: session.rawSessionId, environmentId: remoteThread.environmentId) else { return nil }
+            // Unlike a local thread's, this one's app may not be running yet.
+            return { openInRunningApp(url) || NSWorkspace.shared.open(url) }
+        }
+
         let threadId = session.t3ThreadId
         // Codex hooks don't see T3 Code's thread, so its database has to say.
         let codexSessionId = session.provider == .codex ? session.rawSessionId : nil
@@ -25,9 +31,18 @@ nonisolated enum T3ThreadOpener {
         }
     }
 
-    static func threadURL(threadId: String, environmentIdURL: URL = environmentIdURL) -> URL? {
+    /// What T3 Code on this Mac calls itself; nil when it has never run here.
+    static func localEnvironmentId(at environmentIdURL: URL = environmentIdURL) -> String? {
         guard let contents = try? String(contentsOf: environmentIdURL, encoding: .utf8) else { return nil }
         let environmentId = contents.trimmingCharacters(in: .whitespacesAndNewlines)
+        return environmentId.isEmpty ? nil : environmentId
+    }
+
+    static func threadURL(threadId: String, environmentIdURL: URL = environmentIdURL) -> URL? {
+        localEnvironmentId(at: environmentIdURL).flatMap { threadURL(threadId: threadId, environmentId: $0) }
+    }
+
+    static func threadURL(threadId: String, environmentId: String) -> URL? {
         guard !environmentId.isEmpty, !threadId.isEmpty,
               let encodedEnvironmentId = TerminalJumpService.percentEncodedPathComponent(environmentId),
               let encodedThreadId = TerminalJumpService.percentEncodedPathComponent(threadId) else {

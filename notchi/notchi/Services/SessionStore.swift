@@ -233,6 +233,9 @@ final class SessionStore {
         if let devinCloudSession = event.devinCloudSession {
             updateDevinCloudSession(devinCloudSession, for: event.sessionKey)
         }
+        if let t3RemoteThread = event.t3RemoteThread {
+            updateT3RemoteThread(t3RemoteThread, for: event.sessionKey)
+        }
         let isProcessing = Self.isProcessingStatus(event.status)
         let agentId = event.agentId
         // A subagent's events say nothing about whether its parent is still working.
@@ -277,7 +280,7 @@ final class SessionStore {
         let previousHostProcessId = session.hostProcessId
         session.updateClaudeRuntime(processId: event.claudeProcessId)
         session.updateClaudeAccount(configDir: event.claudeConfigDir, transcriptPath: event.transcriptPath)
-        if event.provider == .claude {
+        if event.provider == .claude, event.t3RemoteThread == nil {
             noteClaudeAccountSession(session.claudeConfigDirectory, session.claudeConfigDir)
         }
         session.updateCodexRuntime(processId: event.codexProcessId, origin: event.codexOrigin)
@@ -296,6 +299,7 @@ final class SessionStore {
                 after: claudeSessionNameRecheckDelay
             )
         } else if event.provider == .claude,
+                  event.t3RemoteThread == nil,
                   session.claudeProcessId == nil,
                   session.claudeSessionName == nil,
                   claudeSessionNamesLookedUpBySessionId.insert(event.sessionKey).inserted {
@@ -514,6 +518,10 @@ final class SessionStore {
             return label
         }
         if let detail = session.codexTitle ?? session.lastUserPrompt {
+            // T3 Code calls a thread by its prompt's first line until it has thought of a better name.
+            if detail.prefix(while: { !$0.isNewline }) == session.providerSessionName ?? "" {
+                return label
+            }
             return "\(label) - \(detail.truncatedForPrompt())"
         }
         return label
@@ -578,7 +586,7 @@ final class SessionStore {
     }
 
     private func refreshGitBranch(for session: SessionData, sessionKey: ProviderSessionKey, cwd: String) {
-        // A Devin cloud session has no folder on this Mac; Devin reports its pull request.
+        // A session that runs elsewhere has no folder on this Mac; Devin or T3 Code reports its pull request.
         guard !cwd.isEmpty else { return }
         let generation = (gitBranchGenerations[sessionKey] ?? 0) + 1
         gitBranchGenerations[sessionKey] = generation
@@ -854,6 +862,13 @@ final class SessionStore {
         recomputeDisplaySessionNumbers()
     }
 
+    func updateT3RemoteThread(_ info: T3RemoteThreadInfo, for sessionKey: ProviderSessionKey) {
+        guard let session = sessions[sessionKey], session.t3RemoteThread != info else { return }
+        session.updateT3RemoteThread(info)
+        // Its title names it, and sessions sharing a name are numbered.
+        recomputeDisplaySessionNumbers()
+    }
+
     func session(for sessionKey: ProviderSessionKey) -> SessionData? {
         sessions[sessionKey]
     }
@@ -955,10 +970,11 @@ final class SessionStore {
 
     @discardableResult
     func cancelPendingQuestion(in sessionKey: ProviderSessionKey) -> Bool {
-        // Devin can only be answered in Devin, so its card stays until it is.
+        // Devin and a thread on another Mac can only be answered where they run, so their card stays until they are.
         guard let session = sessions[sessionKey],
               !session.pendingQuestions.isEmpty,
-              session.provider != .devin else {
+              session.provider != .devin,
+              session.t3RemoteThread == nil else {
             return false
         }
 

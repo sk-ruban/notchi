@@ -399,6 +399,15 @@ final class ExpandedPanelViewTests: XCTestCase {
         }
     }
 
+    func testQuestionFromAThreadOnAnotherMacIsAnsweredInT3Code() {
+        let expectedHint = "Reply in T3 Code"
+        let session = SessionData(sessionId: "thread", provider: .claude, cwd: "")
+        session.updateT3RemoteThread(T3RemoteThread(id: "thread", title: "Fix it", providerInstanceId: "claudeAgent", status: "running")
+            .info(environmentId: "env-mini"))
+
+        XCTAssertEqual(ExpandedPanelView.questionResponseHint(for: session), expectedHint)
+    }
+
     func testMixedProviderSessionsUseSelectedProviderResetLabelPrefix() {
         let claudeSession = SessionData(sessionId: "claude-session", provider: .claude, cwd: "/tmp/project")
         let codexSession = SessionData(sessionId: "codex-session", provider: .codex, cwd: "/tmp/project")

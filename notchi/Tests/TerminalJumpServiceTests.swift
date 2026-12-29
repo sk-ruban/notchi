@@ -318,6 +318,24 @@ final class TerminalJumpServiceTests: XCTestCase {
         XCTAssertEqual(activatedProcessIds, [])
     }
 
+    func testThreadOnAnotherMacOpensInT3CodeOnly() async {
+        let session = SessionData(sessionId: "thread", provider: .claude, cwd: "")
+        session.updateT3RemoteThread(T3RemoteThread(id: "thread", title: "Fix it", providerInstanceId: "claudeAgent", status: "running")
+            .info(environmentId: "env-mini"))
+        var openedEnvironmentIds: [String?] = []
+        let opened = expectation(description: "thread opened")
+        let service = makeService(
+            t3ThreadOpenAction: { session in
+                { openedEnvironmentIds.append(session.t3RemoteThread?.environmentId); opened.fulfill(); return true }
+            }
+        )
+
+        service.jump(to: session)
+        await fulfillment(of: [opened], timeout: 1)
+
+        XCTAssertEqual(openedEnvironmentIds, ["env-mini"])
+    }
+
     func testT3CodeIsActivatedWhenItsThreadCannotBeOpened() async {
         let session = SessionData(sessionId: "thread-123", provider: .codex, cwd: "/tmp/project")
         session.updateCodexRuntime(processId: 30, origin: .desktop)

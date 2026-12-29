@@ -201,6 +201,13 @@ final class ClaudeAccountStore {
         return accountsByKey[sessionKey(for: directory)]
     }
 
+    /// The account to badge a session with, when there is more than one to tell apart. Nothing says which
+    /// account a thread on another Mac uses.
+    func badgeAccount(for session: SessionData) -> ClaudeAccount? {
+        guard showsAccountBadges, session.provider == .claude, session.t3RemoteThread == nil else { return nil }
+        return account(forSessionDirectory: session.claudeConfigDirectory)
+    }
+
     /// Called for every Claude hook event. Tracks the most recent account and the `CLAUDE_CONFIG_DIR`
     /// its sessions report; on an account's first session it also adds an account discovery missed
     /// (e.g. a config dir outside `~`) and rechecks its hooks, which may have changed since the last refresh.
