@@ -7,11 +7,14 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
+    "test": "node --test 'tests/*.test.ts'",
     "terrain": "node scripts/generate-terrain.mjs",
     "icons": "node scripts/generate-feature-icons.mjs"
   },
   "dependencies": {
+    "@astrojs/svelte": "^9.1.7",
     "astro": "^7.5.2",
-    "rough-notation": "^0.5.1"
+    "rough-notation": "^0.5.1",
+    "svelte": "^5.63.0"
   }
 }
