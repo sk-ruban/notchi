@@ -244,10 +244,9 @@ struct CostDashboardView: View {
         selected = entry
     }
 
-    private func nearest(to date: Date, in entries: [DailyCostReport.DayEntry]) -> DailyCostReport.DayEntry? {
-        entries.min(by: {
-            abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date))
-        })
+    /// The entry whose bar covers the date.
+    static func entry(at date: Date, in entries: [DailyCostReport.DayEntry]) -> DailyCostReport.DayEntry? {
+        entries.last { $0.date <= date } ?? entries.first
     }
 
     private struct StackedSegment: Identifiable {
@@ -365,7 +364,7 @@ struct CostDashboardView: View {
                             let x = location.x - origin.x
                             let y = location.y - origin.y
                             guard let date: Date = proxy.value(atX: x),
-                                  let entry = nearest(to: date, in: r.entries),
+                                  let entry = Self.entry(at: date, in: r.entries),
                                   let barTop = proxy.position(forY: entry.costUSD)
                             else {
                                 select(nil)
