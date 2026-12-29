@@ -170,8 +170,8 @@ final class DevinCloudService {
     }
 
     /// Where a session list starts. It reaches back a day before the last list notchi read, so spend
-    /// from while it was quit, asleep or offline isn't missed, and never past what the cost
-    /// dashboard shows. A list that has more than the usual day to cover is a catch-up.
+    /// from while it was quit, asleep or offline isn't missed, and never past a month, which keeps it
+    /// within the pages notchi reads. A list that has more than the usual day to cover is a catch-up.
     nonisolated static func sessionList(at now: Date, lastListedAt: Date?) -> (start: Date, isCatchUp: Bool) {
         let historyStart = now.addingTimeInterval(-spendHistoryWindow)
         guard let lastListedAt else { return (historyStart, true) }

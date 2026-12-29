@@ -5,12 +5,15 @@ nonisolated final class DevinCostScanner {
     let pricing: any ClaudePricingProviding
     let windowDays: Int
     let calendar: Calendar
+    private let dayKey: @Sendable (Date) -> String
 
-    nonisolated init(databaseURL: URL, pricing: any ClaudePricingProviding, windowDays: Int, calendar: Calendar) {
+    nonisolated init(databaseURL: URL, pricing: any ClaudePricingProviding, windowDays: Int, calendar: Calendar,
+                     timeZones: SpendTimeZones = SpendTimeZones()) {
         self.databaseURL = databaseURL
         self.pricing = pricing
         self.windowDays = windowDays
         self.calendar = calendar
+        dayKey = timeZones.dayKey(in: calendar)
     }
 
     nonisolated deinit {}
@@ -61,7 +64,7 @@ nonisolated final class DevinCostScanner {
         guard let replies = replies(since: windowStart) else { return nil }
         var buckets: DayModelBuckets = [:]
         for reply in replies {
-            let dayKey = DailyCostReport.dayKey(reply.date, calendar: calendar)
+            let dayKey = dayKey(reply.date)
             guard dayKey >= sinceKey else { continue }
 
             let cost = pricing.pricing(model: reply.model).flatMap {

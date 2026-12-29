@@ -5,17 +5,20 @@ final class ClaudeCostScanner {
     let pricing: any ClaudePricingProviding
     let windowDays: Int
     let calendar: Calendar
+    private let dayKey: @Sendable (Date) -> String
 
     nonisolated private static let assistantMarker = LogLineMarker(#""type":"assistant""#)
     nonisolated private static let usageMarker = LogLineMarker(#""usage""#)
 
     nonisolated(unsafe) private var seen = Set<UInt64>()
 
-    nonisolated init(projectsRoots: [URL], pricing: any ClaudePricingProviding, windowDays: Int, calendar: Calendar) {
+    nonisolated init(projectsRoots: [URL], pricing: any ClaudePricingProviding, windowDays: Int, calendar: Calendar,
+                     timeZones: SpendTimeZones = SpendTimeZones()) {
         self.projectsRoots = projectsRoots
         self.pricing = pricing
         self.windowDays = windowDays
         self.calendar = calendar
+        dayKey = timeZones.dayKey(in: calendar)
     }
 
     nonisolated deinit {}
@@ -66,7 +69,7 @@ final class ClaudeCostScanner {
               obj["type"] as? String == "assistant",
               let ts = obj["timestamp"] as? String,
               let date = CostLogLine.date(fromTimestamp: ts) else { return }
-        let dayKey = DailyCostReport.dayKey(date, calendar: calendar)
+        let dayKey = dayKey(date)
         guard dayKey >= sinceKey else { return }
         guard let message = obj["message"] as? [String: Any],
               let model = message["model"] as? String,

@@ -37,6 +37,7 @@ nonisolated struct CostUsageCache: Codable, Equatable {
     /// Every counted Claude reply's dedup key, under the day it was counted in, so a copy in another log is skipped.
     var dedupKeysByDay: [String: Set<UInt64>]? = nil
     var pricingSignature: String? = nil
+    /// The time zone of the latest scan, for a history that starts from this cache.
     var timeZoneIdentifier: String? = nil
 
     private static let fnvOffsetBasis: UInt64 = 0xcbf2_9ce4_8422_2325
@@ -47,12 +48,16 @@ nonisolated struct CostUsageCache: Codable, Equatable {
         text.utf8.reduce(fnvOffsetBasis) { ($0 ^ UInt64($1)) &* fnvPrime }
     }
 
-    /// Buckets are keyed by local day, so a time zone change (e.g. travel) invalidates them.
-    func reconciled(withPricingSignature signature: String, timeZoneIdentifier: String) -> CostUsageCache {
-        pricingSignature == signature && self.timeZoneIdentifier == timeZoneIdentifier
+    /// When the newest log read so far was last written, so everything counted is from before then.
+    var lastLogWrite: Date? {
+        files.values.map(\.mtime).max().map(Date.init(timeIntervalSince1970:))
+    }
+
+    func reconciled(withPricingSignature signature: String) -> CostUsageCache {
+        pricingSignature == signature
             ? self
-            : CostUsageCache(version: Self.currentVersion, files: [:], buckets: [:],
-                             pricingSignature: signature, timeZoneIdentifier: timeZoneIdentifier)
+            : CostUsageCache(version: Self.currentVersion, files: [:], buckets: [:], pricingSignature: signature,
+                             timeZoneIdentifier: timeZoneIdentifier)
     }
 }
 
@@ -65,13 +70,13 @@ nonisolated enum CostUsageCacheStore {
         return decoded
     }
 
-    /// True when the cache reached the file.
+    /// True when the contents reached the file.
     @discardableResult
-    static func save(_ cache: CostUsageCache, to url: URL) -> Bool {
+    static func save(_ contents: some Encodable, to url: URL) -> Bool {
         try? FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let tmp = url.deletingLastPathComponent().appendingPathComponent(".tmp-\(UUID().uuidString)")
-        guard let data = try? JSONEncoder().encode(cache), (try? data.write(to: tmp, options: .atomic)) != nil
+        guard let data = try? JSONEncoder().encode(contents), (try? data.write(to: tmp, options: .atomic)) != nil
         else { return false }
         return (try? FileManager.default.replaceItemAt(url, withItemAt: tmp)) != nil
     }

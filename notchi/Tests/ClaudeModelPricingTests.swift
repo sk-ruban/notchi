@@ -162,12 +162,12 @@ final class ClaudeModelPricingTests: XCTestCase {
                                     buckets: ["2026-06-24": ["m": .init(input: 10, costNanos: 50)]],
                                     pricingSignature: staleSig, timeZoneIdentifier: "UTC")
 
-        let reset = cache.reconciled(withPricingSignature: currentSig, timeZoneIdentifier: "UTC")
+        let reset = cache.reconciled(withPricingSignature: currentSig)
         XCTAssertTrue(reset.files.isEmpty, "stale signature must discard file state")
         XCTAssertTrue(reset.buckets.isEmpty, "stale signature must discard cached costs")
         XCTAssertEqual(reset.pricingSignature, currentSig)
 
-        let kept = cache.reconciled(withPricingSignature: staleSig, timeZoneIdentifier: "UTC")
+        let kept = cache.reconciled(withPricingSignature: staleSig)
         XCTAssertEqual(kept.files.count, 1, "matching signature must keep the cache")
         XCTAssertEqual(kept.buckets.count, 1)
         XCTAssertEqual(kept.pricingSignature, staleSig)

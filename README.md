@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/e417bd40-cae8-47c0-998a-905166cf3513
 - Reacts to Claude Code and Codex events in real-time (thinking, working, permission requests, compaction, errors, completions)
 - Analyzes prompt sentiment via Anthropic or OpenAI APIs to show emotions (happy, elated, sad, neutral, sob)
 - Click to expand and see session time and usage quota
-- Tracks daily cost and token usage over the last 30 days, per provider or combined
+- Tracks daily cost and token usage over the last 30 days, 90 days or year, per provider or combined, and keeps the history after the agents delete their logs
 - Supports multiple concurrent sessions, each with its own mascot from the Claude or Codex sprite family
 - Shows running subagents as mini mascots beside their parent, and lets you click into each one's activity
 - Sound effects for events with support for importable custom sounds (optional, auto-muted when terminal is focused)
