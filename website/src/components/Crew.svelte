@@ -4,25 +4,18 @@
   import type { Mood, Provider, Task } from '../demo/sprites';
   import { prefersReducedMotion } from '../lib/motion';
 
-  interface Moment {
-    name: string;
-    when: string;
-    task: Task;
-    mood: Mood;
-  }
-
-  const MOMENTS: Moment[] = [
-    { name: 'Working', when: 'It’s busy with your prompt', task: 'working', mood: 'neutral' },
-    { name: 'Reading', when: 'It’s looking something up on the web', task: 'reading', mood: 'neutral' },
-    { name: 'Waiting', when: 'It needs your permission, or an answer', task: 'waiting', mood: 'neutral' },
-    { name: 'Compacting', when: 'It’s squeezing down a full context window', task: 'compacting', mood: 'neutral' },
-    { name: 'Sleeping', when: 'Nothing has happened for five minutes', task: 'sleeping', mood: 'neutral' },
-    { name: 'Happy', when: 'You said something nice', task: 'idle', mood: 'happy' },
-    { name: 'Elated', when: 'You said it like you meant it', task: 'idle', mood: 'elated' },
-    { name: 'Sad', when: 'You said something else', task: 'idle', mood: 'sad' },
-    { name: 'Sobbing', when: 'You kept going', task: 'idle', mood: 'sob' },
+  const MOMENTS: { name: string; task: Task; mood: Mood }[] = [
+    { name: 'Working', task: 'working', mood: 'neutral' },
+    { name: 'Reading', task: 'reading', mood: 'neutral' },
+    { name: 'Waiting', task: 'waiting', mood: 'neutral' },
+    { name: 'Compacting', task: 'compacting', mood: 'neutral' },
+    { name: 'Sleeping', task: 'sleeping', mood: 'neutral' },
+    { name: 'Happy', task: 'idle', mood: 'happy' },
+    { name: 'Elated', task: 'idle', mood: 'elated' },
+    { name: 'Sad', task: 'idle', mood: 'sad' },
+    { name: 'Sobbing', task: 'idle', mood: 'sob' },
   ];
-  const CREW: Provider[] = ['codex', 'devin', 'claude'];
+  const CREW: Provider[] = ['codex', 'claude', 'devin'];
   const NEXT_EVERY_MS = 2_800;
 
   let section: HTMLElement;
@@ -54,11 +47,12 @@
 </script>
 
 <section class="column" bind:this={section}>
-  <div class="words">
-    <h2>One glance is enough.</h2>
-    <p>Each agent gets a mascot that acts out what it’s doing. Their moods come from your prompts, so be kind.</p>
+  <h2>One glance is enough.</h2>
+  <p>Each agent gets a mascot that acts out what it’s doing. Their moods come from your prompts, so be kind.</p>
+
+  <div class="stage">
     <ul>
-      {#each MOMENTS as { name, when }, index (name)}
+      {#each MOMENTS as { name }, index (name)}
         <li>
           <button
             type="button"
@@ -66,59 +60,59 @@
             onclick={() => show(index)}
             onfocus={() => show(index)}
             onpointerenter={({ pointerType }) => { if (pointerType === 'mouse') show(index); }}
-          >
-            <span class="name">{name}</span><span class="when">{when}</span>
-          </button>
+          >{name}</button>
         </li>
       {/each}
     </ul>
-  </div>
 
-  <div class="crew" aria-hidden="true">
-    {#each CREW as provider, index (provider)}
-      <div class="member {provider}">
-        <span class="shadow"></span>
-        <Sprite {provider} task={taskFor(provider)} mood={moment.mood} size={256} phase={index * 0.45} />
-        <span class="tag">{AGENTS[provider].name}</span>
-      </div>
-    {/each}
+    <div class="crew" aria-hidden="true">
+      {#each CREW as provider, index (provider)}
+        <div class={['member', provider, { floats: provider === 'claude' && moment.mood === 'sob' }]}>
+          <span class="shadow"></span>
+          <Sprite {provider} task={taskFor(provider)} mood={moment.mood} size={256} phase={index * 0.45} />
+          <span class="tag">{AGENTS[provider].name}</span>
+        </div>
+      {/each}
+    </div>
   </div>
 </section>
 
 <style>
   section {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 608px;
-    align-items: end;
-    gap: 48px;
     padding-top: 176px;
   }
 
   p {
-    max-width: 30em;
-    margin: 20px 0 28px;
+    max-width: 37em;
+    margin-top: 20px;
     color: var(--ink-soft);
     font-size: 19px;
     line-height: 1.45;
+    text-wrap: pretty;
+  }
+
+  .stage {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 40px;
+    margin-top: 48px;
   }
 
   ul {
-    margin: 0 -14px;
+    margin: 0 0 0 -14px;
     padding: 0;
     list-style: none;
   }
 
   button {
-    display: flex;
-    align-items: baseline;
-    gap: 14px;
     width: 100%;
-    padding: 5px 14px;
+    padding: 6px 14px;
     border: 0;
     border-radius: 9px;
     background: none;
     color: var(--ink);
-    font: inherit;
+    font: 650 26px/32px var(--font-body);
+    letter-spacing: -0.03em;
     text-align: left;
     cursor: pointer;
     --focus-gap: -3px;
@@ -130,36 +124,37 @@
     --focus-color: var(--field);
   }
 
-  .name {
-    flex: none;
-    width: 148px;
-    font-weight: 650;
-    font-size: 24px;
-    letter-spacing: -0.03em;
-    line-height: 32px;
-  }
-
-  .when {
-    font-size: 16px;
-    line-height: 1.3;
-  }
-
+  /* Resized in steps, not fluidly, because a mascot's pixels only come out even at certain sizes. */
   .crew {
-    position: relative;
-    height: 480px;
+    display: flex;
+    align-items: end;
+    align-self: center;
+    justify-content: center;
+    max-width: 880px;
+    /* The mascots' frames start with empty room, which can overlap the gap above. Any more and a bubble would reach the text. */
+    margin-top: -72px;
+    zoom: var(--zoom);
+    --zoom: 1;
   }
 
   .member {
-    position: absolute;
+    position: relative;
   }
 
-  .codex { bottom: 176px; left: 0; }
-  .devin { right: 0; bottom: 200px; }
-  .claude { bottom: 0; left: 176px; }
+  /* A loose triangle, with Claude in front of the other two. */
+  .codex { margin-bottom: 168px; }
+  .claude { margin-inline: -24px; }
+  .devin { margin-bottom: 192px; }
+
+  /* Claude's sobbing sheet is drawn 7 pixels higher in its frame than the rest, clear of its own shadow. */
+  .floats :global(.sprite) {
+    position: relative;
+    top: 28px;
+  }
 
   .shadow {
     position: absolute;
-    bottom: -12px;
+    top: 244px;
     left: 32px;
     width: 192px;
     height: 24px;
@@ -167,40 +162,44 @@
     clip-path: polygon(16px 0, calc(100% - 16px) 0, calc(100% - 16px) 4px, 100% 4px, 100% 16px, calc(100% - 16px) 16px, calc(100% - 16px) 24px, 16px 24px, 16px 16px, 0 16px, 0 4px, 16px 4px);
   }
 
+  /* The names stay the same size however big the mascots are. */
   .tag {
-    position: absolute;
-    top: calc(100% + 16px);
-    left: 0;
-    width: 100%;
+    display: block;
+    margin-top: 16px;
     font-weight: 500;
-    font-size: 16px;
-    line-height: 20px;
+    font-size: calc(17px / var(--zoom));
+    line-height: calc(22px / var(--zoom));
     text-align: center;
   }
 
-  @media (width < 1200px) {
-    section {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 76px;
-    }
+  @media (width < 1024px) {
+    .crew { --zoom: 0.75; }
+  }
 
-    .crew {
-      order: -1;
-      width: 608px;
-      margin-inline: auto;
-    }
+  @media (width < 820px) {
+    .stage { gap: 24px; }
+    button { font-size: 22px; }
+    .crew { --zoom: 0.625; }
   }
 
   @media (width < 700px) {
-    section { gap: 56px; padding-top: 80px; }
-    p { margin: 16px 0 20px; font-size: 17px; }
-    .name { width: 112px; font-size: 19px; line-height: 26px; }
-    .when { font-size: 14px; }
-    .crew { zoom: 0.55; }
-    .tag { font-size: 26px; line-height: 32px; }
+    section { padding-top: 80px; }
+    p { margin-top: 16px; font-size: 17px; }
+    .stage { gap: 12px; margin-top: 28px; }
+    .crew { --zoom: 0.5; }
   }
 
-  @media (width < 360px) {
-    .crew { zoom: 0.46; }
+  /* Too narrow for the triangle, so they stand in a zigzag as tall as the list. */
+  @media (width < 560px) {
+    .crew { flex-direction: column; align-items: stretch; margin-top: 0; }
+    .member { margin: -40px 0 0 auto; }
+    .claude { margin: -40px auto 0 0; }
+    .devin { margin-top: -28px; }
+    .tag { font-size: calc(14px / var(--zoom)); line-height: calc(18px / var(--zoom)); }
+  }
+
+  /* Nearly below one another here, so Claude's speech bubble has to clear the name above it. */
+  @media (width < 390px) {
+    .claude { margin-top: 0; }
   }
 </style>
