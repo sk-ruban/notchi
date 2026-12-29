@@ -1,6 +1,7 @@
 <script lang="ts">
   import { useDemo } from '../demo.svelte';
   import { keepFocus } from '../focus';
+  import Glow from '../Glow.svelte';
   import Icon from '../Icon.svelte';
   import { currentMood } from '../mood';
   import type { Task } from '../sprites';
@@ -53,7 +54,7 @@
   onclickcapture={(event) => keepFocus(event)}
   onkeydowncapture={(event) => keepFocus(event)}
 >
-  {#if demo.launch.glows && !panel.isOpen}<span class="glow" out:leave={{ duration: panel.isOpen ? 80 : 1500 }}></span>{/if}
+  {#if demo.launch.glows && !panel.isOpen}<span class="glow" out:leave={{ duration: panel.isOpen ? 80 : 1500 }}><Glow /></span>{/if}
 
   <div class="shape">
     {#if panel.isOpen}
@@ -276,21 +277,11 @@
     translate: -50%;
   }
 
+  /* Reaches past the top of the screen, so only its bottom corners show. */
   .glow {
+    --round: var(--radius);
     position: absolute;
-    inset: -14px -4px 2px;
-    border-radius: 0 0 20px 20px;
-    background: conic-gradient(from var(--turn), #ff8a5c, #ffd166, #7ee0b5, #6fb6ff, #b18cff, #ff7ac0, #ff8a5c);
-    filter: blur(9px);
-    animation: turn 6s linear infinite, bloom 1s ease-out;
-  }
-
-  @keyframes turn {
-    to { --turn: 360deg; }
-  }
-
-  @keyframes bloom {
-    from { opacity: 0; }
+    inset: -40px 0 0;
   }
 
   .closed {
@@ -504,12 +495,6 @@
   /* Leaves room for the panel's buttons on both sides. */
   @container screen (width < 440px) {
     .notch { --cutout: 156px; }
-  }
-
-  @property --turn {
-    syntax: '<angle>';
-    inherits: false;
-    initial-value: 0deg;
   }
 
   @media (prefers-reduced-motion: reduce) {

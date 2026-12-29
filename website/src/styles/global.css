@@ -157,6 +157,18 @@ a {
   margin-inline: auto;
 }
 
+.squircle {
+  border-radius: var(--round);
+}
+
+/* A squircle's curve starts further out, so it needs a larger radius to look as round. */
+@supports (corner-shape: squircle) {
+  .squircle {
+    border-radius: calc(1.5 * var(--round));
+    corner-shape: squircle;
+  }
+}
+
 /* Legal pages */
 .legal {
   width: min(100% - 2 * var(--gutter), 42rem);

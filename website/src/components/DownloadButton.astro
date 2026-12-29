@@ -1,5 +1,6 @@
 ---
 import AppleLogo from '../demo/AppleLogo.svelte';
+import Glow from '../demo/Glow.svelte';
 import Sprite from '../demo/Sprite.svelte';
 
 interface Props {
@@ -9,9 +10,10 @@ interface Props {
 const { href } = Astro.props;
 ---
 
-<a class="download" {href}>
+<a class="download squircle" {href}>
+  <Glow />
   <span class="peek" aria-hidden="true"><span><Sprite provider="claude" mood="happy" size={64} place="notch" /></span></span>
-  <span class="face">
+  <span class="face squircle">
     <AppleLogo />
     Download for Mac
   </span>
@@ -19,8 +21,11 @@ const { href } = Astro.props;
 
 <style>
   .download {
+    --round: 17px;
+    --focus-gap: 4px;
     position: relative;
     display: inline-block;
+    isolation: isolate;
     color: #fff;
     font-weight: 600;
     font-size: 17px;
@@ -35,28 +40,17 @@ const { href } = Astro.props;
     align-items: center;
     gap: 10px;
     padding: 15px 24px;
-    border-radius: 17px;
     background: var(--hardware);
-    box-shadow: 0 6px 16px rgb(0 0 0 / 0.16);
     transition: background 0.15s;
-  }
-
-  /* A squircle's curve starts further out, so it needs a larger radius to look as round. */
-  @supports (corner-shape: squircle) {
-    .face,
-    .download:focus-visible {
-      border-radius: 26px;
-      corner-shape: squircle;
-    }
   }
 
   .download:hover .face {
     background: #1b1d21;
   }
 
-  .download:focus-visible {
-    --focus-gap: 4px;
-    border-radius: 17px;
+  /* A plain gap between the button and its focus ring, which would blend into the glow otherwise. */
+  .download:focus-visible .face {
+    box-shadow: 0 0 0 var(--focus-gap) var(--field);
   }
 
   /* The mascot climbs up from behind the button; the mask is what hides it until then. */
