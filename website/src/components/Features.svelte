@@ -8,7 +8,7 @@
   import { tokensLabel } from '../demo/session';
   import Sprite from '../demo/Sprite.svelte';
   import { prefersReducedMotion } from '../lib/motion';
-  import HangingNotch from './HangingNotch.svelte';
+  import Squircle from './Squircle.svelte';
 
   const PERMISSION = {
     header: 'Permission Request',
@@ -23,7 +23,7 @@
 
   function answer(choice: { option: number } | { typed: string }) {
     if (!('option' in choice)) return;
-    // The pressed button is about to go, so focus waits on the notch around it.
+    // The pressed button is about to go, so focus waits on the group around it.
     if (permission.contains(document.activeElement)) permission.focus({ preventScroll: true });
     answered = choice.option;
     setTimeout(() => { answered = null; }, ASKS_AGAIN_AFTER_MS);
@@ -44,59 +44,61 @@
     }, FILLS_EVERY_MS);
   }
 
+  const CHART_HEIGHT = 176;
+
   const series = seriesFor('all');
   let day = $state<number | null>(null);
   const totals = $derived(totalsFor('all', day));
 </script>
 
-<section>
-  <h2 class="column">It hangs around for the boring parts too.</h2>
-  <div class="edge">
-    <div class="column notches">
-      <article>
-        <HangingNotch>
-          <div class="permission" bind:this={permission} role="group" aria-label={PERMISSION.header} aria-live="polite" tabindex="-1" style={accentStyle('claude')}>
-            <div class="island">
-              <Sprite provider="claude" task={answered === null ? 'waiting' : 'idle'} mood={answered === null ? 'neutral' : 'happy'} size={64} />
-            </div>
-            {#if answered === null}
-              <QuestionCard question={PERMISSION} isReadOnly={false} onanswer={answer} usesNumberKeys={false} />
-            {:else}
-              <p class="thanks">{THANKS[answered]}</p>
-            {/if}
+<section class="column">
+  <h2>It hangs around for the boring parts too.</h2>
+  <div class="features">
+    <article>
+      <Squircle>
+        <div class="permission" bind:this={permission} role="group" aria-label={PERMISSION.header} aria-live="polite" tabindex="-1" style={accentStyle('claude')}>
+          <div class="island">
+            <Sprite provider="claude" task={answered === null ? 'waiting' : 'idle'} mood={answered === null ? 'neutral' : 'happy'} size={64} />
           </div>
-        </HangingNotch>
-        <h3>Answer from the notch</h3>
-        <p>Claude’s questions and permission requests show up here. Click one, and it carries on without you leaving what you were doing.</p>
-      </article>
+          {#if answered === null}
+            <QuestionCard question={PERMISSION} isReadOnly={false} onanswer={answer} usesNumberKeys={false} />
+          {:else}
+            <p class="thanks">{THANKS[answered]}</p>
+          {/if}
+        </div>
+      </Squircle>
+      <h3>Answer from the notch</h3>
+      <p>Claude’s questions and permission requests show up here. Click one, and it carries on without you leaving what you were doing.</p>
+    </article>
 
-      <article>
-        <HangingNotch onarrive={fillLimit}>
-          <div class="limit">
+    <article>
+      <Squircle onarrive={fillLimit}>
+        <div class="limit">
+          <div class="gauge">
             <UsageRing percent={used} />
-            <Sprite provider="claude" task={used >= USED_AT_WARNING ? 'waiting' : 'working'} mood={used >= USED_AT_WARNING ? 'sad' : 'neutral'} size={32} place="notch" />
-            <p><strong>{100 - used}% of your session left</strong>Resets in 48m</p>
+            <Sprite provider="claude" task={used >= USED_AT_WARNING ? 'waiting' : 'working'} mood={used >= USED_AT_WARNING ? 'sad' : 'neutral'} size={64} place="notch" />
           </div>
-        </HangingNotch>
-        <h3>See the limit coming</h3>
-        <p>A ring beside the notch fills as you use up your plan. With 20% to go it speaks up, and tells you when the limit resets.</p>
-      </article>
+          <p><strong>{100 - used}% of your session left</strong>Resets in 48m</p>
+        </div>
+      </Squircle>
+      <h3>See the limit coming</h3>
+      <p>A ring beside the notch fills as you use up your plan. With 20% to go it speaks up, and tells you when the limit resets.</p>
+    </article>
 
-      <article>
-        <HangingNotch>
-          <div class="costs">
-            <dl>
-              <div><dt>{day === null ? 'Today' : 'That day'}</dt><dd>{dollars(totals.dayDollars)}</dd></div>
-              <div><dt>30d</dt><dd>{dollars(totals.windowDollars)}</dd></div>
-              <div><dt>30d toks</dt><dd>{tokensLabel(totals.windowTokens)}</dd></div>
-            </dl>
-            <CostChart {series} height={120} bind:selectedDay={day} />
-          </div>
-        </HangingNotch>
-        <h3>Know what it costs</h3>
-        <p>Daily spend and tokens for all three agents over the last 30 days, worked out from the logs already on your Mac.</p>
-      </article>
-    </div>
+    <article>
+      <Squircle>
+        <div class="costs">
+          <dl>
+            <div><dt>{day === null ? 'Today' : 'That day'}</dt><dd>{dollars(totals.dayDollars)}</dd></div>
+            <div><dt>30d</dt><dd>{dollars(totals.windowDollars)}</dd></div>
+            <div><dt>30d toks</dt><dd>{tokensLabel(totals.windowTokens)}</dd></div>
+          </dl>
+          <CostChart {series} height={CHART_HEIGHT} bind:selectedDay={day} />
+        </div>
+      </Squircle>
+      <h3>Know what it costs</h3>
+      <p>Daily spend and tokens for all three agents over the last 30 days, worked out from the logs already on your Mac.</p>
+    </article>
   </div>
 </section>
 
@@ -117,19 +119,13 @@
     color: var(--ink-soft);
   }
 
-  /* The top edge of a very wide screen, with three notches hanging off it. */
-  .edge {
-    margin-top: 48px;
-    background: linear-gradient(#000 0 28px, transparent 28px);
-  }
-
-  .notches {
+  /* The shapes are all as tall as the tallest, and the words below them line up. */
+  .features {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-template-rows: auto auto auto;
     column-gap: 28px;
-    /* A pixel under the edge, so no seam shows between the two blacks. */
-    padding-top: 27px;
+    margin-top: 48px;
   }
 
   article {
@@ -139,9 +135,9 @@
   }
 
   .permission {
-    padding: 0 12px 14px;
+    padding: 8px 16px 16px;
     border-radius: 24px;
-    /* The ring goes inside, because the notch's shape cuts off anything outside it. */
+    /* The ring goes inside, because the shape around it cuts off anything outside. */
     --focus-gap: -8px;
   }
 
@@ -163,27 +159,46 @@
   }
 
   .limit {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 18px 20px 20px;
+    display: grid;
+    justify-items: center;
+    gap: 14px;
+    padding: 20px;
+  }
+
+  .gauge {
+    display: grid;
+    place-items: center;
+  }
+
+  .gauge > :global(*) {
+    grid-area: 1 / 1;
+  }
+
+  .gauge :global(.ring) {
+    width: 160px;
+    height: 160px;
+  }
+
+  /* Finer than beside the notch, where it has to be read at a tenth of the size. */
+  .gauge :global(.ring g) {
+    stroke-width: 2;
   }
 
   .limit p {
     color: var(--app-text-secondary);
-    font: 400 12px/16px var(--font-system);
-    white-space: nowrap;
+    font: 400 13px/18px var(--font-system);
+    text-align: center;
   }
 
   .limit strong {
     display: block;
     color: var(--app-text);
-    font: 600 14px/18px var(--font-system);
+    font: 600 17px/22px var(--font-system);
     font-variant-numeric: tabular-nums;
   }
 
   .costs {
-    padding: 14px 16px 18px;
+    padding: 20px 22px 22px;
   }
 
   dl {
@@ -210,7 +225,7 @@
   }
 
   @media (width < 1000px) {
-    .notches {
+    .features {
       grid-template-columns: minmax(0, 440px);
       grid-template-rows: none;
       justify-content: center;
@@ -221,16 +236,10 @@
       display: block;
       grid-row: auto;
     }
-
-    /* Each one brings its own piece of screen edge once they stack. */
-    article + article {
-      padding-top: 12px;
-      background: linear-gradient(#000 0 12px, transparent 12px);
-    }
   }
 
   @media (width < 700px) {
     section { padding-top: 112px; }
-    .edge { margin-top: 36px; }
+    .features { margin-top: 36px; }
   }
 </style>
