@@ -29,16 +29,40 @@ nonisolated struct DevinCloudSpendLedger: Codable, Equatable, Sendable {
     /// When Devin's sessions were last listed, to the hour. A list reaches back from here, so spend
     /// from while notchi wasn't running isn't missed; nil until the first list.
     var lastListedAt: Date?
+    /// For each day, how many sessions spent on it, by the day each had last spent before ("" if never).
+    /// That counts the distinct sessions in any range of days, even after the sessions are forgotten.
+    /// Nil in ledgers saved before it was kept.
+    var sessionsByPreviousSpendDay: [String: [String: Int]]?
 
-    /// Sessions that spent on or after the given day, each counted once however many days it spent on.
-    func sessionCount(since day: String) -> Int {
-        sessions.values.filter { $0.lastSpendDay.map { $0 >= day } ?? false }.count
+    /// Sessions that spent between two days, each counted once however many of the days it spent on.
+    func sessionCount(from firstDay: String, through lastDay: String) -> Int {
+        let isInRange = { (day: String) in day >= firstDay && day <= lastDay }
+        let distinct = sessionSpendDays
+            .filter { isInRange($0.key) }
+            // One that spent on an earlier day in the range is counted there.
+            .flatMap { $0.value.filter { $0.key < firstDay }.values }
+            .reduce(0, +)
+        // Ledgers from before the counts were kept miss a session that spent again after the range.
+        let onBusiestDay = buckets
+            .filter { isInRange($0.key) }
+            .map { $0.value.values.reduce(0) { $0 + $1.requestCount } }
+            .max() ?? 0
+        return max(distinct, onBusiestDay)
+    }
+
+    /// Ledgers from before the counts were kept only know the last day each session spent.
+    private var sessionSpendDays: [String: [String: Int]] {
+        sessionsByPreviousSpendDay ?? sessions.values.compactMap(\.lastSpendDay).reduce(into: [:]) {
+            $0[$1, default: [:]]["", default: 0] += 1
+        }
     }
 
     /// A session seen for the first time puts its whole total on the day it was created, the closest
     /// guess Devin's API allows; after that only what it adds is recorded, on the day it's noticed.
     mutating func record(_ listed: [DevinCloudSession], now: Date, calendar: Calendar, windowDays: Int) {
         let today = DailyCostReport.dayKey(now, calendar: calendar)
+        let windowStartDay = DailyCostReport.windowStartDay(days: windowDays, today: now, calendar: calendar)
+        var sessionSpendDays = sessionSpendDays
         for session in listed {
             guard let dollars = session.onDemandUsage else { continue }
             let spendNanos = Int((dollars * Self.nanosPerDollar).rounded())
@@ -53,8 +77,13 @@ nonisolated struct DevinCloudSpendLedger: Codable, Equatable, Sendable {
             let day = isFirstSight ? createdDay ?? today : today
 
             let addedNanos = spendNanos - seen.spendNanos
-            if addedNanos > 0 {
-                add(addedNanos, on: day, mode: mode, countingSession: seen.lastSpendDay != day)
+            // A session created before the window may be a forgotten one, whose spend is already counted.
+            if addedNanos > 0, day >= windowStartDay {
+                let isFirstSpendOfTheDay = seen.lastSpendDay != day
+                add(addedNanos, on: day, mode: mode, countingSession: isFirstSpendOfTheDay)
+                if isFirstSpendOfTheDay {
+                    sessionSpendDays[day, default: [:]][seen.lastSpendDay ?? "", default: 0] += 1
+                }
                 seen.lastSpendDay = day
             }
             seen.spendNanos = spendNanos
@@ -62,9 +91,7 @@ nonisolated struct DevinCloudSpendLedger: Codable, Equatable, Sendable {
             sessions[session.id] = seen
         }
 
-        let windowStart = calendar.date(byAdding: .day, value: -(windowDays - 1), to: calendar.startOfDay(for: now)) ?? now
-        let windowStartDay = DailyCostReport.dayKey(windowStart, calendar: calendar)
-        buckets = buckets.filter { $0.key >= windowStartDay }
+        sessionsByPreviousSpendDay = sessionSpendDays
         sessions = sessions.filter { $0.value.lastSeenDay >= windowStartDay }
         if lastListedAt.map({ now.timeIntervalSince($0) >= Self.listTimeGranularity }) ?? true {
             lastListedAt = now
@@ -83,7 +110,8 @@ nonisolated struct DevinCloudSpendLedger: Codable, Equatable, Sendable {
 
 /// Keeps the ledger on disk, and hands its buckets to the Devin cost store's background scan.
 nonisolated final class DevinCloudSpendStore: Sendable {
-    static let shared = DevinCloudSpendStore(url: CostHistoryStore.cacheURL("devin-cloud.json"))
+    static let shared = DevinCloudSpendStore(
+        url: CostHistoryStore.historyURL("devin-cloud.json"), movedFrom: CostHistoryStore.cacheURL("devin-cloud.json"))
 
     // A working session's total moves on every poll. Devin's totals are cumulative, so whatever a
     // quit leaves unsaved is added again by the next poll.
@@ -96,11 +124,14 @@ nonisolated final class DevinCloudSpendStore: Sendable {
     }
 
     private let url: URL
+    /// Where earlier versions kept the ledger.
+    private let oldURL: URL?
     /// nil until first read from disk.
     private let state = OSAllocatedUnfairLock<State?>(initialState: nil)
 
-    init(url: URL) {
+    init(url: URL, movedFrom oldURL: URL? = nil) {
         self.url = url
+        self.oldURL = oldURL
     }
 
     var buckets: DayModelBuckets {
@@ -111,8 +142,8 @@ nonisolated final class DevinCloudSpendStore: Sendable {
         withState { $0.ledger.lastListedAt }
     }
 
-    func sessionCount(since day: String) -> Int {
-        withState { $0.ledger.sessionCount(since: day) }
+    func sessionCount(from firstDay: String, through lastDay: String) -> Int {
+        withState { $0.ledger.sessionCount(from: firstDay, through: lastDay) }
     }
 
     /// Starts an empty ledger when the token belongs to someone else, so two accounts' spend never mix.
@@ -160,6 +191,7 @@ nonisolated final class DevinCloudSpendStore: Sendable {
     private func withState<Result>(_ body: (inout State) -> Result) -> Result {
         state.withLock { stored in
             var current = stored ?? {
+                moveFromOldURL()
                 let loaded = Self.load(from: url)
                 return State(ledger: loaded, saved: loaded, savedAt: nil)
             }()
@@ -168,13 +200,14 @@ nonisolated final class DevinCloudSpendStore: Sendable {
         }
     }
 
+    private func moveFromOldURL() {
+        guard let oldURL, !FileManager.default.fileExists(atPath: url.path) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: oldURL, to: url)
+    }
+
     private static func load(from url: URL) -> DevinCloudSpendLedger {
-        guard let data = try? Data(contentsOf: url),
-              let ledger = try? JSONDecoder().decode(DevinCloudSpendLedger.self, from: data),
-              ledger.version == DevinCloudSpendLedger.currentVersion else {
-            return DevinCloudSpendLedger()
-        }
-        return ledger
+        CostHistoryFile.load(from: url) { $0.version == DevinCloudSpendLedger.currentVersion } ?? DevinCloudSpendLedger()
     }
 
     /// True when the ledger reached the file.

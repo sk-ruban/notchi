@@ -4,13 +4,15 @@ import XCTest
 
 @MainActor
 final class UsageDetailViewTests: XCTestCase {
+    private nonisolated static let today = DailyCostReport.dayKey(Date(), calendar: .autoupdatingCurrent)
+
     func testCostHistoryKeepsCodexSelectableWithoutQuotaData() async {
         let claude = ClaudeUsageService()
         claude.currentUsage = QuotaPeriod(utilization: 3, resetDate: nil)
         let codex = CodexUsageService()
         let claudeCosts = CostHistoryStore { _ in [:] }
         let codexCosts = CostHistoryStore(provider: .codex) { _ in
-            ["2026-09-19": ["gpt-5": ModelTokenTotals(input: 100, requestCount: 1)]]
+            [Self.today: ["gpt-5": ModelTokenTotals(input: 100, requestCount: 1)]]
         }
         await codexCosts.refresh()
         let view = UsageDetailView(
@@ -26,6 +28,23 @@ final class UsageDetailViewTests: XCTestCase {
         XCTAssertEqual(UsageDetailView.resolvedProvider(
             selected: .codex, claudeHasData: view.claudeHasData, codexHasData: view.codexHasData
         ), .codex)
+    }
+
+    func testProviderLastUsedBeforeTheChosenWindowHasNoTab() async {
+        let claude = ClaudeUsageService()
+        claude.currentUsage = QuotaPeriod(utilization: 3, resetDate: nil)
+        let codexCosts = CostHistoryStore(provider: .codex) { _ in
+            ["2026-01-05": ["gpt-5": ModelTokenTotals(input: 100, requestCount: 1)]]
+        }
+        await codexCosts.refresh()
+        let view = UsageDetailView(
+            claudeUsage: claude, codexUsage: CodexUsageService(), devinUsage: DevinUsageService(readUsage: { _ in nil }),
+            costStore: CostHistoryStore { _ in [:] },
+            codexCostStore: codexCosts, devinCostStore: CostHistoryStore(provider: .devin) { _ in [:] },
+            defaultProvider: .claude
+        )
+
+        XCTAssertEqual(view.tabs, [.provider(.claude)])
     }
 
     func testUnlimitedCreditsKeepCodexSelectableBeforeCostHistoryLoads() async {
@@ -102,10 +121,10 @@ final class UsageDetailViewTests: XCTestCase {
 
     func testAllTabCombinesDevinCostsWithClaude() async {
         let claudeCosts = CostHistoryStore { _ in
-            ["2026-09-27": ["claude-fable-5": ModelTokenTotals(input: 100, requestCount: 1)]]
+            [Self.today: ["claude-fable-5": ModelTokenTotals(input: 100, requestCount: 1)]]
         }
         let devinCosts = CostHistoryStore(provider: .devin) { _ in
-            ["2026-09-27": ["swe-1-7": ModelTokenTotals(input: 100, requestCount: 1)]]
+            [Self.today: ["swe-1-7": ModelTokenTotals(input: 100, requestCount: 1)]]
         }
         await claudeCosts.refresh()
         await devinCosts.refresh()
@@ -202,9 +221,8 @@ final class UsageDetailViewTests: XCTestCase {
 
     /// A cost history that spent `nanos` today.
     private func costStore(spendingTodayNanos nanos: Int) async -> CostHistoryStore {
-        let today = DailyCostReport.dayKey(Date(), calendar: .autoupdatingCurrent)
         let store = CostHistoryStore { _ in
-            [today: ["claude-opus-4": ModelTokenTotals(input: 10, costNanos: nanos, requestCount: 1, pricedCount: 1)]]
+            [Self.today: ["claude-opus-4": ModelTokenTotals(input: 10, costNanos: nanos, requestCount: 1, pricedCount: 1)]]
         }
         await store.refresh()
         return store

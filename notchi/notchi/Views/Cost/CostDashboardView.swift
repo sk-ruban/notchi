@@ -70,9 +70,12 @@ struct CostDashboardView: View {
     /// When set, each bar segment is one of these series (a provider, a Claude account, …) instead of a model.
     var series: [CostSeries] = []
     var chartHeight: CGFloat = Self.defaultChartHeight
+    @Binding var window: CostWindow
 
     @Environment(\.panelScale) private var panelScale
     @State private var selected: DailyCostReport.DayEntry?
+    @State private var isHoveringWindowSwitch = false
+    @State private var valueSizeCache = ValueSizeCache()
 
     private var scaledChartHeight: CGFloat { chartHeight * panelScale }
     private var scaledStatRowHeight: CGFloat { Self.statRowHeight * panelScale }
@@ -107,33 +110,35 @@ struct CostDashboardView: View {
     }
 
     private static let statColumnWeights: [CGFloat] = [0.20, 0.19, 0.23, 0.19, 0.19]
+    private static let windowCostColumn = 2
     private static let statSpacing: CGFloat = 12
     private static let statValueBaseSize: CGFloat = 15
 
     static func statItems(
         _ r: DailyCostReport,
-        selected: DailyCostReport.DayEntry?
+        selected: DailyCostReport.DayEntry?,
+        window: CostWindow = .month
     ) -> [(title: String, value: String)] {
         let countsSessions = r.countsSessions
         let dayCount: (title: String, value: String) = countsSessions
             ? (
                 selected == nil ? String(localized: "Today's sessions") : String(localized: "Sessions"),
-                CostStatFormatter.tokens(selected?.requestCount ?? r.todayRequestCount)
+                CostStatFormatter.tokens(selected?.sessions ?? r.todayRequestCount)
             )
             : (
-                selected.map { dayTokensTitle(dayLabel: dayFormatter.string(from: $0.date)) } ?? String(localized: "Today's toks"),
+                selected.map(tokensTitle) ?? String(localized: "Today's toks"),
                 CostStatFormatter.tokens(selected?.totalTokens ?? r.todayTokens)
             )
         let windowCount: (title: String, value: String) = countsSessions
-            ? (String(localized: "30d sessions"), CostStatFormatter.tokens(r.windowSessions))
-            : (String(localized: "30d toks"), CostStatFormatter.tokens(r.windowTokens))
+            ? (window.sessionsTitle, CostStatFormatter.tokens(r.windowSessions))
+            : (window.tokensTitle, CostStatFormatter.tokens(r.windowTokens))
         return [
             (
-                selected.map { dayFormatter.string(from: $0.date) } ?? String(localized: "Today"),
+                selected.map(dateLabel) ?? String(localized: "Today"),
                 CostStatFormatter.usd(selected?.costUSD ?? r.todayCostUSD)
             ),
             dayCount,
-            (String(localized: "30d"), CostStatFormatter.usd(r.windowCostUSD)),
+            (window.costTitle, CostStatFormatter.usd(r.windowCostUSD)),
             windowCount,
             (
                 String(localized: "Top model"),
@@ -155,19 +160,24 @@ struct CostDashboardView: View {
     }
 
     @ViewBuilder private func statsRow(_ r: DailyCostReport) -> some View {
-        let items = Self.statItems(r, selected: currentEntry(r))
-        let peerValues = sizingPeerReports.flatMap { Self.sizingValueSets($0) }
+        let items = Self.statItems(r, selected: currentEntry(r), window: window)
         GeometryReader { geo in
             let available = geo.size.width - Self.statSpacing * CGFloat(items.count - 1)
             let widths = Self.statColumnWeights.map { $0 * available }
-            let valueSize = Self.fittedValueFontSize(
-                valueSets: Self.sizingValueSets(r) + peerValues,
-                widths: widths
-            )
-            HStack(alignment: .top, spacing: Self.statSpacing) {
+            let valueSize = valueSizeCache.size(for: [r] + sizingPeerReports, widths: widths) { reports in
+                Self.fittedValueFontSize(valueSets: reports.flatMap(Self.sizingValueSets), widths: widths)
+            }
+            // By the bottom, so values stay level when a long title shrinks.
+            HStack(alignment: .bottom, spacing: Self.statSpacing) {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    stat(item.title, item.value, valueSize: valueSize)
-                        .frame(width: widths[index], alignment: .leading)
+                    Group {
+                        if index == Self.windowCostColumn {
+                            windowSwitch(item.title, item.value, valueSize: valueSize)
+                        } else {
+                            stat(item.title, item.value, valueSize: valueSize)
+                        }
+                    }
+                    .frame(width: widths[index], alignment: .leading)
                 }
             }
         }
@@ -175,6 +185,20 @@ struct CostDashboardView: View {
     }
 
     private static let statRowHeight: CGFloat = 34
+    // A hovered week that spans two months is a little wider than its column.
+    private static let smallestTitleScale: CGFloat = 0.8
+
+    /// The last fitted size. Every hover move redraws the row, and measuring a long window's values each time stutters.
+    private final class ValueSizeCache {
+        private var measured: (reports: [DailyCostReport], widths: [CGFloat], size: CGFloat)?
+
+        func size(for reports: [DailyCostReport], widths: [CGFloat], measure: ([DailyCostReport]) -> CGFloat) -> CGFloat {
+            if let measured, measured.reports == reports, measured.widths == widths { return measured.size }
+            let size = measure(reports)
+            measured = (reports, widths, size)
+            return size
+        }
+    }
 
     private static let statLayoutSafetyMargin: CGFloat = 2
 
@@ -196,10 +220,36 @@ struct CostDashboardView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).panelFont(size: 10).foregroundStyle(TerminalColors.secondaryText)
                 .lineLimit(1)
+                .minimumScaleFactor(Self.smallestTitleScale)
             Text(value).panelFont(size: valueSize, weight: .semibold)
                 .foregroundStyle(TerminalColors.primaryText)
                 .lineLimit(1)
         }
+    }
+
+    private static let windowSwitchIconSize: CGFloat = 7
+
+    /// The window's cost doubles as its switch, as the row and the header above have no space for a picker.
+    private func windowSwitch(_ title: String, _ value: String, valueSize: CGFloat) -> some View {
+        Button { window = window.next } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 3) {
+                    Text(title).panelFont(size: 10)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .panelIcon(size: Self.windowSwitchIconSize, weight: .semibold)
+                        .accessibilityHidden(true)
+                }
+                .foregroundStyle(isHoveringWindowSwitch ? TerminalColors.primaryText : TerminalColors.secondaryText)
+                .lineLimit(1)
+                Text(value).panelFont(size: valueSize, weight: .semibold)
+                    .foregroundStyle(TerminalColors.primaryText)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHoveringWindowSwitch = $0 }
+        .help(String(localized: "Change time range"))
     }
 
     private func shade(rank: Int, provider: CostProvider) -> Color {
@@ -235,6 +285,25 @@ struct CostDashboardView: View {
         return f
     }()
 
+    private static let weekFormatter: DateIntervalFormatter = {
+        let f = DateIntervalFormatter()
+        f.dateTemplate = "MMMd"
+        return f
+    }()
+
+    private static func dateLabel(_ entry: DailyCostReport.DayEntry) -> String {
+        entry.date == entry.lastDate
+            ? dayFormatter.string(from: entry.date)
+            : weekFormatter.string(from: entry.date, to: entry.lastDate)
+    }
+
+    private static func tokensTitle(_ entry: DailyCostReport.DayEntry) -> String {
+        // The column beside it already shows the week's dates, which wouldn't fit here.
+        entry.date == entry.lastDate
+            ? dayTokensTitle(dayLabel: dayFormatter.string(from: entry.date))
+            : String(localized: "Week's toks")
+    }
+
     private static let unselectedDayOpacity = 0.55
 
     private func select(_ entry: DailyCostReport.DayEntry?) {
@@ -244,7 +313,7 @@ struct CostDashboardView: View {
         selected = entry
     }
 
-    /// The entry whose bar covers the date.
+    /// The entry whose bar covers the date. The first bar can start before its entry, partway through a week.
     static func entry(at date: Date, in entries: [DailyCostReport.DayEntry]) -> DailyCostReport.DayEntry? {
         entries.last { $0.date <= date } ?? entries.first
     }
@@ -260,12 +329,13 @@ struct CostDashboardView: View {
     private static let segmentGapPixels = 1.0
     private static let hoverGracePixels: CGFloat = 12
     private static let halfDay: TimeInterval = 43_200
-    private static func xDomain(_ r: DailyCostReport) -> ClosedRange<Date> {
+    private static func xDomain(_ r: DailyCostReport, barUnit: Calendar.Component) -> ClosedRange<Date> {
         let calendar = Calendar.current
         let start = r.entries.first?.date ?? calendar.startOfDay(for: Date())
         let lastDay = r.entries.last?.date ?? start
-        let end = calendar.date(byAdding: .day, value: 1, to: lastDay) ?? lastDay
-        return start ... end
+        let firstBar = calendar.dateInterval(of: barUnit, for: start)
+        let lastBar = calendar.dateInterval(of: barUnit, for: lastDay)
+        return (firstBar?.start ?? start) ... (lastBar?.end ?? lastDay)
     }
 
     private static func stackedSegments(
@@ -338,14 +408,14 @@ struct CostDashboardView: View {
         Chart(r.entries) { e in
             ForEach(Self.stackedSegments(e, gap: gap)) { s in
                 BarMark(
-                    x: .value("Day", e.date, unit: .day),
+                    x: .value("Day", e.date, unit: window.barUnit),
                     yStart: .value("Cost", s.yStart),
                     yEnd: .value("Cost", s.yEnd))
                     .foregroundStyle(segmentColor(s.segment, reportProvider: r.provider))
                     .opacity(selected == nil || selected?.id == e.id ? 1 : Self.unselectedDayOpacity)
             }
         }
-        .chartXScale(domain: Self.xDomain(r))
+        .chartXScale(domain: Self.xDomain(r, barUnit: window.barUnit))
         .chartXAxis(.hidden)
         .chartYAxis(.hidden)
         .chartLegend(.hidden)

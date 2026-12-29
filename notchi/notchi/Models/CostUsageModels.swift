@@ -50,15 +50,21 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
         var id: Int { rank }
     }
 
+    /// One bar of the chart: a day, or a week in a window long enough to need it.
     nonisolated struct DayEntry: Equatable, Sendable, Identifiable {
         let day: String
         let date: Date
+        /// The last day counted in the bar; the same as `date` for a single day.
+        let lastDate: Date
         let costUSD: Double
         let totalTokens: Int
         let requestCount: Int
         let pricedFraction: Double
         let topModel: String?
         let segments: [Segment]
+        /// Distinct sessions behind a bar of several days, where a source counts them.
+        var sessionCount: Int? = nil
+        var sessions: Int { sessionCount ?? requestCount }
         var id: String { day }
     }
 
@@ -66,6 +72,7 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
 
     let provider: CostProvider
     let entries: [DayEntry]
+    let today: ModelTokenTotals
     let topModel: String?
     let shadedModels: [String]
     /// Distinct sessions behind the window's spend, where a source counts them. Adding up the days'
@@ -74,10 +81,10 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
 
     var windowCostUSD: Double { entries.reduce(0) { $0 + $1.costUSD } }
     var windowTokens: Int { entries.reduce(0) { $0 + $1.totalTokens } }
-    var todayCostUSD: Double { entries.last?.costUSD ?? 0 }
-    var todayTokens: Int { entries.last?.totalTokens ?? 0 }
+    var todayCostUSD: Double { today.costUSD }
+    var todayTokens: Int { today.totalTokens }
     var windowRequestCount: Int { entries.reduce(0) { $0 + $1.requestCount } }
-    var todayRequestCount: Int { entries.last?.requestCount ?? 0 }
+    var todayRequestCount: Int { today.requestCount }
     /// Devin cloud spend comes per session with no token counts, and its requests are sessions.
     var countsSessions: Bool { windowTokens == 0 && windowRequestCount > 0 }
     var windowSessions: Int { windowSessionCount ?? windowRequestCount }
@@ -87,14 +94,33 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
+    /// The first day of a window of `days` days that ends today.
+    static func windowStart(days: Int, today: Date, calendar: Calendar) -> Date {
+        let startOfToday = calendar.startOfDay(for: today)
+        return calendar.date(byAdding: .day, value: -(days - 1), to: startOfToday) ?? startOfToday
+    }
+
+    static func windowStartDay(days: Int, today: Date, calendar: Calendar) -> String {
+        dayKey(windowStart(days: days, today: today, calendar: calendar), calendar: calendar)
+    }
+
     static func make(
         provider: CostProvider, buckets: DayModelBuckets,
         windowStart: Date, today: Date, calendar: Calendar,
-        shadedModelCount: Int = shadedModelCount) -> DailyCostReport
+        barUnit: Calendar.Component = .day,
+        shadedModelCount: Int = shadedModelCount,
+        sessionCount: ((_ firstDay: String, _ lastDay: String) -> Int)? = nil) -> DailyCostReport
     {
-        var days: [(key: String, date: Date, models: [String: ModelTokenTotals])] = []
+        var bars: [(key: String, date: Date, lastDate: Date, models: [String: ModelTokenTotals])] = []
         var cursor = calendar.startOfDay(for: windowStart)
         let last = calendar.startOfDay(for: today)
+        let lastKey = dayKey(last, calendar: calendar)
+        // After a trip west, the day it was before can still be tomorrow here. Its spend shows today until then.
+        var buckets = buckets
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: last),
+           let models = buckets.removeValue(forKey: dayKey(tomorrow, calendar: calendar)) {
+            buckets[lastKey, default: [:]].merge(models, uniquingKeysWith: +)
+        }
         var windowTotalsByModel: [String: ModelTokenTotals] = [:]
         while cursor <= last {
             let key = dayKey(cursor, calendar: calendar)
@@ -102,23 +128,31 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
             for (m, t) in models {
                 windowTotalsByModel[m, default: ModelTokenTotals()] += t
             }
-            days.append((key, cursor, models))
+            if let bar = bars.last, let unit = calendar.dateInterval(of: barUnit, for: cursor), bar.date >= unit.start {
+                bars[bars.count - 1].lastDate = cursor
+                bars[bars.count - 1].models.merge(models, uniquingKeysWith: +)
+            } else {
+                bars.append((key, cursor, cursor, models))
+            }
             cursor = calendar.date(byAdding: .day, value: 1, to: cursor)!
         }
         let shadedModels = Array(rankedModels(in: windowTotalsByModel).prefix(shadedModelCount))
-        let entries = days.map { day -> DayEntry in
-            var totals = ModelTokenTotals()
-            for t in day.models.values { totals += t }
+        let entries = bars.map { bar -> DayEntry in
+            let totals = bar.models.values.reduce(ModelTokenTotals(), +)
             let priced = totals.requestCount == 0 ? 1 : Double(totals.pricedCount) / Double(totals.requestCount)
             return DayEntry(
-                day: day.key, date: day.date, costUSD: totals.costUSD,
+                day: bar.key, date: bar.date, lastDate: bar.lastDate, costUSD: totals.costUSD,
                 totalTokens: totals.totalTokens, requestCount: totals.requestCount,
-                pricedFraction: priced, topModel: topModel(in: day.models),
-                segments: segments(for: day.models, shadedModels: shadedModels))
+                pricedFraction: priced, topModel: topModel(in: bar.models),
+                segments: segments(for: bar.models, shadedModels: shadedModels),
+                sessionCount: bar.date == bar.lastDate
+                    ? nil : sessionCount?(bar.key, dayKey(bar.lastDate, calendar: calendar)))
         }
+        let todayModels = buckets[lastKey] ?? [:]
         return DailyCostReport(
-            provider: provider, entries: entries,
-            topModel: shadedModels.first, shadedModels: shadedModels)
+            provider: provider, entries: entries, today: todayModels.values.reduce(ModelTokenTotals(), +),
+            topModel: shadedModels.first, shadedModels: shadedModels,
+            windowSessionCount: bars.first.flatMap { sessionCount?($0.key, lastKey) })
     }
 
     static func segments(
@@ -160,7 +194,8 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
     /// each segment's `models` holds just its series key.
     static func combined(
         _ series: [(key: String, buckets: DayModelBuckets)], provider: CostProvider,
-        windowStart: Date, today: Date, calendar: Calendar) -> DailyCostReport
+        windowStart: Date, today: Date, calendar: Calendar,
+        barUnit: Calendar.Component = .day) -> DailyCostReport
     {
         var seriesBuckets: DayModelBuckets = [:]
         var modelBuckets: DayModelBuckets = [:]
@@ -172,29 +207,26 @@ nonisolated struct DailyCostReport: Equatable, Sendable {
                 }
             }
         }
-        let base = make(
+        let bySeries = make(
             provider: provider, buckets: seriesBuckets,
-            windowStart: windowStart, today: today, calendar: calendar,
+            windowStart: windowStart, today: today, calendar: calendar, barUnit: barUnit,
             shadedModelCount: series.count)
+        let byModel = make(
+            provider: provider, buckets: modelBuckets,
+            windowStart: windowStart, today: today, calendar: calendar, barUnit: barUnit)
         let order = Dictionary(series.enumerated().map { ($0.element.key, $0.offset) }, uniquingKeysWith: { first, _ in first })
-        var windowTotalsByModel: [String: ModelTokenTotals] = [:]
-        for entry in base.entries {
-            for (model, totals) in modelBuckets[entry.day] ?? [:] {
-                windowTotalsByModel[model, default: ModelTokenTotals()] += totals
-            }
-        }
-        let entries = base.entries.map { e in
+        let entries = zip(bySeries.entries, byModel.entries).map { e, models in
             DayEntry(
-                day: e.day, date: e.date, costUSD: e.costUSD,
+                day: e.day, date: e.date, lastDate: e.lastDate, costUSD: e.costUSD,
                 totalTokens: e.totalTokens, requestCount: e.requestCount,
                 pricedFraction: e.pricedFraction,
-                topModel: topModel(in: modelBuckets[e.day] ?? [:]),
+                topModel: models.topModel,
                 segments: e.segments.sorted { seriesOrder($0, order) < seriesOrder($1, order) })
         }
         return DailyCostReport(
-            provider: base.provider, entries: entries,
-            topModel: topModel(in: windowTotalsByModel),
-            shadedModels: base.shadedModels)
+            provider: provider, entries: entries, today: bySeries.today,
+            topModel: byModel.topModel,
+            shadedModels: bySeries.shadedModels)
     }
 
     private static func seriesOrder(_ segment: Segment, _ order: [String: Int]) -> Int {

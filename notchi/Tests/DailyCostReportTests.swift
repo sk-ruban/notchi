@@ -47,8 +47,8 @@ final class CostHistoryStoreTests: XCTestCase {
         let store = CostHistoryStore(windowDays: 30, calendar: .current,
             scanProvider: { _ in buckets })
         await store.refresh()
-        XCTAssertEqual(store.report?.todayCostUSD ?? 0, 3.0, accuracy: 1e-9)
-        XCTAssertEqual(store.report?.topModel, "claude-opus-4")
+        XCTAssertEqual(store.report(over: .month)?.todayCostUSD ?? 0, 3.0, accuracy: 1e-9)
+        XCTAssertEqual(store.report(over: .month)?.topModel, "claude-opus-4")
         XCTAssertFalse(store.isScanning)
     }
 
@@ -61,29 +61,31 @@ final class CostHistoryStoreTests: XCTestCase {
         let store = CostHistoryStore(windowDays: 7, calendar: .current, provider: .codex,
             scanProvider: { _ in buckets })
         await store.refresh()
-        XCTAssertEqual(store.report?.provider, .codex)
+        XCTAssertEqual(store.report(over: .month)?.provider, .codex)
     }
 
     @MainActor
     func testRefreshDefaultsToClaudeProvider() async {
         let store = CostHistoryStore(windowDays: 7, calendar: .current, scanProvider: { _ in [:] })
         await store.refresh()
-        XCTAssertEqual(store.report?.provider, .claude)
+        XCTAssertEqual(store.report(over: .month)?.provider, .claude)
     }
 
-    /// Writes one assistant usage line timestamped now under `root/projects`.
+    /// Writes one assistant usage line under `root/projects`.
     private func writeSession(root: URL, model: String, inputTokens: Int, outputTokens: Int,
-                              requestId: String = "r1") throws {
+                              requestId: String = "r1", at date: Date = Date()) throws {
         let projectDir = root.appendingPathComponent("projects/p", isDirectory: true)
         try FileManager.default.createDirectory(at: projectDir, withIntermediateDirectories: true)
         let line = """
-        {"type":"assistant","timestamp":"\(ISO8601DateFormatter().string(from: Date()))","requestId":"\(requestId)",\
+        {"type":"assistant","timestamp":"\(ISO8601DateFormatter().string(from: date))","requestId":"\(requestId)",\
         "message":{"id":"m-\(requestId)","model":"\(model)",\
         "usage":{"input_tokens":\(inputTokens),"output_tokens":\(outputTokens),\
         "cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}
 
         """
-        try line.data(using: .utf8)!.write(to: projectDir.appendingPathComponent("\(requestId).jsonl"))
+        let log = projectDir.appendingPathComponent("\(requestId).jsonl")
+        try line.data(using: .utf8)!.write(to: log)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: log.path)
     }
 
     @MainActor
@@ -94,7 +96,8 @@ final class CostHistoryStoreTests: XCTestCase {
         try writeSession(root: root, model: model, inputTokens: inputTokens, outputTokens: outputTokens)
         return CostHistoryStore(windowDays: 30, calendar: .current, pricing: catalog,
                                 projectsRoots: [root.appendingPathComponent("projects")],
-                                cacheURL: root.appendingPathComponent("cache.json"))
+                                cacheURL: root.appendingPathComponent("cache.json"),
+                                historyURL: root.appendingPathComponent("history.json"))
     }
 
     @MainActor
@@ -142,7 +145,8 @@ final class CostHistoryStoreTests: XCTestCase {
         let cacheURL = blocker.appendingPathComponent("cache.json")
         let store = CostHistoryStore(windowDays: 30, calendar: .current,
                                      pricing: PricingCatalog(fallbackBundle: .main, fetchCatalog: { nil }),
-                                     projectsRoots: [root.appendingPathComponent("projects")], cacheURL: cacheURL)
+                                     projectsRoots: [root.appendingPathComponent("projects")], cacheURL: cacheURL,
+                                     historyURL: root.appendingPathComponent("history.json"))
         await store.refresh()
         try FileManager.default.removeItem(at: blocker)
 
@@ -150,6 +154,112 @@ final class CostHistoryStoreTests: XCTestCase {
 
         let saved = CostUsageCacheStore.load(url: cacheURL)
         XCTAssertEqual(saved.buckets.values.flatMap(\.values).map(\.input).reduce(0, +), inputTokens)
+    }
+
+    /// Older than the window every scan covers.
+    private static let longAgo = Calendar.current.date(byAdding: .day, value: -200, to: Date())!
+    private static let longAgoDay = DailyCostReport.dayKey(longAgo, calendar: .current)
+
+    @MainActor
+    private func storeWithHistory(root: URL, catalog: PricingCatalog) -> CostHistoryStore {
+        CostHistoryStore(calendar: .current, pricing: catalog,
+                         projectsRoots: [root.appendingPathComponent("projects")],
+                         cacheURL: root.appendingPathComponent("cache.json"),
+                         historyURL: root.appendingPathComponent("history.json"))
+    }
+
+    private func temporaryRoot() -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        return root
+    }
+
+    @MainActor
+    func testUsageFromBeforeTheScannedWindowIsInTheYearReport() async throws {
+        let inputTokens = 700
+        let root = temporaryRoot()
+        try writeSession(root: root, model: "claude-sonnet-4-6", inputTokens: inputTokens, outputTokens: 0, at: Self.longAgo)
+        let store = storeWithHistory(root: root, catalog: PricingCatalog(fallbackBundle: .main, fetchCatalog: { nil }))
+
+        await store.refresh()
+
+        XCTAssertEqual(store.report(over: .year)?.windowTokens, inputTokens)
+    }
+
+    @MainActor
+    func testUsageFromBeforeAShorterWindowIsLeftOutOfItsReport() async throws {
+        let root = temporaryRoot()
+        try writeSession(root: root, model: "claude-sonnet-4-6", inputTokens: 700, outputTokens: 0, at: Self.longAgo)
+        let store = storeWithHistory(root: root, catalog: PricingCatalog(fallbackBundle: .main, fetchCatalog: { nil }))
+
+        await store.refresh()
+
+        XCTAssertEqual(store.report(over: .quarter)?.windowTokens, 0)
+    }
+
+    @MainActor
+    func testOldLogsAreReadOnceThereAreAnyEvenAfterEarlierScansFoundNone() async throws {
+        let inputTokens = 700
+        let root = temporaryRoot()
+        let store = storeWithHistory(root: root, catalog: PricingCatalog(fallbackBundle: .main, fetchCatalog: { nil }))
+        await store.refresh()
+        try writeSession(root: root, model: "claude-sonnet-4-6", inputTokens: inputTokens, outputTokens: 0, at: Self.longAgo)
+
+        await store.refresh()
+
+        XCTAssertEqual(store.report(over: .year)?.windowTokens, inputTokens)
+    }
+
+    @MainActor
+    func testHistoryOutlivesItsLogsAndTheCache() async throws {
+        let inputTokens = 700
+        let root = temporaryRoot()
+        try writeSession(root: root, model: "claude-sonnet-4-6", inputTokens: inputTokens, outputTokens: 0, at: Self.longAgo)
+        await storeWithHistory(root: root, catalog: PricingCatalog(fallbackBundle: .main, fetchCatalog: { nil })).refresh()
+        try FileManager.default.removeItem(at: root.appendingPathComponent("projects"))
+        try FileManager.default.removeItem(at: root.appendingPathComponent("cache.json"))
+        let relaunched = storeWithHistory(root: root, catalog: PricingCatalog(fallbackBundle: .main, fetchCatalog: { nil }))
+
+        await relaunched.refresh()
+
+        XCTAssertEqual(relaunched.buckets[Self.longAgoDay]?["claude-sonnet-4-6"]?.input, inputTokens)
+    }
+
+    /// The price list bundled with the app lacks newer models, so older days must wait for the first download.
+    @MainActor
+    func testOldDaysUseThePricesFetchedAtLaunch() async throws {
+        let newModel = "claude-missing-from-the-bundled-prices"
+        let expectedCostUSD = 2.0
+        let modelsDev = Data("""
+        {"anthropic":{"models":{
+          "\(newModel)":{"cost":{"input":2,"output":10}},
+          "claude-sonnet-4-6":{"cost":{"input":3,"output":15}},
+          "claude-opus-4-8":{"cost":{"input":5,"output":25}}
+        }}}
+        """.utf8)
+        let root = temporaryRoot()
+        try writeSession(root: root, model: newModel, inputTokens: 1_000_000, outputTokens: 0, at: Self.longAgo)
+        let store = storeWithHistory(root: root, catalog: PricingCatalog(fallbackBundle: .main, fetchCatalog: { modelsDev }))
+
+        await store.refresh()
+
+        XCTAssertEqual(store.buckets[Self.longAgoDay]?[newModel]?.costUSD ?? 0, expectedCostUSD, accuracy: 1e-9)
+    }
+
+    @MainActor
+    func testUnpricedModelLastUsedBeforeTheScannedWindowIsNotFetchedAgain() async {
+        let counter = FetchCounter()
+        let clock = PricingRefreshClock()
+        let history = [Self.longAgoDay: ["proxy-model": Self.unpricedRequest]]
+        let store = CostHistoryStore(windowDays: 30, calendar: .current, provider: .claude,
+                                     pricingCatalog: countingCatalog(counter), pricingClock: clock) { _ in history }
+        await store.refresh()
+        clock.lastRefresh = Date().addingTimeInterval(-Self.pastDailyRetry)
+
+        await store.refresh()
+
+        let fetches = await counter.count
+        XCTAssertEqual(fetches, 1)
     }
 
     private actor FetchCounter {
@@ -182,8 +292,8 @@ final class CostHistoryStoreTests: XCTestCase {
                                              outputTokens: outputTokens, catalog: catalog)
         await store.refresh()
 
-        XCTAssertEqual(store.report?.todayCostUSD ?? 0, expectedCostUSD, accuracy: 1e-12)
-        XCTAssertEqual(store.report?.entries.last?.pricedFraction, 1)
+        XCTAssertEqual(store.report(over: .month)?.todayCostUSD ?? 0, expectedCostUSD, accuracy: 1e-12)
+        XCTAssertEqual(store.report(over: .month)?.entries.last?.pricedFraction, 1)
     }
 
     @MainActor
@@ -423,7 +533,7 @@ final class CostHistoryStoreTests: XCTestCase {
         let refresh = Task { await store.refresh() }
         for await _ in fetchStarted { break }
 
-        XCTAssertEqual(store.report?.todayTokens, inputTokens + outputTokens)
+        XCTAssertEqual(store.report(over: .month)?.todayTokens, inputTokens + outputTokens)
         fetchReleaseContinuation.finish()
         await refresh.value
     }
@@ -501,7 +611,7 @@ final class CostHistoryStoreTests: XCTestCase {
         timerScanReleaseContinuation.finish()
         await timerRefresh.value
 
-        XCTAssertEqual(store.report?.todayCostUSD ?? 0, Double(pricedCostNanos) / 1_000_000_000, accuracy: 1e-12)
+        XCTAssertEqual(store.report(over: .month)?.todayCostUSD ?? 0, Double(pricedCostNanos) / 1_000_000_000, accuracy: 1e-12)
     }
 
     @MainActor
@@ -526,7 +636,7 @@ final class CostHistoryStoreTests: XCTestCase {
                          inputTokens: laterTokens.input, outputTokens: laterTokens.output, requestId: "r2")
         await store.refresh()
 
-        XCTAssertEqual(store.report?.todayTokens,
+        XCTAssertEqual(store.report(over: .month)?.todayTokens,
                        firstTokens.input + firstTokens.output + laterTokens.input + laterTokens.output)
         fetchReleaseContinuation.finish()
         await pendingFetch.value
@@ -820,6 +930,109 @@ final class DailyCostReportTests: XCTestCase {
         XCTAssertEqual(merged, [dayKey: ["claude-opus-4": ModelTokenTotals(input: 140, costNanos: 7_000, requestCount: 3)]])
     }
 
+    /// Weeks start on Monday.
+    private static let weekCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        calendar.firstWeekday = 2
+        return calendar
+    }()
+
+    private func spend(dollars: Int, model: String = "claude-opus-5-5") -> [String: ModelTokenTotals] {
+        [model: ModelTokenTotals(output: 1, costNanos: dollars * 1_000_000_000, requestCount: 1, pricedCount: 1)]
+    }
+
+    private func weeklyReport(_ buckets: DayModelBuckets, from start: String, to today: String) -> DailyCostReport {
+        DailyCostReport.make(
+            provider: .claude, buckets: buckets,
+            windowStart: day(start), today: day(today), calendar: Self.weekCalendar, barUnit: .weekOfYear)
+    }
+
+    func testWeeklyBarsAddUpEachWeeksDays() {
+        let report = weeklyReport(
+            [
+                "2026-06-15": spend(dollars: 1), "2026-06-21": spend(dollars: 2),
+                "2026-06-22": spend(dollars: 4), "2026-06-28": spend(dollars: 8),
+            ],
+            from: "2026-06-15", to: "2026-06-28")
+
+        XCTAssertEqual(report.entries.map(\.costUSD), [3, 12])
+    }
+
+    func testAWeekAcrossNewYearIsOneBar() {
+        let report = weeklyReport([:], from: "2026-12-28", to: "2027-01-03")
+
+        XCTAssertEqual(report.entries.map(\.day), ["2026-12-28"])
+    }
+
+    func testWeeklyBarCoversOnlyTheDaysInsideTheWindow() {
+        let report = weeklyReport([:], from: "2026-06-17", to: "2026-06-23")
+
+        XCTAssertEqual(report.entries.map { [$0.date, $0.lastDate] },
+                       [[day("2026-06-17"), day("2026-06-21")], [day("2026-06-22"), day("2026-06-23")]])
+    }
+
+    func testTodayIsNotTheWholeWeekInAWeeklyReport() {
+        let report = weeklyReport(
+            ["2026-06-22": spend(dollars: 100), "2026-06-24": spend(dollars: 7)], from: "2026-06-15", to: "2026-06-24")
+
+        XCTAssertEqual(report.todayCostUSD, 7, accuracy: 1e-9)
+    }
+
+    func testCombinedWeeklyBarNamesTheWeeksTopModelAcrossSeries() throws {
+        let work: DayModelBuckets = ["2026-06-22": spend(dollars: 5, model: "claude-opus-5-5")]
+        let personal: DayModelBuckets = [
+            "2026-06-23": spend(dollars: 3, model: "claude-fable-5-2"), "2026-06-24": spend(dollars: 3, model: "claude-fable-5-2"),
+        ]
+
+        let report = DailyCostReport.combined(
+            [(key: "work", buckets: work), (key: "personal", buckets: personal)], provider: .claude,
+            windowStart: day("2026-06-22"), today: day("2026-06-24"), calendar: Self.weekCalendar, barUnit: .weekOfYear)
+
+        XCTAssertEqual(try XCTUnwrap(report.entries.last).topModel, "claude-fable-5-2")
+    }
+
+    /// The day numbers in the title: their order and the month around them depend on the Mac's region.
+    @MainActor
+    func testHoveredWeekShowsItsFirstAndLastDay() throws {
+        var calendar = Self.weekCalendar
+        calendar.timeZone = .current
+        let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 15)))
+        let today = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 6, day: 24)))
+        let report = DailyCostReport.make(
+            provider: .claude, buckets: [:], windowStart: start, today: today, calendar: calendar, barUnit: .weekOfYear)
+
+        let title = CostDashboardView.statItems(report, selected: report.entries.first, window: .year)[0].title
+
+        XCTAssertEqual(title.split { !$0.isNumber }, ["15", "21"])
+    }
+
+    @MainActor
+    func testHoveredWeeksTokensAreNotTitledWithASingleDay() {
+        let report = weeklyReport([:], from: "2026-06-15", to: "2026-06-24")
+
+        XCTAssertEqual(CostDashboardView.statItems(report, selected: report.entries.first, window: .year)[1].title, "Week's toks")
+    }
+
+    @MainActor
+    func testWindowTitlesNameTheChosenWindow() {
+        let expected = [["30d", "30d toks"], ["90d", "90d toks"], ["1y", "1y toks"]]
+        let report = weeklyReport(["2026-06-24": spend(dollars: 1)], from: "2026-06-22", to: "2026-06-24")
+
+        let titles = CostWindow.allCases.map { window in
+            CostDashboardView.statItems(report, selected: nil, window: window)[2...3].map(\.title)
+        }
+
+        XCTAssertEqual(titles, expected)
+    }
+
+    @MainActor
+    func testHoveringAWeekThatStartedBeforeTheWindowPicksItsBar() {
+        let report = weeklyReport([:], from: "2026-06-17", to: "2026-06-24")
+
+        XCTAssertEqual(CostDashboardView.entry(at: day("2026-06-15"), in: report.entries)?.day, "2026-06-17")
+    }
+
     @MainActor
     func testHoveringLateInADaysBarPicksThatDay() {
         let expectedDay = "2026-06-22"
@@ -831,6 +1044,21 @@ final class DailyCostReportTests: XCTestCase {
         let lateInTheDay = day(expectedDay).addingTimeInterval(20 * 60 * 60)
 
         XCTAssertEqual(CostDashboardView.entry(at: lateInTheDay, in: report.entries)?.day, expectedDay)
+    }
+
+    func testSpendDatedTomorrowBeforeATripWestShowsUnderToday() {
+        let buckets: DayModelBuckets = [
+            "2026-06-24": ["claude-opus-4": ModelTokenTotals(input: 100, requestCount: 1, pricedCount: 1)],
+            "2026-06-25": ["claude-opus-4": ModelTokenTotals(input: 40, requestCount: 1, pricedCount: 1)],
+        ]
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+
+        let report = DailyCostReport.make(
+            provider: .claude, buckets: buckets,
+            windowStart: day("2026-06-20"), today: day("2026-06-24"), calendar: cal)
+
+        XCTAssertEqual([report.todayTokens, report.windowTokens], [140, 140])
     }
 
     func testTodayTokensAreZeroWhenTodayHasNoActivity() {

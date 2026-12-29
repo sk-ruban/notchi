@@ -121,6 +121,119 @@ final class DevinCloudSpendTests: XCTestCase {
         XCTAssertEqual(ledger.sessions, [:])
     }
 
+    func testSpendStaysOnRecordAfterItsSessionIsForgotten() {
+        let expectedBuckets: DayModelBuckets = [
+            "2026-06-22": ["fusion": ModelTokenTotals(costNanos: Self.twelveFiftyNanos, requestCount: 1, pricedCount: 1)],
+        ]
+        var ledger = DevinCloudSpendLedger()
+        record([session("a", dollars: 12.5, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-24")
+
+        record([], in: &ledger, on: "2026-08-01")
+
+        XCTAssertEqual(ledger.buckets, expectedBuckets)
+    }
+
+    func testForgottenSessionListedAgainDoesNotAddItsSpendTwice() {
+        let expectedBuckets: DayModelBuckets = [
+            "2026-06-22": ["fusion": ModelTokenTotals(costNanos: Self.twelveFiftyNanos, requestCount: 1, pricedCount: 1)],
+        ]
+        let listed = [session("a", dollars: 12.5, mode: "fusion", createdOn: "2026-06-22")]
+        var ledger = DevinCloudSpendLedger()
+        record(listed, in: &ledger, on: "2026-06-24")
+        record([], in: &ledger, on: "2026-08-01")
+
+        record(listed, in: &ledger, on: "2026-08-02")
+
+        XCTAssertEqual(ledger.buckets, expectedBuckets)
+    }
+
+    func testForgottenSessionCountsOnceInALongerWindow() {
+        var ledger = DevinCloudSpendLedger()
+        record([session("a", dollars: 5, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-22")
+        record([session("a", dollars: 9, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-23")
+
+        record([], in: &ledger, on: "2026-08-01")
+
+        XCTAssertEqual(ledger.sessionCount(from: "2026-05-04", through: "2026-08-01"), 1)
+    }
+
+    func testSessionSpendingInTwoWeeksCountsInBoth() {
+        var ledger = DevinCloudSpendLedger()
+        record([session("a", dollars: 5, mode: "fusion", createdOn: "2026-06-18")], in: &ledger, on: "2026-06-18")
+
+        record([session("a", dollars: 9, mode: "fusion", createdOn: "2026-06-18")], in: &ledger, on: "2026-06-23")
+
+        XCTAssertEqual([ledger.sessionCount(from: "2026-06-14", through: "2026-06-20"),
+                        ledger.sessionCount(from: "2026-06-21", through: "2026-06-27")], [1, 1])
+    }
+
+    func testSessionFromALedgerSavedBeforeSpendDaysWereCountedStillCountsOnce() throws {
+        let url = temporaryLedgerURL()
+        let earlierFormat = """
+        {"version":1,"buckets":{},\
+        "sessions":{"a":{"spendNanos":5000000000,"lastSeenDay":"2026-06-22","lastSpendDay":"2026-06-22"}}}
+        """
+        try Data(earlierFormat.utf8).write(to: url)
+        let store = DevinCloudSpendStore(url: url)
+
+        record([session("a", dollars: 9, mode: "fusion", createdOn: "2026-06-22")], in: store)
+
+        XCTAssertEqual(store.sessionCount(from: "2026-06-01", through: "2026-06-30"), 1)
+    }
+
+    func testEarlierWeekOfALedgerSavedBeforeSpendDaysWereCountedIncludesASessionThatSpentAgainLater() throws {
+        let url = temporaryLedgerURL()
+        let spend = #"{"fusion":{"input":0,"cacheRead":0,"cacheCreation":0,"cacheCreation1h":0,"output":0,"costNanos":5,"requestCount":1,"pricedCount":1}}"#
+        let earlierFormat = """
+        {"version":1,"buckets":{"2026-06-18":\(spend),"2026-06-23":\(spend)},\
+        "sessions":{"a":{"spendNanos":10,"lastSeenDay":"2026-06-23","lastSpendDay":"2026-06-23"}}}
+        """
+        try Data(earlierFormat.utf8).write(to: url)
+
+        XCTAssertEqual(DevinCloudSpendStore(url: url).sessionCount(from: "2026-06-14", through: "2026-06-20"), 1)
+    }
+
+    func testUnreadableLedgerIsSetAsideInsteadOfOverwritten() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("DevinCloudSpend-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("ledger.json")
+        let unreadable = Data("not a ledger".utf8)
+        try unreadable.write(to: url)
+
+        record([session("a", dollars: 5, mode: "fusion", createdOn: "2026-06-24")], in: DevinCloudSpendStore(url: url))
+
+        let setAside = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent != url.lastPathComponent }
+        XCTAssertEqual(try setAside.map { try Data(contentsOf: $0) }, [unreadable])
+    }
+
+    func testLedgerSavedBeforeForgottenSessionsWereCountedKeepsItsSpend() throws {
+        let expectedBuckets: DayModelBuckets = [
+            "2026-06-24": ["fusion": ModelTokenTotals(costNanos: Self.twelveFiftyNanos, requestCount: 1, pricedCount: 1)],
+        ]
+        let url = temporaryLedgerURL()
+        let earlierFormat = """
+        {"version":1,"sessions":{},"buckets":{"2026-06-24":{"fusion":{"input":0,"cacheRead":0,"cacheCreation":0,\
+        "cacheCreation1h":0,"output":0,"costNanos":\(Self.twelveFiftyNanos),"requestCount":1,"pricedCount":1}}}}
+        """
+        try Data(earlierFormat.utf8).write(to: url)
+
+        XCTAssertEqual(DevinCloudSpendStore(url: url).buckets, expectedBuckets)
+    }
+
+    func testLedgerIsMovedFromWhereEarlierVersionsKeptIt() {
+        let expectedBuckets: DayModelBuckets = [
+            "2026-06-24": ["fusion": ModelTokenTotals(costNanos: Self.twelveFiftyNanos, requestCount: 1, pricedCount: 1)],
+        ]
+        let oldURL = temporaryLedgerURL()
+        record([session("a", dollars: 12.5, mode: "fusion", createdOn: "2026-06-24")], in: DevinCloudSpendStore(url: oldURL))
+
+        let moved = DevinCloudSpendStore(url: temporaryLedgerURL(), movedFrom: oldURL)
+
+        XCTAssertEqual(moved.buckets, expectedBuckets)
+    }
+
     func testStoreKeepsRecordedSpendOnDisk() {
         let expectedBuckets: DayModelBuckets = [
             "2026-06-24": ["fusion": ModelTokenTotals(costNanos: Self.twelveFiftyNanos, requestCount: 1, pricedCount: 1)],
@@ -223,7 +336,7 @@ final class DevinCloudSpendTests: XCTestCase {
         record([session("a", dollars: 8, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-23")
         record([session("a", dollars: 9, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-24")
 
-        XCTAssertEqual(ledger.sessionCount(since: "2026-05-26"), expectedSessionCount)
+        XCTAssertEqual(ledger.sessionCount(from: "2026-05-26", through: "2026-06-24"), expectedSessionCount)
     }
 
     func testSessionThatLastSpentBeforeTheGivenDayIsNotCounted() {
@@ -231,7 +344,7 @@ final class DevinCloudSpendTests: XCTestCase {
         var ledger = DevinCloudSpendLedger()
         record([session("a", dollars: 5, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-22")
 
-        XCTAssertEqual(ledger.sessionCount(since: "2026-06-23"), expectedSessionCount)
+        XCTAssertEqual(ledger.sessionCount(from: "2026-06-23", through: "2026-06-24"), expectedSessionCount)
     }
 
     func testSessionThatNeverSpentIsNotCounted() {
@@ -239,7 +352,7 @@ final class DevinCloudSpendTests: XCTestCase {
         var ledger = DevinCloudSpendLedger()
         record([session("a", dollars: 0, mode: "fusion", createdOn: "2026-06-22")], in: &ledger, on: "2026-06-22")
 
-        XCTAssertEqual(ledger.sessionCount(since: "2026-05-26"), expectedSessionCount)
+        XCTAssertEqual(ledger.sessionCount(from: "2026-05-26", through: "2026-06-24"), expectedSessionCount)
     }
 
     func testAnotherAccountsTokenStartsAnEmptyLedger() {
@@ -379,7 +492,8 @@ final class DevinCloudSpendTests: XCTestCase {
             pricing: PricingCatalog(config: .devin, fallbackBundle: .main, snapshotURL: nil, fetchCatalog: { nil }),
             projectsRoots: [emptyRoot],
             cacheURL: emptyRoot.appendingPathComponent("cache.json"),
-            additionalSpend: AdditionalSpend(buckets: { cloudBuckets }, sessionCount: { _ in 1 })
+            historyURL: emptyRoot.appendingPathComponent("history.json"),
+            additionalSpend: AdditionalSpend(buckets: { cloudBuckets }, sessionCount: { _, _ in 1 })
         )
 
         await store.refresh()
@@ -403,12 +517,13 @@ final class DevinCloudSpendTests: XCTestCase {
             pricing: PricingCatalog(config: .devin, fallbackBundle: .main, snapshotURL: nil, fetchCatalog: { nil }),
             projectsRoots: [emptyRoot],
             cacheURL: emptyRoot.appendingPathComponent("cache.json"),
-            additionalSpend: AdditionalSpend(buckets: { [:] }, sessionCount: { $0 == windowStartDay ? 7 : -1 })
+            historyURL: emptyRoot.appendingPathComponent("history.json"),
+            additionalSpend: AdditionalSpend(buckets: { [:] }, sessionCount: { firstDay, _ in firstDay == windowStartDay ? 7 : -1 })
         )
 
         await store.refresh()
 
-        XCTAssertEqual(store.report?.windowSessionCount, expectedSessionCount)
+        XCTAssertEqual(store.report(over: .month)?.windowSessionCount, expectedSessionCount)
     }
 
     @MainActor
