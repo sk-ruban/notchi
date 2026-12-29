@@ -4,20 +4,35 @@ interface Props {
   description?: string;
 }
 
+import geist from '../assets/fonts/geist.woff2?url';
+import { cssSpring } from '../lib/spring';
 import '../styles/global.css';
 
-const { title, description = 'A macOS notch companion that reacts to Claude Code and Codex activity in real time.' } = Astro.props;
-const ogImage = new URL('/app-icon.png', Astro.site);
+const {
+  title,
+  description = 'A macOS notch companion that reacts to Claude Code and Codex activity in real time.',
+} = Astro.props;
+const ogImage = new URL('/og.png', Astro.site);
+
+// The springs the app animates its notch with, from NotchContentView.swift.
+const springs = {
+  open: cssSpring(0.5, 0.78),
+  close: cssSpring(0.36, 0.88),
+  hover: cssSpring(0.36, 0.74),
+  hide: cssSpring(0.35, 0.85),
+  tap: cssSpring(0.2, 0.5),
+};
+const springVariables = Object.entries(springs).map(([name, spring]) => `--spring-${name}:${spring}`).join(';');
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-terrain="grass" data-field="grass" style={springVariables}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#0f1014" />
+    <meta name="theme-color" content="#77c3a1" />
 
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
@@ -30,13 +45,10 @@ const ogImage = new URL('/app-icon.png', Astro.site);
     <meta name="twitter:image" content={ogImage} />
 
     <link rel="icon" type="image/png" href="/favicon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Manrope:wght@700;800&family=Nanum+Pen+Script&display=swap" rel="stylesheet" />
+    <link rel="preload" href={geist} as="font" type="font/woff2" crossorigin />
   </head>
   <body>
-    <div class="container">
-      <slot />
-    </div>
+    <canvas class="terrain-spread" data-terrain-spread aria-hidden="true"></canvas>
+    <slot />
   </body>
 </html>

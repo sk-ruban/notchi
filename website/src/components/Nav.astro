@@ -1,7 +1,52 @@
-<nav>
-  <a href="/" class="logo">
-    <span class="logo-mark" aria-hidden="true"></span>
-    <span class="logo-label">Notchi</span>
-  </a>
-  <a href="https://github.com/sk-ruban/notchi/releases" class="nav-link">Updates</a>
+---
+import Sprite from '../demo/Sprite.svelte';
+---
+
+<nav class="column" aria-label="Main">
+  <a href="/" class="logo"><span class="mascot"><Sprite provider="claude" size={48} /></span>Notchi</a>
+  <a href="https://github.com/sk-ruban/notchi/releases">Updates</a>
+  <a href="https://github.com/sk-ruban/notchi">GitHub</a>
 </nav>
+
+<style>
+  nav {
+    display: flex;
+    align-items: center;
+    gap: 28px;
+    padding: 14px 0 0;
+    font-weight: 500;
+    font-size: 16px;
+  }
+
+  a {
+    text-decoration: none;
+  }
+
+  a:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-right: auto;
+    font-weight: 700;
+    font-size: 20px;
+    letter-spacing: -0.035em;
+  }
+
+  .logo:hover {
+    text-decoration: none;
+  }
+
+  .mascot {
+    margin: -16px 0 0 -3px;
+  }
+
+  /* At this size a standard-resolution screen would drop the pixels between the legs. */
+  @media (resolution < 2dppx) {
+    .mascot :global(.frames) { image-rendering: auto; }
+  }
+</style>
