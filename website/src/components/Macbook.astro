@@ -1,0 +1,89 @@
+<div class="macbook">
+  <div class="lid"><div class="display"><slot /></div></div>
+  <div class="base"></div>
+</div>
+
+<style>
+  .macbook {
+    --bezel: 12px;
+    --screen-radius: 17px 17px 3px 3px;
+    position: relative;
+  }
+
+  .lid {
+    padding: var(--bezel) var(--bezel) calc(var(--bezel) + 4px);
+    border-radius: 29px 29px 0 0;
+    background: var(--hardware);
+    box-shadow: inset 0 0 0 1.5px #33373d, inset 0 0 0 3px #000;
+  }
+
+  .display {
+    aspect-ratio: 1224 / 760;
+  }
+
+  /* The deck is wider than the lid, as it looks from the front. */
+  .base {
+    position: relative;
+    height: 22px;
+    margin: 0 calc(max(-5.5%, var(--gutter) * -1));
+    border-radius: 3px 3px 22px 22px / 3px 3px 16px 16px;
+    background: linear-gradient(#eef1f3 0 2px, #cfd4d8 2px 9px, #b3b9bf 16px, #8d949b);
+  }
+
+  .base::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: min(200px, 24%);
+    height: 10px;
+    border-radius: 0 0 11px 11px;
+    background: linear-gradient(90deg, #a2a9b0, #bdc3c8 8% 92%, #a2a9b0);
+    translate: -50%;
+  }
+
+  /* A dithered shadow, because the ground it falls on is pixel art. */
+  .macbook::after {
+    content: '';
+    position: absolute;
+    top: calc(100% - 4px);
+    left: -4%;
+    z-index: -1;
+    width: 108%;
+    height: 40px;
+    background:
+      linear-gradient(var(--shade) 0 16px, transparent 16px),
+      conic-gradient(var(--shade) 25%, transparent 0 50%, var(--shade) 0 75%, transparent 0) 0 16px / 8px 8px;
+    clip-path: polygon(0 0, 100% 0, 100% 12px, 98.6% 12px, 98.6% 20px, 96% 20px, 96% 28px, 91% 28px, 91% 32px, 9% 32px, 9% 28px, 4% 28px, 4% 20px, 1.4% 20px, 1.4% 12px, 0 12px);
+  }
+
+  /* Too narrow to fit the panel beside a window, so the screen gets tall enough to stack them. */
+  @media (width < 860px) {
+    .display {
+      height: 790px;
+      aspect-ratio: auto;
+    }
+  }
+
+  @media (width < 700px) {
+    .macbook {
+      --bezel: 6px;
+      --screen-radius: 20px 20px 2px 2px;
+      margin-inline: calc(var(--gutter) * -1 + 6px);
+    }
+
+    .lid {
+      border-radius: 26px 26px 0 0;
+    }
+
+    .base {
+      margin-inline: -6px;
+      border-radius: 2px 2px 14px 14px;
+    }
+
+    .macbook::after {
+      left: 0;
+      width: 100%;
+    }
+  }
+</style>

@@ -1,15 +1,26 @@
 ---
 import Base from '../layouts/Base.astro';
-import Nav from '../components/Nav.astro';
-import Hero from '../components/Hero.astro';
+import Closing from '../components/Closing.svelte';
+import Crew from '../components/Crew.svelte';
+import DownloadButton from '../components/DownloadButton.astro';
+import FeatureGrid from '../components/FeatureGrid.astro';
+import Features from '../components/Features.svelte';
 import Footer from '../components/Footer.astro';
+import Hero from '../components/Hero.astro';
+import Nav from '../components/Nav.astro';
 import { getReleaseMetadata } from '../lib/releaseMetadata';
 
 const releaseMetadata = await getReleaseMetadata();
 ---
 
-<Base title="Notchi" description="A macOS notch companion that reacts to Claude Code and Codex activity in real time.">
+<Base title="Notchi, a companion for your coding agents" description="Notchi turns Claude Code, Codex and Devin into pixel creatures that live in your Mac’s notch. Free and open source.">
   <Nav />
-  <Hero downloadUrl={releaseMetadata.downloadUrl} versionLabel={releaseMetadata.versionLabel} />
+  <main>
+    <Hero {...releaseMetadata} />
+    <Crew client:visible />
+    <Features client:visible />
+    <FeatureGrid />
+    <Closing client:visible><DownloadButton href={releaseMetadata.downloadUrl} /></Closing>
+  </main>
   <Footer />
 </Base>

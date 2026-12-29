@@ -39,3 +39,9 @@ The website demo's icons in `website/src/demo/icons.ts` are also from Lucide
     WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
     ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
     OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+## Geist
+
+The website is set in [Geist](https://github.com/vercel/geist-font), licensed
+under the SIL Open Font License, Version 1.1. The full license text sits next to
+the font file in `website/src/assets/fonts/`.

@@ -1,0 +1,115 @@
+---
+import accounts from '../assets/features/accounts.png';
+import hooks from '../assets/features/hooks.png';
+import languages from '../assets/features/languages.png';
+import native from '../assets/features/native.png';
+import openSource from '../assets/features/open-source.png';
+import privacy from '../assets/features/privacy.png';
+import quiet from '../assets/features/quiet.png';
+import tabs from '../assets/features/tabs.png';
+
+const FEATURES = [
+  { icon: native, title: 'Native\nMac app' },
+  { icon: tabs, title: 'Jumps to\nthe right tab' },
+  { icon: quiet, title: 'Quiet while\nyou’re watching' },
+  { icon: languages, title: 'Speaks six\nlanguages' },
+  { icon: accounts, title: 'Multiple\nClaude accounts' },
+  { icon: hooks, title: 'Installs\nits own hooks' },
+  { icon: privacy, title: 'No sign-up,\nno tracking' },
+  { icon: openSource, title: 'Free and\nopen source' },
+];
+
+// Every sheet is one row of square frames.
+const sheetStyle = ({ src, width, height }: ImageMetadata) =>
+  `background-image:url(${src});--size:${height};--frames:${width / height}`;
+---
+
+<section class="column" aria-label="More features">
+  <ul style={`--features:${FEATURES.length}`}>
+    {FEATURES.map(({ icon, title }, index) => (
+      <li>
+        <span class="icon" style={`${sheetStyle(icon)};--order:${index}`}></span>
+        <h3>{title}</h3>
+      </li>
+    ))}
+  </ul>
+</section>
+
+<style>
+  section {
+    padding-top: 144px;
+  }
+
+  ul {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 72px 28px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    display: grid;
+    justify-items: center;
+    text-align: center;
+  }
+
+  /* The icons act one after another, so only one moves at a time. Pointing at one keeps it going. */
+  .icon {
+    position: relative;
+    width: calc(var(--size) * var(--pixel));
+    aspect-ratio: 1;
+    background-size: calc(var(--frames) * 100%) 100%;
+    image-rendering: pixelated;
+    animation: take-turns calc(var(--features) * 1.4s) steps(var(--frames), jump-none) calc(var(--order) * 1.4s) infinite;
+    --pixel: 3px;
+  }
+
+  li:hover .icon {
+    animation: act 1.2s steps(var(--frames), jump-none) infinite;
+  }
+
+  /* The same dithered shadow the mascots stand on. */
+  .icon::before {
+    content: '';
+    position: absolute;
+    inset: auto calc(4 * var(--pixel)) calc(-2 * var(--pixel));
+    z-index: -1;
+    height: calc(4 * var(--pixel));
+    background: conic-gradient(var(--shade) 25%, transparent 0 50%, var(--shade) 0 75%, transparent 0) 0 0 / calc(2 * var(--pixel)) calc(2 * var(--pixel));
+    mask:
+      linear-gradient(#000 0 0) 50% / calc(100% - 8 * var(--pixel)) 100% no-repeat,
+      linear-gradient(#000 0 0) 50% / 100% 50% no-repeat;
+  }
+
+  h3 {
+    margin-top: 24px;
+    font-size: 26px;
+    line-height: 1.12;
+    white-space: pre-line;
+  }
+
+  @keyframes act {
+    to { background-position-x: 100%; }
+  }
+
+  @keyframes take-turns {
+    11% { background-position-x: 100%; }
+    11.01%, 100% { background-position-x: 0; }
+  }
+
+  @media (width < 1000px) {
+    ul { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 56px 16px; }
+  }
+
+  @media (width < 560px) {
+    section { padding-top: 112px; }
+    h3 { margin-top: 20px; font-size: clamp(16px, 5.2vw, 20px); }
+    .icon { --pixel: 2px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .icon, li:hover .icon { animation: none; }
+  }
+</style>
