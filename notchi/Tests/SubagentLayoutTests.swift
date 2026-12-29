@@ -4,9 +4,19 @@ import XCTest
 @MainActor
 final class SubagentLayoutTests: XCTestCase {
     private static let spriteSize: CGFloat = 64
-    private static let miniSize: CGFloat = 32
+    private static let miniSize: CGFloat = 40
     private static let islandWidth: CGFloat = 440
     private static let hiddenEdgeWidth: CGFloat = 19
+
+    func testMinisAreAWholeNumberOfPointsWideAtBothPanelSizes() {
+        let expectedWidths: [CGFloat] = [40, 45]
+
+        let widths = [ExpandedPanelScale.standard, .large].map {
+            SpriteLayout.size * SpriteLayout.spriteScale(panelScale: $0.multiplier) * SubagentLayout.scale
+        }
+
+        XCTAssertEqual(widths, expectedWidths)
+    }
 
     func testAllThreeMinisOfSessionsAtEitherEdgeStayInTheVisibleIsland() {
         let expectedVisibleCount = 3
@@ -21,8 +31,16 @@ final class SubagentLayoutTests: XCTestCase {
         }
     }
 
+    func testNeighboringMinisOfOneSessionStandAFullMiniApart() {
+        let expectedSteps = [Self.miniSize, Self.miniSize]
+
+        let offsets = xOffsets([(0.05, 3)])[0]
+
+        assertEqual(zip(offsets.dropFirst(), offsets).map { $0 - $1 }, expectedSteps)
+    }
+
     func testMinisStandOnTheSideAwayFromANeighboringSession() {
-        let expectedOffsets: [CGFloat] = [38.4, 70.4]
+        let expectedOffsets: [CGFloat] = [42.24, 82.24]
 
         let offsets = xOffsets([(0.33, 0), (0.5, 2)])[1]
 
@@ -30,7 +48,7 @@ final class SubagentLayoutTests: XCTestCase {
     }
 
     func testMinisLeaveASpotAnotherSessionsMiniAlreadyTook() {
-        let expectedOffsets: [[CGFloat]] = [[38.4], [38.4]]
+        let expectedOffsets: [[CGFloat]] = [[42.24], [42.24]]
 
         let offsets = xOffsets([(0.3, 1), (0.58, 1)])
 
