@@ -202,6 +202,19 @@ final class SessionDataTests: XCTestCase {
         }
     }
 
+    func testCodexWaitingSobSheetIsEmptyBetweenItsHeadAndTheSign() throws {
+        let frameSize = 64
+        let gapColumn = 35
+        let gapRows = 17...22
+        let sheet = try XCTUnwrap(NSImage(named: "codex_waiting_sob")?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let bitmap = NSBitmapImageRep(cgImage: sheet)
+
+        for frame in 0..<6 {
+            let drawnRows = gapRows.filter { bitmap.colorAt(x: frame * frameSize + gapColumn, y: $0)?.alphaComponent != 0 }
+            XCTAssertEqual(drawnRows, [], "frame \(frame + 1)")
+        }
+    }
+
     func testMissingCodexEmotionSpriteFallsBackWithinCodexFamily() {
         let state = NotchiState(task: .sleeping, emotion: .happy, spriteFamily: .codex)
 
