@@ -23,16 +23,18 @@ enum SpriteLayout {
 
 /// Places each session's subagents as minis around its sprite.
 enum SubagentLayout {
-    static let scale: CGFloat = 0.5
+    /// Makes a mini a whole 40 or 45 points wide, depending on the panel size, so its pixels stay sharp.
+    static let scale: CGFloat = 0.625
     static let visibleLimit = 3
     /// Minis stand slightly in front of their parent.
     static let forwardOffset: CGFloat = 3
 
     // All in full-size sprite widths.
     /// Distances from the parent's center, in order of preference; positive ones point at the island's middle.
-    private static let slots: [CGFloat] = [0.6, -0.6, 1.1, -1.1, 1.6, -1.6]
-    private static let clearanceFromSprites: CGFloat = 0.55
-    private static let clearanceFromMinis: CGFloat = 0.45
+    /// Neighbors stand a full mini apart, because a sleeping Claude fills its frame edge to edge.
+    private static let slots: [CGFloat] = [0.66, -0.66, 1.285, -1.285, 1.91, -1.91]
+    private static let clearanceFromSprites: CGFloat = 0.6
+    private static let clearanceFromMinis: CGFloat = 0.56
 
     /// Each session's mini positions relative to its own sprite. Minis take spots clear of every
     /// other sprite and mini first, and only overlap one when the island is too crowded.
