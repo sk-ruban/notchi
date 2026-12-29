@@ -1,6 +1,5 @@
 ---
 import Desktop from '../demo/desktop/Desktop.svelte';
-import Sprite from '../demo/Sprite.svelte';
 import DownloadButton from './DownloadButton.astro';
 import Macbook from './Macbook.astro';
 
@@ -17,16 +16,29 @@ const { downloadUrl, versionLabel } = Astro.props;
   <div class="pitch">
     <p>Notchi turns Claude Code, Codex and Devin into pixel creatures that think, work, nap and sulk in your Mac’s notch.</p>
     <div class="get">
-      {versionLabel && <span class="version">{versionLabel}</span>}
       <DownloadButton href={downloadUrl} />
+      {versionLabel && <span class="version">{versionLabel}</span>}
     </div>
   </div>
   <Macbook><Desktop client:load /></Macbook>
   <p class="hint">
-    <Sprite provider="claude" size={32} />
+    <svg class="arrow" viewBox="0 0 60 64" width="60" height="64" aria-hidden="true">
+      <path class="line" pathLength="1" d="M57 53C42 56 28 53 20 42 14 34 13 22 14 9" />
+      <path class="head" pathLength="1" d="M4 19C8 16 12 12 14.5 7 17 11.5 20.5 14.5 25 16.5" />
+    </svg>
     P.S. You can play with this Mac.
   </p>
 </section>
+
+<script>
+  const hint = document.querySelector('.hint')!;
+  const observer = new IntersectionObserver(([{ isIntersecting }]) => {
+    if (!isIntersecting) return;
+    hint.classList.add('seen');
+    observer.disconnect();
+  }, { threshold: 1 });
+  observer.observe(hint);
+</script>
 
 <style>
   section {
@@ -43,10 +55,10 @@ const { downloadUrl, versionLabel } = Astro.props;
 
   .pitch {
     display: flex;
-    align-items: end;
+    align-items: start;
     justify-content: space-between;
     gap: 24px 48px;
-    margin: 22px 0 36px;
+    margin: 22px 0 32px;
   }
 
   .pitch p {
@@ -58,47 +70,63 @@ const { downloadUrl, versionLabel } = Astro.props;
   }
 
   .get {
-    display: flex;
+    display: grid;
     flex: none;
-    align-items: center;
-    gap: 18px;
+    justify-items: center;
+    gap: 14px;
   }
 
+  /* Over the button's glow, not under it. */
   .version {
+    position: relative;
     color: var(--ink-soft);
     font-size: 14px;
-    line-height: 1.35;
-    text-align: right;
+    line-height: 20px;
   }
 
   .hint {
     display: flex;
-    align-items: center;
+    align-items: end;
     justify-content: center;
-    gap: 9px;
-    margin-top: 44px;
+    gap: 10px;
+    margin-top: 20px;
     color: var(--ink-soft);
     font-weight: 700;
     font-size: 16px;
     line-height: 24px;
   }
 
-  /* The top of a mascot's frame is empty room for its speech bubble. */
-  .hint :global(.sprite) {
-    margin-top: -12px;
+  .arrow {
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 3.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 1 2;
+  }
+
+  /* Draws itself once it's on screen: off to the left, then up to the Mac. */
+  @media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+    .hint:not(.seen) .arrow { visibility: hidden; }
+    .seen .line { animation: draw 0.7s cubic-bezier(0.5, 0, 0.3, 1) backwards; }
+    .seen .head { animation: draw 0.25s ease-out 0.6s backwards; }
+  }
+
+  /* A little further than its length, or the round ends would show as dots before it starts. */
+  @keyframes draw {
+    from { stroke-dashoffset: 1.1; }
   }
 
   @media (width < 920px) {
     h1 { font-size: clamp(44px, 12.6vw, 104px); white-space: normal; }
-    .pitch { flex-direction: column; align-items: start; }
-    .get { flex-direction: row-reverse; }
-    .version { text-align: left; }
+    .pitch { flex-direction: column; }
+    .get { justify-items: start; }
   }
 
   @media (width < 560px) {
     section { padding-top: 24px; }
     .pitch { margin: 18px 0 28px; }
     .pitch p { font-size: 17px; }
-    .get { flex-direction: column-reverse; align-items: start; gap: 12px; }
   }
 </style>
