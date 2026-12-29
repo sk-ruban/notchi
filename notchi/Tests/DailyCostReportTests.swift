@@ -820,6 +820,19 @@ final class DailyCostReportTests: XCTestCase {
         XCTAssertEqual(merged, [dayKey: ["claude-opus-4": ModelTokenTotals(input: 140, costNanos: 7_000, requestCount: 3)]])
     }
 
+    @MainActor
+    func testHoveringLateInADaysBarPicksThatDay() {
+        let expectedDay = "2026-06-22"
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let report = DailyCostReport.make(
+            provider: .claude, buckets: [:],
+            windowStart: day("2026-06-20"), today: day("2026-06-24"), calendar: cal)
+        let lateInTheDay = day(expectedDay).addingTimeInterval(20 * 60 * 60)
+
+        XCTAssertEqual(CostDashboardView.entry(at: lateInTheDay, in: report.entries)?.day, expectedDay)
+    }
+
     func testTodayTokensAreZeroWhenTodayHasNoActivity() {
         var buckets: DayModelBuckets = [:]
         buckets["2026-06-24"] = ["gpt-5.5": ModelTokenTotals(
