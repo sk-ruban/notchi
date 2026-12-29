@@ -50,6 +50,11 @@ final class NotchiStateMachine {
         DevinSubagentReader.subagents(ofSession: $0, activeSince: $1)
     }
     var devinSubagentCheckInterval = NotchiStateMachine.defaultDevinSubagentCheckInterval
+    var readDevinWaitEnding: @Sendable (DevinWait, Date) -> DevinWaitEnding? = {
+        DevinWaitReader.ending(of: $0, lastCheck: $1)
+    }
+    var devinWaitCheckInterval = NotchiStateMachine.defaultDevinWaitCheckInterval
+    private var devinWaitTasks: [ProviderSessionKey: Task<Void, Never>] = [:]
 
     private struct FollowedDevinSession {
         let startedAt = Date()
@@ -68,6 +73,7 @@ final class NotchiStateMachine {
 
     private static let syncDebounce: Duration = .milliseconds(100)
     private static let defaultDevinSubagentCheckInterval: Duration = .seconds(1)
+    private static let defaultDevinWaitCheckInterval: Duration = .seconds(2)
     /// A subagent takes a moment to reach Devin's database after it's asked for.
     private static let maxQuietDevinChecksWithNoneRunning = 5
     /// A subagent's next tool call or its end comes with a hook event, which starts the checks again.
@@ -141,6 +147,11 @@ final class NotchiStateMachine {
         }
         if let followed = followedDevinSessions[event.sessionKey], followed.task == nil {
             followDevinSubagents(of: event.sessionKey)
+        }
+        if session.task != .waiting {
+            devinWaitTasks.removeValue(forKey: event.sessionKey)?.cancel()
+        } else if event.provider == .devin {
+            followDevinWait(startedBy: event, in: session)
         }
         refreshProcessMonitoring()
         refreshCodexThreadMetadataMonitoring()
@@ -416,6 +427,47 @@ final class NotchiStateMachine {
         }
     }
 
+    /// Devin's next event ends the wait by itself; this catches the endings it sends no event for.
+    private func followDevinWait(startedBy event: HookEvent, in session: SessionData) {
+        // A subagent's event leaves the session waiting on the call it's already following.
+        guard let toolUseId = event.toolUseId, toolUseId == session.pendingQuestionToolUseId else { return }
+        devinWaitTasks[event.sessionKey]?.cancel()
+        // A subagent's own commands would look like the approved one starting.
+        let canSeeApproval = event.event == .permissionRequest && session.activeSubagents.isEmpty
+        let wait = DevinWait(
+            sessionId: event.rawSessionId,
+            toolUseId: toolUseId,
+            askedAt: Date(),
+            approvalProcessId: canSeeApproval ? session.devinProcessId : nil
+        )
+        devinWaitTasks[event.sessionKey] = Task { await checkDevinWait(wait, askedBy: event) }
+    }
+
+    private func checkDevinWait(_ wait: DevinWait, askedBy event: HookEvent) async {
+        let read = readDevinWaitEnding
+        var lastCheck = wait.askedAt
+
+        while true {
+            try? await Task.sleep(for: devinWaitCheckInterval)
+            guard !Task.isCancelled else { return }
+            let previousCheck = lastCheck
+            lastCheck = Date()
+            let ending = await Task.detached { read(wait, previousCheck) }.value
+            guard !Task.isCancelled, let session = sessionStore.session(for: event.sessionKey) else { return }
+            guard let ending else { continue }
+
+            if ending == .declined {
+                session.recordPostToolUse(tool: event.tool, toolUseId: wait.toolUseId, success: false)
+            }
+            session.clearPendingQuestions()
+            session.updateTask(ending == .approved ? .working : .idle)
+            session.updateProcessingState(isProcessing: ending == .approved)
+            session.resetSleepTimer()
+            devinWaitTasks.removeValue(forKey: event.sessionKey)
+            return
+        }
+    }
+
     private func updateDevinSubagent(_ subagent: DevinSubagent, in session: SessionData) {
         guard var followed = followedDevinSessions[session.sessionKey] else { return }
 
@@ -651,6 +703,7 @@ final class NotchiStateMachine {
         if !keepingTranscriptPosition {
             followedDevinSessions.removeValue(forKey: sessionKey)
         }
+        devinWaitTasks.removeValue(forKey: sessionKey)?.cancel()
         pendingSyncTasks.removeValue(forKey: sessionKey)?.cancel()
         pendingPositionMarks.removeValue(forKey: sessionKey)?.cancel()
         emotionAnalysisTasks.removeValue(forKey: sessionKey)?.cancel()
@@ -924,6 +977,8 @@ final class NotchiStateMachine {
         isProcessAlive = Self.defaultProcessAlive
         readDevinSubagents = { DevinSubagentReader.subagents(ofSession: $0, activeSince: $1) }
         devinSubagentCheckInterval = Self.defaultDevinSubagentCheckInterval
+        readDevinWaitEnding = { DevinWaitReader.ending(of: $0, lastCheck: $1) }
+        devinWaitCheckInterval = Self.defaultDevinWaitCheckInterval
         analyzeEmotion = { prompt in
             await EmotionAnalyzer.shared.analyze(prompt)
         }

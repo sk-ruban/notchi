@@ -197,6 +197,7 @@ final class HookScriptImportIsolationTests: XCTestCase {
     }
 
     private static let maxToolInputTextLength = 2_000
+    private static let waitingForInputStatus = "waiting_for_input"
 
     private func deliver(
         scriptName: String,
@@ -552,6 +553,52 @@ final class HookScriptImportIsolationTests: XCTestCase {
         )
 
         XCTAssertEqual(envelope.toolInput?["content"]?.value as? String, String(longContent.prefix(Self.maxToolInputTextLength)))
+    }
+
+    func testDevinHookKeepsAQuestionWhole() async throws {
+        try skipUnlessStdlibPythonRuns()
+        let longQuestion = String(repeating: "q", count: Self.maxToolInputTextLength * 2)
+
+        let envelope = try await deliverDevinQuestion(longQuestion, sessionId: "devin-long-question")
+
+        let questions = envelope.toolInput?["questions"]?.value as? [[String: Any]]
+        XCTAssertEqual(questions?.first?["question"] as? String, longQuestion)
+    }
+
+    func testDevinHookReportsAQuestionAsWaitingForInput() async throws {
+        try skipUnlessStdlibPythonRuns()
+
+        let envelope = try await deliverDevinQuestion("Red or blue?", sessionId: "devin-question")
+
+        XCTAssertEqual(envelope.status, Self.waitingForInputStatus)
+    }
+
+    private func deliverDevinQuestion(_ question: String, sessionId: String) async throws -> AgentHookEnvelope {
+        try await deliver(
+            scriptName: "notchi-devin-hook",
+            sessionId: sessionId,
+            payload: #"{"hook_event_name":"PreToolUse","session_id":"\#(sessionId)","tool_name":"ask_user_question","tool_use_id":"t1","tool_input":{"questions":[{"question":"\#(question)","header":"Color","options":[{"label":"Red","description":""}]}]}}"#
+        )
+    }
+
+    /// Devin reads a hook's output as its decision, so printing anything could answer for the user.
+    func testDevinHookReportsAPermissionRequestWithoutPrintingAnything() async throws {
+        try skipUnlessStdlibPythonRuns()
+        let recorder = EventRecorder()
+        let socketPath = uniqueSocketPath()
+        try await startServer(at: socketPath, recorder: recorder)
+        let script = try stageScript(named: "notchi-devin-hook", socketPath: socketPath)
+
+        let result = try runHook(
+            script: script,
+            workingDirectory: makeShadowedWorkspace().directory,
+            payload: #"{"hook_event_name":"PermissionRequest","session_id":"devin-permission","tool_name":"exec","tool_use_id":"t1","tool_input":{"command":"touch hello.txt"}}"#
+        )
+
+        _ = await waitUntil(timeout: 2) { await !recorder.snapshot().isEmpty }
+        let statuses = await recorder.snapshot().map(\.status)
+        XCTAssertEqual(statuses, [Self.waitingForInputStatus])
+        XCTAssertEqual(result.standardOutput, "")
     }
 
     func testClaudeHookKeepsAskUserQuestionInputWhole() async throws {

@@ -41,7 +41,7 @@ nonisolated enum AgentProvider: String, Codable, CaseIterable, Hashable, Sendabl
             )
         case .devin:
             ProviderCapabilities(
-                supportsPermissionPrompts: false,
+                supportsPermissionPrompts: true,
                 supportsUsageResumeTriggers: false,
                 supportsPromptEmotionAnalysis: true,
                 supportsDerivedTranscriptFallback: false

@@ -560,6 +560,7 @@ final class AgentProviderAdapterTests: XCTestCase {
             "run_subagent": "Task",
             "webfetch": "WebFetch",
             "todo_write": "TodoWrite",
+            "ask_user_question": "AskUserQuestion",
             "mcp__github__create_issue": "mcp__github__create_issue",
         ]
 
@@ -602,7 +603,7 @@ final class AgentProviderAdapterTests: XCTestCase {
     }
 
     func testDevinAdapterDropsEventsNotchiDoesNotRegisterForDevin() throws {
-        for unregisteredEvent in ["PermissionRequest", "PostCompaction", "Notification"] {
+        for unregisteredEvent in ["PreCompact", "PostCompaction", "Notification"] {
             let envelope = try devinEnvelope(["event": unregisteredEvent, "status": "unknown"])
 
             XCTAssertNil(DevinProviderAdapter().normalize(envelope), unregisteredEvent)

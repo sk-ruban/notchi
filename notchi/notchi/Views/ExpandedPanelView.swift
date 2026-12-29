@@ -601,8 +601,11 @@ struct ExpandedPanelView: View {
     }
 
     static func questionResponseHint(for session: SessionData?) -> String? {
-        guard session?.provider == .codex else { return nil }
-        return String(localized: "Reply directly in the Codex app or CLI")
+        switch session?.provider {
+        case .codex: String(localized: "Reply directly in the Codex app or CLI")
+        case .devin: String(localized: "Reply directly in the Devin app or CLI")
+        case .claude, nil: nil
+        }
     }
 
     static func usageDetailDefaultProvider(

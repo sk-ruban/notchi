@@ -24,6 +24,7 @@ status_map = {
     'SessionEnd': 'ended',
     'PreToolUse': 'running_tool',
     'PostToolUse': 'processing',
+    'PermissionRequest': 'waiting_for_input',
     'Stop': 'waiting_for_input'
 }
 
@@ -46,7 +47,8 @@ PROCESS_TABLE_TIMEOUT_SECONDS = 3
 # Bulky tool input (file contents, diffs) is cut; notchi only shows short fields, and reads command in full.
 MAX_TOOL_INPUT_TEXT = 2000
 UNTRIMMED_TOOL_INPUT_KEYS = ('command',)
-WHOLE_TOOL_INPUT_TOOLS = ('AskUserQuestion',)
+QUESTION_TOOL = 'ask_user_question'
+WHOLE_TOOL_INPUT_TOOLS = (QUESTION_TOOL,)
 
 def process_table():
     import subprocess
@@ -136,6 +138,9 @@ if hook_event == 'Stop':
 tool = input_data.get('tool_name', '')
 if tool:
     output['tool'] = tool
+
+if hook_event == 'PreToolUse' and tool == QUESTION_TOOL:
+    output['status'] = 'waiting_for_input'
 
 tool_id = input_data.get('tool_use_id', '')
 if tool_id:

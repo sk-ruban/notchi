@@ -45,6 +45,8 @@ enum NormalizedAgentEvent: String, CaseIterable, Codable, Sendable {
             .preToolUse
         case "PostToolUse":
             .postToolUse
+        case "PermissionRequest":
+            .permissionRequest
         case "Stop":
             .stop
         case "SessionEnd":

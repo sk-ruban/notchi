@@ -15,6 +15,7 @@ struct DevinProviderAdapter: AgentProviderAdapter {
         "run_subagent": "Task",
         "webfetch": "WebFetch",
         "todo_write": "TodoWrite",
+        "ask_user_question": "AskUserQuestion",
     ]
 
     @discardableResult
