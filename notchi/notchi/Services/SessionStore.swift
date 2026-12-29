@@ -367,8 +367,8 @@ final class SessionStore {
                 )
             }
             session.recordPreToolUse(tool: event.tool, toolInput: toolInput, toolUseId: event.toolUseId, agentId: agentId)
-            // Only Claude has a reading sprite.
-            if event.provider == .claude {
+            // Codex has no reading sprite.
+            if event.provider != .codex {
                 if let tool = event.tool, SessionEvent.webTools.contains(tool) {
                     session.startReading(toolUseId: event.toolUseId, agentId: agentId)
                 } else {

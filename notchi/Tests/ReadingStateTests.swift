@@ -40,12 +40,22 @@ final class ReadingStateTests: XCTestCase {
         XCTAssertEqual(send(.preToolUse, tool: "Read").state.task, .working)
     }
 
-    func testOtherProvidersWebToolsShowWorking() {
-        for provider in [AgentProvider.codex, .devin] {
-            let session = send(.preToolUse, tool: "WebSearch", provider: provider)
+    func testCodexWebToolShowsWorking() {
+        XCTAssertEqual(send(.preToolUse, tool: "WebSearch", provider: .codex).state.task, .working)
+    }
 
-            XCTAssertEqual(session.state.task, .working, provider.rawValue)
-        }
+    func testDevinsWebfetchShowsReading() throws {
+        XCTAssertEqual(try sendDevinWebfetch("PreToolUse").state.task, .reading)
+    }
+
+    func testDevinsFinishedWebfetchShowsWorkingOnceTheMinimumPasses() async throws {
+        SessionData.minimumReadingDuration = Self.shortDuration
+        try sendDevinWebfetch("PreToolUse")
+        let session = try sendDevinWebfetch("PostToolUse")
+
+        _ = await waitUntil(timeout: 2) { session.state.task != .reading }
+
+        XCTAssertEqual(session.state.task, .working)
     }
 
     func testSubagentsWebToolLeavesItsParentWorking() {
@@ -268,17 +278,31 @@ final class ReadingStateTests: XCTestCase {
     }
 
     func testReadingUsesItsOwnSheetInEveryMood() {
-        for emotion in NotchiEmotion.allCases {
-            XCTAssertEqual(
-                NotchiState(task: .reading, emotion: emotion).spriteSheetName,
-                "claude_reading_neutral",
-                emotion.rawValue
-            )
+        let expectedSheets: [(NotchiSpriteFamily, String)] = [
+            (.claude, "claude_reading_neutral"),
+            (.devin, "devin_reading_neutral"),
+        ]
+
+        for (family, expectedSheet) in expectedSheets {
+            for emotion in NotchiEmotion.allCases {
+                XCTAssertEqual(
+                    NotchiState(task: .reading, emotion: emotion, spriteFamily: family).spriteSheetName,
+                    expectedSheet,
+                    emotion.rawValue
+                )
+            }
         }
     }
 
     func testReadingPlaysAtItsOwnSpeed() {
-        XCTAssertEqual(NotchiState(task: .reading).animationFPS, Self.readingFPS, accuracy: 0.0001)
+        for family in [NotchiSpriteFamily.claude, .devin] {
+            XCTAssertEqual(
+                NotchiState(task: .reading, spriteFamily: family).animationFPS,
+                Self.readingFPS,
+                accuracy: 0.0001,
+                family.rawValue
+            )
+        }
     }
 
     private func miniTasks(of session: SessionData) -> [NotchiTask] {
@@ -309,6 +333,21 @@ final class ReadingStateTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: envelope)
         let event = try ClaudeProviderAdapter().normalize(JSONDecoder().decode(AgentHookEnvelope.self, from: data))
         return try SessionStore.shared.process(XCTUnwrap(event))
+    }
+
+    /// Goes through the adapter, so it covers the tool name Devin sends. Devin's docs list no tool id.
+    @discardableResult
+    private func sendDevinWebfetch(_ event: String) throws -> SessionData {
+        let data = try JSONSerialization.data(withJSONObject: [
+            "provider": "devin",
+            "session_id": "reading",
+            "cwd": "/tmp",
+            "event": event,
+            "status": event == "PreToolUse" ? "running_tool" : "processing",
+            "tool": "webfetch",
+        ])
+        let hookEvent = try DevinProviderAdapter().normalize(JSONDecoder().decode(AgentHookEnvelope.self, from: data))
+        return try SessionStore.shared.process(XCTUnwrap(hookEvent))
     }
 
     @discardableResult
