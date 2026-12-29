@@ -7,7 +7,7 @@ final class DevinHookInstallerTests: XCTestCase {
     private static let legacyClaudeCommand = "/Users/me/.claude/hooks/notchi-hook.sh"
     private static let foreignCommand = "/usr/local/bin/audit-hook.sh"
     private static let devinSupportedEvents: Set<String> = [
-        "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop",
+        "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PermissionRequest", "Stop",
     ]
     private static let ownerOnlyPermissions: Int16 = 0o600
 

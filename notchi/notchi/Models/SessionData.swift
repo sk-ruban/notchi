@@ -64,6 +64,7 @@ final class SessionData: Identifiable {
     private(set) var pendingQuestionResponseContext: PendingQuestionResponseContext?
     /// The subagent whose card is pending; nil when the card is the session's own.
     private(set) var pendingQuestionAgentId: String?
+    private(set) var pendingQuestionToolUseId: String?
     private(set) var subagents: [String: Subagent] = [:]
     /// Subagents that finished since the last prompt, kept for the activity feed.
     private var finishedSubagents: [String: Subagent] = [:]
@@ -607,11 +608,13 @@ final class SessionData: Identifiable {
     func setPendingQuestions(
         _ questions: [PendingQuestion],
         responseContext: PendingQuestionResponseContext? = nil,
-        agentId: String? = nil
+        agentId: String? = nil,
+        toolUseId: String? = nil
     ) {
         pendingQuestions = questions
         pendingQuestionResponseContext = responseContext
         pendingQuestionAgentId = agentId
+        pendingQuestionToolUseId = toolUseId
         lastActivity = Date()
     }
 
@@ -619,6 +622,7 @@ final class SessionData: Identifiable {
         pendingQuestions = []
         pendingQuestionResponseContext = nil
         pendingQuestionAgentId = nil
+        pendingQuestionToolUseId = nil
     }
 
     /// The subagent whose card is pending, while it's still tracked; a card left by a vanished one counts as the session's own.

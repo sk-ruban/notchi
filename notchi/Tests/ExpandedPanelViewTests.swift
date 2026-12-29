@@ -385,15 +385,18 @@ final class ExpandedPanelViewTests: XCTestCase {
         )
     }
 
-    func testCodexQuestionPromptShowsDirectReplyHint() {
-        let claude = SessionData(sessionId: "claude-question-session", provider: .claude, cwd: "/tmp/project")
-        let codex = SessionData(sessionId: "codex-question-session", provider: .codex, cwd: "/tmp/project")
+    func testQuestionPromptShowsWhereToReplyWhenNotchiCannotAnswer() {
+        let expectedHints: [(AgentProvider, String?)] = [
+            (.claude, nil),
+            (.codex, "Reply directly in the Codex app or CLI"),
+            (.devin, "Reply directly in the Devin app or CLI"),
+        ]
 
-        XCTAssertNil(ExpandedPanelView.questionResponseHint(for: claude))
-        XCTAssertEqual(
-            ExpandedPanelView.questionResponseHint(for: codex),
-            "Reply directly in the Codex app or CLI"
-        )
+        for (provider, expectedHint) in expectedHints {
+            let session = SessionData(sessionId: "question-session", provider: provider, cwd: "/tmp/project")
+
+            XCTAssertEqual(ExpandedPanelView.questionResponseHint(for: session), expectedHint, provider.rawValue)
+        }
     }
 
     func testMixedProviderSessionsUseSelectedProviderResetLabelPrefix() {

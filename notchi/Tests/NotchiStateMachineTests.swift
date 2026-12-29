@@ -398,13 +398,176 @@ final class NotchiStateMachineTests: XCTestCase {
     private static let compactionRefreshTimeout: TimeInterval = 10
     private static let devinSubagentInput = ["description": AnyCodable("Count txt files"), "is_background": AnyCodable(true)]
 
+    func testDevinPermissionRequestShowsWaiting() {
+        let session = startDevinWait(.permissionRequest, tool: "Bash", input: Self.devinCommandInput)
+
+        XCTAssertEqual(session?.task, .waiting)
+    }
+
+    func testDevinQuestionShowsItsTextOnACard() {
+        let session = startDevinWait(.preToolUse, tool: "AskUserQuestion", input: Self.devinQuestionInput)
+
+        XCTAssertEqual(session?.pendingQuestions.map(\.question), ["Red or blue?"])
+    }
+
+    func testAnsweredDevinQuestionShowsWorking() throws {
+        let session = try XCTUnwrap(startDevinWait(.preToolUse, tool: "AskUserQuestion", input: Self.devinQuestionInput))
+
+        sendDevin(.postToolUse, to: session.sessionKey, tool: "AskUserQuestion", toolUseId: Self.devinWaitToolUseId)
+
+        XCTAssertEqual(session.task, .working)
+    }
+
+    func testApprovedDevinCommandShowsWorkingBeforeItFinishes() async {
+        NotchiStateMachine.shared.readDevinWaitEnding = { _, _ in .approved }
+        let session = startDevinWait(.permissionRequest, tool: "Bash", input: Self.devinCommandInput)
+
+        _ = await waitUntil(timeout: 2) { session?.task != .waiting }
+
+        XCTAssertEqual(session?.task, .working)
+    }
+
+    func testDeclinedDevinRequestShowsIdle() async {
+        NotchiStateMachine.shared.readDevinWaitEnding = { _, _ in .declined }
+        let session = startDevinWait(.permissionRequest, tool: "Bash", input: Self.devinCommandInput)
+
+        _ = await waitUntil(timeout: 2) { session?.task != .waiting }
+
+        XCTAssertEqual(session?.task, .idle)
+    }
+
+    func testDeclinedDevinRequestShowsAsFailedInTheActivityFeed() async {
+        NotchiStateMachine.shared.readDevinWaitEnding = { _, _ in .declined }
+        let session = startDevinWait(.permissionRequest, tool: "Bash", input: Self.devinCommandInput)
+
+        _ = await waitUntil(timeout: 2) { session?.task != .waiting }
+
+        XCTAssertEqual(session?.recentEvents.map(\.status), [.error])
+    }
+
+    func testUnansweredDevinRequestKeepsWaiting() async {
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        NotchiStateMachine.shared.readDevinWaitEnding = { _, _ in
+            checks.withLock { $0 += 1 }
+            return nil
+        }
+        let session = startDevinWait(.permissionRequest, tool: "Bash", input: Self.devinCommandInput)
+
+        _ = await waitUntil(timeout: 2) { checks.withLock { $0 } >= 3 }
+
+        XCTAssertEqual(session?.task, .waiting)
+    }
+
+    func testDevinsNextEventStopsTheChecksOnItsWait() async throws {
+        let checks = OSAllocatedUnfairLock(initialState: 0)
+        NotchiStateMachine.shared.readDevinWaitEnding = { _, _ in
+            checks.withLock { $0 += 1 }
+            return nil
+        }
+        let session = try XCTUnwrap(startDevinWait(.permissionRequest, tool: "Bash", input: Self.devinCommandInput))
+        _ = await waitUntil(timeout: 2) { checks.withLock { $0 } >= 1 }
+
+        sendDevin(.postToolUse, to: session.sessionKey, tool: "Bash", toolUseId: Self.devinWaitToolUseId)
+        // A check already under way when the event arrives may still land.
+        try await Task.sleep(for: .milliseconds(60))
+        let checksOnceItEnded = checks.withLock { $0 }
+        try await Task.sleep(for: .milliseconds(200))
+
+        XCTAssertEqual(checks.withLock { $0 }, checksOnceItEnded)
+    }
+
+    func testCancellingADevinCardFromTheNotchKeepsItWaiting() throws {
+        let session = try XCTUnwrap(startDevinWait(.permissionRequest, tool: "Bash", input: Self.devinCommandInput))
+
+        SessionStore.shared.cancelPendingQuestion(in: session.sessionKey)
+
+        XCTAssertEqual(session.task, .waiting)
+    }
+
+    // Devin reports a subagent's tool calls as if its parent made them.
+    func testDevinSubagentsToolCallLeavesItsParentWaiting() throws {
+        let session = try XCTUnwrap(startDevinWait(.permissionRequest, tool: "Bash", input: Self.devinCommandInput))
+
+        sendDevin(.preToolUse, to: session.sessionKey, tool: "Glob", toolUseId: "subagent-call")
+        sendDevin(.postToolUse, to: session.sessionKey, tool: "Glob", toolUseId: "subagent-call")
+
+        XCTAssertEqual(session.task, .waiting)
+    }
+
+    func testRequestDeclinedAfterADevinSubagentsToolCallShowsIdle() async throws {
+        let isDeclined = OSAllocatedUnfairLock(initialState: false)
+        NotchiStateMachine.shared.readDevinWaitEnding = { _, _ in isDeclined.withLock { $0 } ? .declined : nil }
+        let session = try XCTUnwrap(startDevinWait(.permissionRequest, tool: "Bash", input: Self.devinCommandInput))
+        sendDevin(.postToolUse, to: session.sessionKey, tool: "Glob", toolUseId: "subagent-call")
+
+        isDeclined.withLock { $0 = true }
+        _ = await waitUntil(timeout: 2) { session.task == .idle }
+
+        XCTAssertEqual(session.task, .idle)
+    }
+
+    func testDevinPermissionCheckWatchesItsProcess() async {
+        let watched = await approvalProcessIdWhileDevinWaits(withSubagentRunning: false)
+
+        XCTAssertEqual(watched, Self.devinProcessId)
+    }
+
+    /// The subagent's own commands would look like the approved one starting.
+    func testDevinPermissionCheckSkipsItsProcessWhileASubagentRuns() async {
+        let watched = await approvalProcessIdWhileDevinWaits(withSubagentRunning: true)
+
+        XCTAssertNil(watched)
+    }
+
+    private func approvalProcessIdWhileDevinWaits(withSubagentRunning hasSubagent: Bool) async -> Int? {
+        let waits = OSAllocatedUnfairLock(initialState: [DevinWait]())
+        NotchiStateMachine.shared.devinWaitCheckInterval = .milliseconds(20)
+        NotchiStateMachine.shared.readDevinWaitEnding = { wait, _ in
+            waits.withLock { $0.append(wait) }
+            return nil
+        }
+        let sessionKey = ProviderSessionKey(provider: .devin, rawSessionId: "devin-process-\(UUID().uuidString)")
+        sendDevin(.userPromptSubmitted, to: sessionKey, processId: Self.devinProcessId)
+        if hasSubagent {
+            SessionStore.shared.session(for: sessionKey)?.startSubagent(id: "agent-1", type: nil)
+        }
+        sendDevin(.permissionRequest, to: sessionKey, tool: "Bash", toolUseId: Self.devinWaitToolUseId, input: Self.devinCommandInput)
+        let checked = await waitUntil(timeout: 2) { waits.withLock { !$0.isEmpty } }
+        XCTAssertTrue(checked, "precondition: the wait was checked")
+        return waits.withLock { $0.first?.approvalProcessId }
+    }
+
+    /// The test's own process, so the process monitor doesn't end the session.
+    private static let devinProcessId = Int(getpid())
+    private static let devinWaitToolUseId = "asked-call"
+    private static let devinCommandInput = ["command": AnyCodable("touch hello.txt")]
+    private static let devinQuestionInput = [
+        "questions": AnyCodable([["question": "Red or blue?", "header": "Color", "options": [["label": "Red", "description": ""]]]]),
+    ]
+
+    /// Sends what Devin sends when it needs the user: the tool call, then, for a permission, the request.
+    private func startDevinWait(
+        _ event: NormalizedAgentEvent,
+        tool: String,
+        input: [String: AnyCodable]
+    ) -> SessionData? {
+        NotchiStateMachine.shared.devinWaitCheckInterval = .milliseconds(20)
+        let sessionKey = ProviderSessionKey(provider: .devin, rawSessionId: "devin-wait-\(UUID().uuidString)")
+        sendDevin(.preToolUse, to: sessionKey, tool: tool, toolUseId: Self.devinWaitToolUseId, input: input)
+        if event == .permissionRequest {
+            sendDevin(.permissionRequest, to: sessionKey, tool: tool, toolUseId: Self.devinWaitToolUseId, input: input)
+        }
+        return SessionStore.shared.session(for: sessionKey)
+    }
+
     private func sendDevin(
         _ event: NormalizedAgentEvent,
         to sessionKey: ProviderSessionKey,
         tool: String? = nil,
         toolUseId: String? = nil,
         input: [String: AnyCodable]? = nil,
-        spawnedAgentId: String? = nil
+        spawnedAgentId: String? = nil,
+        processId: Int? = nil
     ) {
         NotchiStateMachine.shared.handleEvent(HookEvent(
             provider: .devin,
@@ -416,6 +579,7 @@ final class NotchiStateMachineTests: XCTestCase {
             tool: tool,
             toolInput: input,
             toolUseId: toolUseId,
+            devinProcessId: processId,
             spawnedAgentId: spawnedAgentId
         ))
     }

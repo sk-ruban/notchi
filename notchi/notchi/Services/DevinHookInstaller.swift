@@ -14,6 +14,7 @@ struct DevinHookInstaller {
         "UserPromptSubmit",
         "PreToolUse",
         "PostToolUse",
+        "PermissionRequest",
         "Stop",
     ]
 

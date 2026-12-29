@@ -380,10 +380,11 @@ final class SessionStore {
                 session.setPendingQuestions(
                     Self.parseQuestions(from: event.toolInput),
                     responseContext: Self.buildQuestionResponseContext(for: event, kind: .askUserQuestion),
-                    agentId: agentId
+                    agentId: agentId,
+                    toolUseId: event.toolUseId
                 )
             } else {
-                Self.settlePendingQuestion(in: session, afterToolEventFrom: agentId)
+                Self.settlePendingQuestion(in: session, after: event)
             }
 
         case .permissionRequest:
@@ -395,7 +396,8 @@ final class SessionStore {
                 session.setPendingQuestions(
                     Self.parseQuestions(from: event.toolInput),
                     responseContext: Self.buildQuestionResponseContext(for: event, kind: .askUserQuestion),
-                    agentId: agentId
+                    agentId: agentId,
+                    toolUseId: event.toolUseId
                 )
             } else {
                 let question = Self.buildPermissionQuestion(
@@ -408,7 +410,8 @@ final class SessionStore {
                 session.setPendingQuestions(
                     [question],
                     responseContext: Self.buildQuestionResponseContext(for: event, kind: .permissionRequest),
-                    agentId: agentId
+                    agentId: agentId,
+                    toolUseId: event.toolUseId
                 )
             }
 
@@ -427,7 +430,7 @@ final class SessionStore {
             }
             session.recordPostToolUse(tool: event.tool, toolUseId: event.toolUseId, success: success, agentId: agentId)
             session.finishReading(toolUseId: event.toolUseId, agentId: agentId)
-            Self.settlePendingQuestion(in: session, afterToolEventFrom: agentId)
+            Self.settlePendingQuestion(in: session, after: event)
 
         case .stop:
             if let runningSubagents = event.runningSubagents {
@@ -467,7 +470,12 @@ final class SessionStore {
 
     /// A tool event means its agent moved past any card it raised. The parent keeps waiting while
     /// another agent's card is open; otherwise its own events mean it's working.
-    private static func settlePendingQuestion(in session: SessionData, afterToolEventFrom agentId: String?) {
+    private static func settlePendingQuestion(in session: SessionData, after event: HookEvent) {
+        // Devin reports its subagents' tool calls as the session's own, so only the call it asked about settles its card.
+        if event.provider == .devin, !session.pendingQuestions.isEmpty, event.toolUseId != session.pendingQuestionToolUseId {
+            return
+        }
+        let agentId = event.agentId
         let settledOwnCard = session.isPendingQuestion(ownedBy: agentId)
         if settledOwnCard {
             session.clearPendingQuestions()
@@ -947,8 +955,10 @@ final class SessionStore {
 
     @discardableResult
     func cancelPendingQuestion(in sessionKey: ProviderSessionKey) -> Bool {
+        // Devin can only be answered in Devin, so its card stays until it is.
         guard let session = sessions[sessionKey],
-              !session.pendingQuestions.isEmpty else {
+              !session.pendingQuestions.isEmpty,
+              session.provider != .devin else {
             return false
         }
 

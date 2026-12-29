@@ -612,8 +612,7 @@ struct NotchContentView: View {
             await startLaunchWave()
         }
         .onReceive(NotificationCenter.default.publisher(for: .notchiShouldCollapse)) { _ in
-            if let activeSession, !activeSession.pendingQuestions.isEmpty {
-                sessionStore.cancelPendingQuestion(in: activeSession.sessionKey)
+            if let activeSession, sessionStore.cancelPendingQuestion(in: activeSession.sessionKey) {
                 return
             }
             panelManager.collapse()

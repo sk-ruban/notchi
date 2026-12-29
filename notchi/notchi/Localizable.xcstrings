@@ -7817,6 +7817,40 @@
         }
       }
     },
+    "Reply directly in the Devin app or CLI" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devin アプリまたは CLI で直接返信してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devin 앱 또는 CLI에서 직접 응답해 주세요"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trả lời trực tiếp trong ứng dụng Devin hoặc CLI"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请直接在 Devin 应用或 CLI 中回复"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請直接在 Devin 應用程式或 CLI 中回覆"
+          }
+        }
+      }
+    },
     "Report an Issue" : {
       "localizations" : {
         "ja" : {
