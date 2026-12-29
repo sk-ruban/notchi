@@ -152,17 +152,26 @@ final class SessionDataTests: XCTestCase {
         )
     }
 
-    func testDevinSobFallsBackToDevinSadSheet() {
-        let state = NotchiState(task: .idle, emotion: .sob, spriteFamily: .devin)
+    func testDevinMoodsUseTheirOwnSheets() {
+        let expectedSheets: [(NotchiState, String)] = [
+            (NotchiState(task: .idle, emotion: .sob, spriteFamily: .devin), "devin_idle_sob"),
+            (NotchiState(task: .working, emotion: .happy, spriteFamily: .devin), "devin_working_happy"),
+            (NotchiState(task: .working, emotion: .sad, spriteFamily: .devin), "devin_working_sad"),
+            (NotchiState(task: .working, emotion: .sob, spriteFamily: .devin), "devin_working_sob"),
+            (NotchiState(task: .waiting, emotion: .happy, spriteFamily: .devin), "devin_waiting_happy"),
+            (NotchiState(task: .waiting, emotion: .sad, spriteFamily: .devin), "devin_waiting_sad"),
+            (NotchiState(task: .waiting, emotion: .sob, spriteFamily: .devin), "devin_waiting_sob"),
+        ]
 
-        XCTAssertEqual(state.spriteSheetName, "devin_idle_sad")
+        for (state, expectedSheet) in expectedSheets {
+            XCTAssertEqual(state.spriteSheetName, expectedSheet)
+        }
     }
 
-    func testDevinEmotionalWorkingAndWaitingFallBackToNeutralSheets() {
+    func testDevinMoodsWithoutTheirOwnSheetUseTheClosestOne() {
         let expectedSheets: [(NotchiState, String)] = [
-            (NotchiState(task: .working, emotion: .happy, spriteFamily: .devin), "devin_working_neutral"),
-            (NotchiState(task: .working, emotion: .sob, spriteFamily: .devin), "devin_working_neutral"),
-            (NotchiState(task: .waiting, emotion: .sad, spriteFamily: .devin), "devin_waiting_neutral"),
+            (NotchiState(task: .working, emotion: .elated, spriteFamily: .devin), "devin_working_happy"),
+            (NotchiState(task: .waiting, emotion: .elated, spriteFamily: .devin), "devin_waiting_happy"),
             (NotchiState(task: .sleeping, emotion: .happy, spriteFamily: .devin), "devin_sleeping_neutral"),
         ]
 
@@ -176,6 +185,14 @@ final class SessionDataTests: XCTestCase {
             (NotchiState(task: .idle, spriteFamily: .devin), 7),
             (NotchiState(task: .idle, emotion: .elated, spriteFamily: .devin), 17),
             (NotchiState(task: .working, spriteFamily: .devin), 4),
+            // A mood with another frame count would play its pose at another speed.
+            (NotchiState(task: .working, emotion: .happy, spriteFamily: .devin), 4),
+            (NotchiState(task: .working, emotion: .sad, spriteFamily: .devin), 4),
+            (NotchiState(task: .working, emotion: .sob, spriteFamily: .devin), 4),
+            (NotchiState(task: .waiting, emotion: .happy, spriteFamily: .devin), 6),
+            (NotchiState(task: .waiting, emotion: .sad, spriteFamily: .devin), 6),
+            (NotchiState(task: .waiting, emotion: .sob, spriteFamily: .devin), 6),
+            (NotchiState(task: .idle, emotion: .sob, spriteFamily: .devin), 7),
             (NotchiState(task: .compacting, spriteFamily: .devin), 8),
             (NotchiState(task: .waving, spriteFamily: .devin), 24),
         ]
