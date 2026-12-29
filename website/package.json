@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "terrain": "node scripts/generate-terrain.mjs",
+    "icons": "node scripts/generate-feature-icons.mjs"
   },
   "dependencies": {
     "astro": "^7.5.2",
