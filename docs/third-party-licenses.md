@@ -21,6 +21,9 @@ is the `bot` icon from [Lucide](https://lucide.dev) (`lucide-static` 1.77.0),
 licensed under the ISC License. Its stroke color was set to black so it renders
 as a template image; the artwork is otherwise unchanged.
 
+The website demo's icons in `website/src/demo/icons.ts` are also from Lucide
+(`lucide-static` 1.96.0), unchanged apart from being inlined.
+
     ISC License
 
     Copyright (c) 2026 Lucide Icons and Contributors
