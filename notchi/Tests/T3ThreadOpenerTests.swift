@@ -36,6 +36,13 @@ final class T3ThreadOpenerTests: XCTestCase {
         )
     }
 
+    func testLinkToAThreadOnAnotherMacNamesThatMac() {
+        XCTAssertEqual(
+            T3ThreadOpener.threadURL(threadId: Fixture.threadId, environmentId: Fixture.environmentId)?.absoluteString,
+            Fixture.threadLink
+        )
+    }
+
     func testThereIsNoLinkWithoutAMachineId() throws {
         let emptyFile = try makeEnvironmentIdFile("\n")
 

@@ -138,6 +138,8 @@ struct PanelSettingsView: View {
             ClaudeAccountSettingsView(accountId: id)
         case .devinCloud:
             DevinCloudSettingsView()
+        case .t3Remote:
+            T3RemoteSettingsView()
         }
     }
 
@@ -223,7 +225,7 @@ struct PanelSettingsView: View {
                 CodexHookSetupView(
                     setup: codexSetup,
                     isChecking: isCheckingCodex,
-                    hasSession: hasCodexSession,
+                    hasSession: Self.hasReceivedCodexActivity(sessions: sessionStore.sortedSessions),
                     isApproving: isApprovingCodex,
                     approvalFailed: codexApprovalFailed,
                     approve: approveCodexHooks,
@@ -235,6 +237,7 @@ struct PanelSettingsView: View {
             }
             hookProviderRow(for: .devin, status: devinHooksStatus)
             devinCloudRow
+            t3RemoteRow
         }
         .padding(.vertical, SettingsLayout.pickerInset)
         .background(TerminalColors.subtleBackground)
@@ -256,20 +259,53 @@ struct PanelSettingsView: View {
 
     /// Cloud sessions come from Devin's API, not hooks, so the row opens its token screen and has no switch.
     private var devinCloudRow: some View {
-        Button(action: { path.append(.devinCloud) }) {
+        connectionRow(
+            dotColor: AgentProvider.devin.accentColor,
+            title: DevinCloudSessionInfo.providerName,
+            badge: devinCloudBadge,
+            screen: .devinCloud
+        )
+    }
+
+    /// Threads on another Mac come from T3 Code there, so the row opens its pairing screen and has no switch.
+    private var t3RemoteRow: some View {
+        let badge = T3RemoteService.shared.status.badge
+        return connectionRow(
+            dotColor: TerminalColors.primaryText,
+            title: T3RemoteThreadInfo.appName,
+            detail: T3RemoteService.shared.machineName,
+            badge: StatusBadge(text: badge.text, color: badge.color),
+            screen: .t3Remote
+        )
+    }
+
+    private func connectionRow(
+        dotColor: Color,
+        title: String,
+        detail: String? = nil,
+        badge: StatusBadge,
+        screen: SettingsScreen
+    ) -> some View {
+        Button(action: { path.append(screen) }) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(AgentProvider.devin.accentColor)
+                    .fill(dotColor)
                     .frame(width: Self.providerDotSize * SettingsLayout.scale, height: Self.providerDotSize * SettingsLayout.scale)
 
-                Text(verbatim: DevinCloudSessionInfo.providerName)
-                    .panelFont(size: 11)
-                    .foregroundColor(TerminalColors.primaryText)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(verbatim: title)
+                        .foregroundColor(TerminalColors.primaryText)
+                    if let detail {
+                        Text(verbatim: detail)
+                            .foregroundColor(TerminalColors.secondaryText)
+                    }
+                }
+                .panelFont(size: 11)
+                .lineLimit(1)
 
                 Spacer()
 
-                statusBadge(devinCloudBadge)
+                statusBadge(badge)
 
                 Image(systemName: "chevron.right")
                     .panelFont(size: 9, weight: .semibold)
@@ -595,8 +631,9 @@ struct PanelSettingsView: View {
         }
     }
 
-    private var hasCodexSession: Bool {
-        sessionStore.sortedSessions.contains { $0.provider == .codex }
+    /// Whether this Mac's Codex hooks work, which a thread on another Mac doesn't show.
+    static func hasReceivedCodexActivity(sessions: [SessionData]) -> Bool {
+        sessions.contains { $0.provider == .codex && $0.t3RemoteThread == nil }
     }
 
     private func codexSetupBadge(includeProvider: Bool = false) -> StatusBadge {

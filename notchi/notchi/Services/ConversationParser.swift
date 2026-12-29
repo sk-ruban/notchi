@@ -466,11 +466,14 @@ actor ConversationParser {
             return nil
         }
 
-        // Codex names subagents by path, e.g. "/root/count_txt".
-        let name = (item["agent_path"] as? String)?
-            .split(separator: "/").last?
-            .replacingOccurrences(of: "_", with: " ")
-        return CodexSubagent(threadId: threadId, name: name.map { $0.prefix(1).uppercased() + $0.dropFirst() })
+        return CodexSubagent(threadId: threadId, name: (item["agent_path"] as? String).flatMap(codexSubagentName(fromPath:)))
+    }
+
+    /// Codex names subagents by path, e.g. "/root/count_txt".
+    nonisolated static func codexSubagentName(fromPath path: String) -> String? {
+        path.split(separator: "/").last
+            .map { $0.replacingOccurrences(of: "_", with: " ") }
+            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
     }
 
     /// Finds a thread's transcript in the same sessions folder as `transcriptPath`. Codex files transcripts

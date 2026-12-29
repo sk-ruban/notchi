@@ -19,6 +19,13 @@ struct PendingQuestion {
     }
 }
 
+extension PendingQuestion: Equatable {
+    static func == (lhs: PendingQuestion, rhs: PendingQuestion) -> Bool {
+        lhs.question == rhs.question && lhs.header == rhs.header
+            && lhs.options.elementsEqual(rhs.options) { $0.label == $1.label && $0.description == $1.description }
+    }
+}
+
 @MainActor
 @Observable
 final class SessionData: Identifiable {
@@ -88,8 +95,10 @@ final class SessionData: Identifiable {
     private(set) var devinProcessId: Int?
     /// Set for a session on Devin's servers, which has no local process or folder.
     private(set) var devinCloudSession: DevinCloudSessionInfo?
+    /// Set for a T3 Code thread on another Mac, which has no local process, transcript or folder.
+    private(set) var t3RemoteThread: T3RemoteThreadInfo?
     /// The prompt `showConversation` last put in the feed.
-    @ObservationIgnored private var conversationPromptId: String?
+    @ObservationIgnored private var conversationPrompt: (id: String?, text: String?) = (nil, nil)
     private(set) var codexProcessId: Int?
     private(set) var codexOrigin: CodexOrigin?
     private(set) var hostBundleIdentifier: String?
@@ -107,7 +116,7 @@ final class SessionData: Identifiable {
     static let maxPendingSubagentSpawns = 32
     private static let maxFinishedSubagents = 32
     private static let storedPromptMaxLength = 2000
-    static let maxAssistantMessages = 10
+    nonisolated static let maxAssistantMessages = 10
     static let defaultSleepDelay: Duration = .seconds(300)
     static var sleepDelay = defaultSleepDelay
     static let defaultMinimumReadingDuration: Duration = .seconds(5)
@@ -118,12 +127,19 @@ final class SessionData: Identifiable {
     static var maximumReadingDuration = defaultMaximumReadingDuration
 
     var projectName: String {
-        devinCloudSession == nil ? Self.projectName(forDirectory: cwd) : DevinCloudSessionInfo.providerName
+        if devinCloudSession != nil { return DevinCloudSessionInfo.providerName }
+        if t3RemoteThread != nil { return T3RemoteThreadInfo.appName }
+        return Self.projectName(forDirectory: cwd)
     }
 
     /// The name its provider gave the session, shown in place of the project.
     var providerSessionName: String? {
-        claudeSessionName ?? devinCloudSession?.title
+        claudeSessionName ?? devinCloudSession?.title ?? t3RemoteThread?.title
+    }
+
+    /// notchi can come across a thread on another Mac long after its prompt, so T3 Code says when the work began.
+    var workingSince: Date? {
+        t3RemoteThread?.workingSince ?? promptSubmitTime
     }
 
     // T3 Code runs project-less threads in `<base>/scratch/<date>-<prompt words>-<id>`, where <id> is the
@@ -541,6 +557,12 @@ final class SessionData: Identifiable {
         gitPullRequest = info.pullRequest
     }
 
+    func updateT3RemoteThread(_ info: T3RemoteThreadInfo) {
+        t3RemoteThread = info
+        gitBranch = info.branch
+        gitPullRequest = info.pullRequest
+    }
+
     private static func isValidProcessId(_ processId: Int) -> Bool {
         processId > 0 && processId <= Int(pid_t.max)
     }
@@ -872,26 +894,25 @@ final class SessionData: Identifiable {
         }
     }
 
-    /// Replaces the feed with the newest exchange of a Devin cloud session, whose conversation
-    /// arrives whole from Devin's API in place of hook events. A new prompt restarts its timer.
+    /// Replaces the feed with the newest exchange of a Devin cloud session or a T3 Code thread on another
+    /// Mac, whose conversation arrives whole in place of hook events. A new prompt restarts its timer.
     func showConversation(promptId: String?, prompt: String?, replies: [AssistantMessage]) {
-        if promptId != conversationPromptId {
-            conversationPromptId = promptId
+        if promptId != conversationPrompt.id || prompt != conversationPrompt.text {
+            conversationPrompt = (promptId, prompt)
             recordUserPrompt(prompt)
         }
         let replies = Array(replies.suffix(Self.maxAssistantMessages))
-        guard recentAssistantMessages.map(\.id) != replies.map(\.id) else { return }
+        guard !Self.isSameText(recentAssistantMessages, replies) else { return }
         recentAssistantMessages = replies
         lastActivity = Date()
     }
 
-    /// Replaces what a Devin cloud subagent, running or finished, shows of its own conversation.
+    /// Replaces what a subagent of such a session, running or finished, shows of its own conversation.
     func showSubagentConversation(id: String, prompt: String?, replies: [AssistantMessage]) {
         let replies = Array(replies.suffix(Self.maxAssistantMessages))
-        let replyIds = replies.map(\.id)
         // Asked on every poll; an unchanged conversation must not redraw the panel.
         func shows(_ subagent: Subagent) -> Bool {
-            subagent.prompt == prompt && subagent.replies.map(\.id) == replyIds
+            subagent.prompt == prompt && Self.isSameText(subagent.replies, replies)
         }
         if let subagent = subagents[id], !shows(subagent) {
             subagents[id]?.prompt = prompt
@@ -901,6 +922,10 @@ final class SessionData: Identifiable {
             finishedSubagents[id]?.prompt = prompt
             finishedSubagents[id]?.replies = replies
         }
+    }
+
+    private static func isSameText(_ lhs: [AssistantMessage], _ rhs: [AssistantMessage]) -> Bool {
+        lhs.elementsEqual(rhs) { $0.id == $1.id && $0.text == $1.text }
     }
 
     func recordAssistantMessages(_ messages: [AssistantMessage]) {

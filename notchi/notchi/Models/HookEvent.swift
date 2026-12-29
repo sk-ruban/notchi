@@ -203,6 +203,8 @@ struct HookEvent: Sendable {
     let t3DelegatedThreadId: String?
     /// Set when the session runs on Devin's servers and notchi follows it through Devin's API.
     let devinCloudSession: DevinCloudSessionInfo?
+    /// Set when the session is a T3 Code thread on another Mac, which notchi follows through T3 Code.
+    let t3RemoteThread: T3RemoteThreadInfo?
 
     nonisolated var sessionId: String {
         sessionKey.stableId
@@ -243,7 +245,8 @@ struct HookEvent: Sendable {
         t3ThreadId: String? = nil,
         rexPaneId: String? = nil,
         t3DelegatedThreadId: String? = nil,
-        devinCloudSession: DevinCloudSessionInfo? = nil
+        devinCloudSession: DevinCloudSessionInfo? = nil,
+        t3RemoteThread: T3RemoteThreadInfo? = nil
     ) {
         self.provider = provider
         self.sessionKey = ProviderSessionKey(provider: provider, rawSessionId: rawSessionId)
@@ -276,6 +279,7 @@ struct HookEvent: Sendable {
         self.rexPaneId = rexPaneId
         self.t3DelegatedThreadId = t3DelegatedThreadId
         self.devinCloudSession = devinCloudSession
+        self.t3RemoteThread = t3RemoteThread
     }
 }
 

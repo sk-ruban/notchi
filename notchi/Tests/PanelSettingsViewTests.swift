@@ -84,4 +84,13 @@ final class PanelSettingsViewTests: XCTestCase {
             .setup
         )
     }
+
+    @MainActor
+    func testCodexThreadOnAnotherMacIsNotActivityFromThisMacsCodex() {
+        let remote = SessionData(sessionId: "remote", provider: .codex, cwd: "")
+        remote.updateT3RemoteThread(T3RemoteThread(id: "remote", title: "Fix it", providerInstanceId: "codex", status: "running")
+            .info(environmentId: "env-mini"))
+
+        XCTAssertFalse(PanelSettingsView.hasReceivedCodexActivity(sessions: [remote]))
+    }
 }

@@ -538,7 +538,7 @@ struct ExpandedPanelView: View {
                     WorkingIndicatorView(
                         state: state,
                         workingVerb: currentSpinnerVerb,
-                        workingSince: effectiveSession?.promptSubmitTime,
+                        workingSince: effectiveSession?.workingSince,
                         color: effectiveSession.map(SessionColorStore.shared.accentColor(for:)) ?? TerminalColors.claudeOrange
                     )
                 }
@@ -601,7 +601,10 @@ struct ExpandedPanelView: View {
     }
 
     static func questionResponseHint(for session: SessionData?) -> String? {
-        switch session?.provider {
+        if session?.t3RemoteThread != nil {
+            return String(localized: "Reply in T3 Code")
+        }
+        return switch session?.provider {
         case .codex: String(localized: "Reply directly in the Codex app or CLI")
         case .devin: String(localized: "Reply directly in the Devin app or CLI")
         case .claude, nil: nil
@@ -642,7 +645,7 @@ struct ExpandedPanelView: View {
                                 if let branch = session.gitBranch {
                                     GitBranchLabel(branch: branch)
                                 }
-                                // Without a branch, only a Devin cloud session has one.
+                                // Without a branch, only a session that runs elsewhere has one.
                                 if let pullRequest = session.gitPullRequest {
                                     GitPullRequestLabel(pullRequest: pullRequest)
                                         .layoutPriority(1)

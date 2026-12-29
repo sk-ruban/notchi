@@ -112,6 +112,18 @@ final class ClaudeUsageServicesTests: XCTestCase {
         XCTAssertEqual(account?.directory.lastPathComponent, ".claude-personal")
     }
 
+    func testUsageBesideAThreadOnAnotherMacIsTheMostRecentlyActiveAccounts() throws {
+        let (accounts, home) = try makeAccounts()
+        accounts.noteSession(directory: home.appendingPathComponent(".claude-personal"), rawConfigDir: nil)
+        let remote = SessionData(sessionId: "remote", provider: .claude, cwd: "")
+        remote.updateT3RemoteThread(T3RemoteThread(id: "remote", title: "Fix it", providerInstanceId: "claudeAgent", status: "running")
+            .info(environmentId: "env-mini"))
+
+        let account = makeRegistry().account(forSession: remote, accounts: accounts)
+
+        XCTAssertEqual(account?.directory.lastPathComponent, ".claude-personal")
+    }
+
     func testDefaultAccountUsesTheSharedService() {
         let registry = makeRegistry()
 

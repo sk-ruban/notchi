@@ -73,8 +73,9 @@ final class ClaudeUsageServices {
     }
 
     /// The Claude account a session belongs to, or the most recently active one without a Claude session.
+    /// Nothing says which account a thread on another Mac uses, so it counts as no session.
     func account(forSession session: SessionData?, accounts: ClaudeAccountStore = .shared) -> ClaudeAccount? {
-        if let session, session.provider == .claude {
+        if let session, session.provider == .claude, session.t3RemoteThread == nil {
             return accounts.account(forSessionDirectory: session.claudeConfigDirectory)
         }
         return accounts.mostRecentlyActiveAccount

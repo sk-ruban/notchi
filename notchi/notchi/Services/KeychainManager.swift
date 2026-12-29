@@ -17,6 +17,7 @@ nonisolated enum KeychainManager {
     private static let anthropicApiKeyAccount = "anthropicApiKey"
     private static let openAIApiKeyAccount = "openAIApiKey"
     private static let devinCloudTokenAccount = "devinCloudToken"
+    private static let t3RemotePairingAccount = "t3RemotePairing"
     private static let recentCredentialCacheTTL: TimeInterval = 5
     private static let securityCLIBackoffInterval: TimeInterval = 60
     private static let securityCLITimeout: TimeInterval = 2
@@ -101,6 +102,23 @@ nonisolated enum KeychainManager {
             return saveString(token, service: notchiService, account: devinCloudTokenAccount)
         }
         return deleteItem(service: notchiService, account: devinCloudTokenAccount)
+    }
+
+    // MARK: - T3 Code Pairing
+
+    static func getT3RemotePairing() -> T3RemotePairing? {
+        readString(service: notchiService, account: t3RemotePairingAccount, allowInteraction: false)
+            .flatMap { try? JSONDecoder().decode(T3RemotePairing.self, from: Data($0.utf8)) }
+    }
+
+    /// Returns whether the Keychain accepted the change.
+    @discardableResult
+    static func setT3RemotePairing(_ pairing: T3RemotePairing?) -> Bool {
+        guard let pairing else {
+            return deleteItem(service: notchiService, account: t3RemotePairingAccount)
+        }
+        guard let data = try? JSONEncoder().encode(pairing) else { return false }
+        return saveString(String(decoding: data, as: UTF8.self), service: notchiService, account: t3RemotePairingAccount)
     }
 
     // MARK: - Cached OAuth Token

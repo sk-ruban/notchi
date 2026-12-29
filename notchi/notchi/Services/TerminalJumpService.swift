@@ -48,6 +48,11 @@ struct TerminalJumpService {
             return Self.devinDesktopSessionURL(sessionId: session.rawSessionId).map(openURL) ?? false
         }
 
+        if session.t3RemoteThread != nil {
+            guard let openThread = t3ThreadOpenAction(session) else { return false }
+            return show(openThread, orActivate: { false })
+        }
+
         if let processId = Self.hostBackedProcessId(for: session),
            let hostProcessId = terminalProcessID(hosting: processId) {
             if let showSession = showAction(for: session, in: bundleIdentifierForProcess(hostProcessId)) {

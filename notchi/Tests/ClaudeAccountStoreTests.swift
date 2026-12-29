@@ -590,4 +590,18 @@ final class ClaudeAccountStoreTests: XCTestCase {
 
         XCTAssertTrue(makeStore().showsAccountBadges)
     }
+
+    func testOnlySessionsOfThisMacGetAnAccountBadge() throws {
+        try makeAccount(".claude")
+        try makeAccount(".claude-personal")
+        accountsWithHooks = [".claude", ".claude-personal"]
+        let store = makeStore()
+        let local = SessionData(sessionId: "local", provider: .claude, cwd: "/tmp")
+        let remote = SessionData(sessionId: "remote", provider: .claude, cwd: "")
+        remote.updateT3RemoteThread(T3RemoteThread(id: "remote", title: "Fix it", providerInstanceId: "claudeAgent", status: "running")
+            .info(environmentId: "env-mini"))
+
+        XCTAssertEqual(store.badgeAccount(for: local)?.directory.lastPathComponent, ".claude")
+        XCTAssertNil(store.badgeAccount(for: remote))
+    }
 }
