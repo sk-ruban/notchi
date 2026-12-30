@@ -4,17 +4,24 @@ import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
 ---
 
-<Base title="Privacy Policy — Notchi" description="Notchi privacy policy. Your data stays on your Mac.">
+<Base title="Privacy Policy — Notchi" description="Notchi privacy policy. What stays on your Mac, and what leaves it only if you turn it on.">
   <Nav />
   <article class="legal">
     <h1>Privacy Policy</h1>
-    <p class="updated">Last updated: March 2025</p>
+    <p class="updated">Last updated: December 2026</p>
 
-    <h2>Your data stays on your Mac</h2>
-    <p>Notchi runs entirely on your Mac. It receives Claude Code and Codex events through a local Unix socket and processes everything locally. No code, file paths, or session content ever leaves your device.</p>
+    <h2>The short version</h2>
+    <p>Notchi has no servers that collect your data, no analytics and no accounts. It follows Claude Code, Codex and Devin through a local Unix socket and the logs on your Mac. Your prompts only leave your Mac through mood analysis, described next.</p>
 
-    <h2>API usage tracking</h2>
-    <p>If you connect your Anthropic API key to view usage stats, the app makes requests directly to the Anthropic API to fetch your usage data. No data is sent to Notchi servers.</p>
+    <h2>Mood analysis</h2>
+    <p>Mood analysis is optional. It sends the text of your prompts, shortened if they’re long, to the provider you choose so your mascots can react to them: Anthropic, OpenAI, or an endpoint you enter yourself. It covers prompts from all your agents, uses your own API key, and that provider’s privacy policy applies.</p>
+    <p>You turn it on by adding an API key in Settings. There’s one exception: if the provider is set to Claude, which is the default, with no key added, and Claude Code’s own <code>settings.json</code> contains an <code>ANTHROPIC_AUTH_TOKEN</code>, Notchi uses that token and the endpoint set there. To stop that, choose OpenAI as the provider and leave its key empty.</p>
+
+    <h2>Usage limits and costs</h2>
+    <p>To show your limits, Notchi asks Anthropic and OpenAI for your usage with the logins Claude Code and Codex already keep on your Mac. Costs are worked out on your Mac from your agents’ logs, using public model prices from models.dev. The cost history is saved on your Mac too.</p>
+
+    <h2>Other connections</h2>
+    <p>Notchi reads the public Claude and OpenAI status pages to tell you about outages. If you use GitHub’s <code>gh</code> command, Notchi runs it to find the pull request for your branch. If you connect Devin Cloud, it fetches your sessions and spend from Devin. If you pair another Mac running T3 Code, it connects to that Mac directly.</p>
 
     <h2>Update checks</h2>
     <p>Notchi uses the Sparkle framework to check for updates. This sends your app version and macOS version to check for new releases. No personal information is included.</p>
