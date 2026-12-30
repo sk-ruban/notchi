@@ -50,13 +50,13 @@ final class T3RemoteAPITests: XCTestCase {
 
     // MARK: - Sign-in
 
-    func testSigningInSpendsTheCodeAndAsksOnlyToReadThreads() async throws {
+    func testSigningInSpendsTheCodeAndAsksOnlyToRead() async throws {
         let expectedFields = [
             "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
             "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
             "subject_token": "ABCD2345EFGH",
             "subject_token_type": "urn:t3:params:oauth:token-type:environment-bootstrap",
-            "scope": "orchestration:read",
+            "scope": "orchestration:read diagnostics:read",
             "client_label": "Notchi",
             "client_device_type": "desktop",
             "client_os": "macOS",
@@ -86,7 +86,17 @@ final class T3RemoteAPITests: XCTestCase {
     func testRenewingReturnsTheFreshToken() async throws {
         let token = try await makeAPI().renewToken(of: makePairing(), at: Self.address)
 
-        XCTAssertEqual(token, "token-2")
+        XCTAssertEqual(token.value, "token-2")
+    }
+
+    func testFreshTokenOnlyReadsSpendWhereTheSignInMay() async throws {
+        let allowed = #"{"access_token": "token-2", "scope": "orchestration:read diagnostics:read"}"#
+        let notAllowed = #"{"access_token": "token-2", "scope": "orchestration:read"}"#
+
+        let first = try await makeAPI(body: allowed).renewToken(of: makePairing(), at: Self.address)
+        let second = try await makeAPI(body: notAllowed).renewToken(of: makePairing(), at: Self.address)
+
+        XCTAssertEqual([first.canReadSpend, second.canReadSpend], [true, false])
     }
 
     func testARefusedCodeThrowsCodeRejected() async {

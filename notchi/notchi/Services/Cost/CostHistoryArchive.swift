@@ -48,15 +48,19 @@ nonisolated struct CostHistoryArchive: Codable, Equatable, Sendable {
         caughtUpDay = today
     }
 
+    private mutating func add(_ scanned: DayModelBuckets) {
+        buckets.merge(scanned, uniquingKeysWith: Self.fuller)
+    }
+
     /// A day keeps the count that found more requests, since a log deleted later only makes a scan find fewer,
     /// and then the one that priced more of them. A tie goes to the scan, which has the latest prices.
-    private mutating func add(_ scanned: DayModelBuckets) {
-        buckets.merge(scanned) { savedModels, scannedModels in
-            let saved = savedModels.values.reduce(ModelTokenTotals(), +)
-            let scanned = scannedModels.values.reduce(ModelTokenTotals(), +)
-            return (saved.requestCount, saved.pricedCount) > (scanned.requestCount, scanned.pricedCount)
-                ? savedModels : scannedModels
-        }
+    static func fuller(
+        saved savedModels: [String: ModelTokenTotals], scanned scannedModels: [String: ModelTokenTotals]
+    ) -> [String: ModelTokenTotals] {
+        let saved = savedModels.values.reduce(ModelTokenTotals(), +)
+        let scanned = scannedModels.values.reduce(ModelTokenTotals(), +)
+        return (saved.requestCount, saved.pricedCount) > (scanned.requestCount, scanned.pricedCount)
+            ? savedModels : scannedModels
     }
 }
 

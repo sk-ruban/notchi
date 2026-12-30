@@ -11,6 +11,10 @@ nonisolated enum T3RemoteUpdate: Equatable, Sendable {
     case item(T3RemoteItem)
     /// Took back a followed thread's newest runs, messages and all.
     case rolledBack(threadId: String)
+    /// Every agent T3 Code has set up; sent once at the start and again when one changes, as its limits do.
+    case agents([T3RemoteAgent])
+    /// The answer to asking what the agents spent.
+    case spend(T3RemoteSpend)
     /// A kind notchi has no use for, or that T3 Code added since.
     case other
 }
@@ -22,7 +26,7 @@ nonisolated extension T3RemoteUpdate: Decodable {
     private static let rolledBackStatus = "rolled_back"
 
     private enum CodingKeys: String, CodingKey {
-        case kind, snapshot, projection, thread, threadId, location, event
+        case kind, snapshot, projection, thread, threadId, location, event, config, payload
         case resolvedRoots = "resolvedRepositoryIdentityRoots"
     }
 
@@ -60,8 +64,18 @@ nonisolated extension T3RemoteUpdate: Decodable {
         let payload: Run
     }
 
+    private struct AgentList: Decodable {
+        let providers: [Attempt<T3RemoteAgent>]
+    }
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        guard container.contains(.kind) else {
+            // The feed of T3 Code's own state. It starts with all of it, then sends what changed.
+            let list = try container.decode(AgentList.self, forKey: container.contains(.config) ? .config : .payload)
+            self = .agents(list.providers.compactMap(\.value))
+            return
+        }
         switch try container.decode(String.self, forKey: .kind) {
         case "snapshot" where container.contains(.projection):
             let timeline = try container.decode(Timeline.self, forKey: .projection)
@@ -99,7 +113,7 @@ nonisolated extension T3RemoteUpdate: Decodable {
 nonisolated struct T3RemoteMessage: Equatable, Sendable {
     nonisolated enum Kind: String, Sendable {
         case chunk = "Chunk"
-        /// The request is over; following something only ends when it can't go on.
+        /// The request is over, with its answer if it had one; following something only ends when it can't go on.
         case exit = "Exit"
         /// T3 Code couldn't make sense of what notchi sent.
         case defect = "Defect"
@@ -125,21 +139,28 @@ nonisolated struct T3RemoteMessage: Equatable, Sendable {
 nonisolated extension T3RemoteMessage: Decodable {
     private enum CodingKeys: String, CodingKey {
         case tag = "_tag"
-        case requestId, values
+        case requestId, values, exit
+    }
+
+    private struct Exit: Decodable {
+        let value: T3RemoteSpend
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         kind = Kind(rawValue: try container.decode(String.self, forKey: .tag))
         requestId = try container.decodeIfPresent(String.self, forKey: .requestId)
-        updates = kind == .chunk
-            ? try container.decode([Attempt<T3RemoteUpdate>].self, forKey: .values).compactMap(\.value)
-            : []
+        updates = switch kind {
+        case .chunk: try container.decode([Attempt<T3RemoteUpdate>].self, forKey: .values).compactMap(\.value)
+        // Of the calls that answer once, notchi only reads the answer about spend.
+        case .exit: (try? container.decode(Exit.self, forKey: .exit)).map { [.spend($0.value)] } ?? []
+        case .defect, .pong, nil: []
+        }
     }
 }
 
 /// nil in place of an element that doesn't decode, so one thread in a shape notchi doesn't know can't hide the rest.
-private nonisolated struct Attempt<Value: Decodable>: Decodable {
+nonisolated struct Attempt<Value: Decodable>: Decodable {
     let value: Value?
 
     init(from decoder: Decoder) throws {

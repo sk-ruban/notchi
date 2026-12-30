@@ -1777,6 +1777,41 @@
         }
       }
     },
+    "Pair again to include costs on %@" : {
+      "comment" : "Hint on the icon next to usage that another Mac adds to, when Notchi was paired before it could read costs. The placeholder is that Mac's name.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ のコストを含めるには、もう一度ペアリングしてください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@의 비용을 포함하려면 다시 페어링하세요"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ghép nối lại để tính cả chi phí trên %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新配对以包含%@上的费用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新配對以包含%@上的費用"
+          }
+        }
+      }
+    },
     "Pairing Code" : {
       "comment" : "Field for the one-time code T3 Code gives to pair with it.",
       "localizations" : {
@@ -2934,37 +2969,37 @@
         }
       }
     },
-    "Shows the T3 Code threads running on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, set “Showing access for” to the other Mac, then create a link. Enter its code below with the other Mac's name or IP address. Notchi can only read your threads." : {
-      "comment" : "Explains the T3 Code pairing screen. \"Settings → Sharing & access\" and \"Showing access for\" are what the T3 Code app calls them.",
+    "Shows the threads, usage and costs of T3 Code on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, set “Showing access for” to the other Mac, then create a link. Enter its code below with the other Mac's name or IP address. Costs only include agents with “Show in Usage” turned on in Settings → Providers. Notchi can't change anything there." : {
+      "comment" : "Explains the T3 Code pairing screen. \"Settings → Sharing & access\", \"Showing access for\", \"Show in Usage\" and \"Settings → Providers\" are what the T3 Code app calls them.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別の Mac で実行中の T3 Code スレッドを表示します。この Mac の T3 Code で「Settings → Sharing & access」を開き、「Showing access for」でもう一方の Mac を選んでからリンクを作成してください。そのコードと、もう一方の Mac の名前または IP アドレスを下に入力します。Notchi はスレッドを読み取るだけです。"
+            "value" : "別の Mac の T3 Code のスレッド、使用量、コストを表示します。この Mac の T3 Code で「Settings → Sharing & access」を開き、「Showing access for」でもう一方の Mac を選んでからリンクを作成してください。そのコードと、もう一方の Mac の名前または IP アドレスを下に入力します。コストに含まれるのは、「Settings → Providers」で「Show in Usage」をオンにしたエージェントだけです。Notchi がもう一方の Mac の内容を変更することはありません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다른 Mac에서 실행 중인 T3 Code 스레드를 표시합니다. 이 Mac의 T3 Code에서 Settings → Sharing & access를 열고 “Showing access for”에서 다른 Mac을 선택한 다음 링크를 만드세요. 링크의 코드와 다른 Mac의 이름 또는 IP 주소를 아래에 입력하세요. Notchi는 스레드를 읽기만 합니다."
+            "value" : "다른 Mac에 있는 T3 Code의 스레드, 사용량, 비용을 표시합니다. 이 Mac의 T3 Code에서 Settings → Sharing & access를 열고 “Showing access for”에서 다른 Mac을 선택한 다음 링크를 만드세요. 링크의 코드와 다른 Mac의 이름 또는 IP 주소를 아래에 입력하세요. 비용에는 Settings → Providers에서 “Show in Usage”를 켠 에이전트만 포함됩니다. Notchi는 다른 Mac의 어떤 것도 변경할 수 없습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hiển thị các luồng T3 Code đang chạy trên máy Mac khác. Trong T3 Code trên máy Mac này, mở Settings → Sharing & access, chọn máy Mac kia ở “Showing access for” rồi tạo liên kết. Nhập mã của liên kết cùng tên hoặc địa chỉ IP của máy Mac kia vào bên dưới. Notchi chỉ có thể đọc các luồng của bạn."
+            "value" : "Hiển thị các luồng, mức sử dụng và chi phí của T3 Code trên máy Mac khác. Trong T3 Code trên máy Mac này, mở Settings → Sharing & access, chọn máy Mac kia ở “Showing access for” rồi tạo liên kết. Nhập mã của liên kết cùng tên hoặc địa chỉ IP của máy Mac kia vào bên dưới. Chi phí chỉ gồm các tác nhân đã bật “Show in Usage” trong Settings → Providers. Notchi không thể thay đổi gì trên máy Mac kia."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示在另一台 Mac 上运行的 T3 Code 线程。在本机的 T3 Code 中打开 Settings → Sharing & access，在“Showing access for”中选择那台 Mac，然后创建链接。在下方输入该链接的配对码，以及那台 Mac 的名称或 IP 地址。Notchi 只能读取你的线程。"
+            "value" : "显示另一台 Mac 上 T3 Code 的线程、用量和费用。在本机的 T3 Code 中打开 Settings → Sharing & access，在“Showing access for”中选择那台 Mac，然后创建链接。在下方输入该链接的配对码，以及那台 Mac 的名称或 IP 地址。费用只包含在 Settings → Providers 中开启了“Show in Usage”的代理。Notchi 无法更改那台 Mac 上的任何内容。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "顯示在另一台 Mac 上執行的 T3 Code 執行緒。在本機的 T3 Code 中開啟 Settings → Sharing & access，在「Showing access for」中選擇那台 Mac，然後建立連結。在下方輸入該連結的配對碼，以及那台 Mac 的名稱或 IP 位址。Notchi 只能讀取你的執行緒。"
+            "value" : "顯示另一台 Mac 上 T3 Code 的執行緒、用量和費用。在本機的 T3 Code 中開啟 Settings → Sharing & access，在「Showing access for」中選擇那台 Mac，然後建立連結。在下方輸入該連結的配對碼，以及那台 Mac 的名稱或 IP 位址。費用只包含在 Settings → Providers 中開啟「Show in Usage」的代理。Notchi 無法更改那台 Mac 上的任何內容。"
           }
         }
       }
@@ -6480,6 +6515,41 @@
         }
       }
     },
+    "Includes %@" : {
+      "comment" : "Tooltip of the icon next to usage that another Mac adds to. The placeholder is that Mac's name.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ を含む"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 포함"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bao gồm %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包含%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "包含%@"
+          }
+        }
+      }
+    },
     "Install" : {
       "localizations" : {
         "ja" : {
@@ -9864,6 +9934,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已截斷"
+          }
+        }
+      }
+    },
+    "Turn on “Show in Usage” in T3 Code to include costs on %@" : {
+      "comment" : "Hint on the icon next to usage that another Mac adds to. \"Show in Usage\" is what the T3 Code app calls the setting. The placeholder is that Mac's name.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ のコストを含めるには、T3 Code で「Show in Usage」をオンにしてください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@의 비용을 포함하려면 T3 Code에서 “Show in Usage”를 켜세요"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật “Show in Usage” trong T3 Code để tính cả chi phí trên %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 T3 Code 中开启“Show in Usage”以包含%@上的费用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 T3 Code 中開啟「Show in Usage」以包含%@上的費用"
           }
         }
       }

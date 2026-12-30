@@ -28,12 +28,17 @@ nonisolated struct T3RemoteWebSocket: T3RemoteSocket {
     }
 }
 
-/// One live connection to T3 Code: asks to follow the thread list and some timelines, and hands back what changed.
+/// One live connection to T3 Code: asks to follow the thread list, some timelines and the agents' limits, and hands
+/// back what changed.
 @MainActor
 final class T3RemoteConnection {
     private static let followThreadsCall = "orchestration.subscribeShell"
     private static let followTimelineCall = "orchestration.subscribeThread"
+    private static let followAgentsCall = "subscribeServerConfig"
+    private static let refreshAgentsCall = "server.refreshProviders"
+    private static let spendCall = "server.getUsageSummary"
 
+    let canReadSpend: Bool
     private let socket: any T3RemoteSocket
     private var requestCount = 0
     private var threadListRequestId: String?
@@ -72,8 +77,31 @@ final class T3RemoteConnection {
         let acceptPrunedOffWindowMessages = true
     }
 
-    init(socket: any T3RemoteSocket) {
+    /// Leaves out what only T3 Code's own screens need. The agents come with the rest of its state.
+    private struct AgentListOptions: Encodable {
+        let omitKeybindings = true
+        let workspaceSnapshotsOnDemand = true
+        let providerCatalogsOnDemand = true
+        let providerCatalogDigests = true
+        let providerStatusDeltas = true
+    }
+
+    private struct AgentRefreshOptions: Encodable {
+        let limitsOnly = true
+        let omitProviders = true
+    }
+
+    private struct SpendOptions: Encodable {
+        let sinceDay: String
+        let untilDay: String
+        let timeZone: String
+        /// Another app may have had it counted a moment ago.
+        let maxStaleMs = 60_000
+    }
+
+    init(socket: any T3RemoteSocket, canReadSpend: Bool) {
         self.socket = socket
+        self.canReadSpend = canReadSpend
     }
 
     // The isolated-deinit back-deploy shim aborts on macOS 15; this deinit only releases stored properties.
@@ -83,6 +111,21 @@ final class T3RemoteConnection {
         let id = nextRequestId()
         threadListRequestId = id
         try await send(Request(id: id, tag: Self.followThreadsCall, payload: ThreadListOptions()))
+    }
+
+    func followAgents() async throws {
+        try await send(Request(id: nextRequestId(), tag: Self.followAgentsCall, payload: AgentListOptions()))
+    }
+
+    /// Has T3 Code read the agents' limits again. The followed list brings them.
+    func refreshLimits() async throws {
+        try await send(Request(id: nextRequestId(), tag: Self.refreshAgentsCall, payload: AgentRefreshOptions()))
+    }
+
+    /// Asks what the agents spent from the first day through the last, with days written as 2026-12-29.
+    func askForSpend(from firstDay: String, through lastDay: String, timeZone: String) async throws {
+        let options = SpendOptions(sinceDay: firstDay, untilDay: lastDay, timeZone: timeZone)
+        try await send(Request(id: nextRequestId(), tag: Self.spendCall, payload: options))
     }
 
     /// Follows exactly these threads' timelines, leaving any others it followed before.
@@ -119,7 +162,8 @@ final class T3RemoteConnection {
             case .exit where message.requestId == threadListRequestId, .defect:
                 throw T3RemoteError.unexpectedResponse
             case .exit:
-                // Ending one that notchi left itself matches nothing here.
+                updates += message.updates
+                // Ending one that notchi left itself matches nothing here, nor does a call that only answers once.
                 if let threadId = timelineRequestIds.first(where: { $0.value == message.requestId })?.key {
                     timelineRequestIds[threadId] = nil
                     endedTimelines.insert(threadId)

@@ -2,11 +2,11 @@ import Foundation
 import Observation
 import os
 
-/// Spend that no log on this Mac records, such as Devin's cloud sessions.
+/// Spend that no log on this Mac records, such as Devin's cloud sessions or another Mac's agents.
 nonisolated struct AdditionalSpend: Sendable {
     let buckets: @Sendable () -> DayModelBuckets
-    /// Distinct sessions that spent from the first day through the last.
-    let sessionCount: @Sendable (_ firstDay: String, _ lastDay: String) -> Int
+    /// Distinct sessions that spent from the first day through the last, where the spend comes per session.
+    var sessionCount: (@Sendable (_ firstDay: String, _ lastDay: String) -> Int)?
 }
 
 @MainActor
@@ -195,6 +195,11 @@ final class CostHistoryStore {
         await scanAndPublish(rescanIfBusy: true)
     }
 
+    /// Counts again because the additional spend changed.
+    func refreshAdditionalSpend() async {
+        await scanAndPublish(rescanIfBusy: true)
+    }
+
     /// Overlapping timer ticks are dropped. The post-fetch call instead makes a running scan
     /// go once more, so a scan that began before new pricing arrived is never the last one published.
     @discardableResult
@@ -255,22 +260,29 @@ extension CostHistoryStore {
 
     static let shared = makeStore(
         provider: .claude, pricing: claudePricing, pricingClock: claudePricingClock,
-        projectsRoots: [homeURL(".claude/projects")], cacheFile: "claude.json")
+        projectsRoots: [homeURL(".claude/projects")], cacheFile: "claude.json",
+        additionalSpend: otherMacSpend(sharedWithAccount: ClaudeAccountStore.key(for: sharedClaudeDirectory)))
 
     /// The folder the shared Claude store reads, so the account store can reuse it for that account.
     static let sharedClaudeDirectory = homeURL(".claude")
 
     /// Another Claude account's spend, read from its own config folder.
-    static func claudeAccountStore(projectsRoot: URL, cacheFile: String) -> CostHistoryStore {
+    static func claudeAccountStore(accountKey: String, projectsRoot: URL, cacheFile: String) -> CostHistoryStore {
         makeStore(provider: .claude, pricing: claudePricing, pricingClock: claudePricingClock,
-                  projectsRoots: [projectsRoot], cacheFile: cacheFile)
+                  projectsRoots: [projectsRoot], cacheFile: cacheFile,
+                  additionalSpend: otherMacSpend(sharedWithAccount: accountKey))
+    }
+
+    private static func otherMacSpend(sharedWithAccount key: String) -> AdditionalSpend {
+        AdditionalSpend(buckets: { T3RemoteSpendStore.shared.claudeBuckets(sharedWithLocalAccount: key) })
     }
 
     static let sharedCodex = makeStore(
         provider: .codex, pricing: pricingCatalog(for: .codex),
         pricingClock: PricingRefreshClock(unlistedSinceKey: "codexModelsUnlistedSince"),
         projectsRoots: [homeURL(".codex/sessions"), homeURL(".codex/archived_sessions")],
-        cacheFile: "codex.json")
+        cacheFile: "codex.json",
+        additionalSpend: AdditionalSpend(buckets: { T3RemoteSpendStore.shared.codexBuckets }))
 
     static let sharedDevin = makeStore(
         provider: .devin, pricing: pricingCatalog(for: .devin),

@@ -14,7 +14,7 @@ https://github.com/user-attachments/assets/e417bd40-cae8-47c0-998a-905166cf3513
 - Tracks daily cost and token usage over the last 30 days, 90 days or year, per provider or combined, and keeps the history after the agents delete their logs
 - Supports multiple concurrent sessions, each with its own mascot from the Claude or Codex sprite family
 - Shows running subagents as mini mascots beside their parent, and lets you click into each one's activity
-- Follows [T3 Code](https://github.com/pingdotgg/t3code) threads that run on another Mac
+- Follows [T3 Code](https://github.com/pingdotgg/t3code) threads that run on another Mac, and counts what their agents use and spend
 - Sound effects for events with support for importable custom sounds (optional, auto-muted when terminal is focused)
 - Available in English, 日本語, 简体中文 / 繁體中文, 한국어, and Tiếng Việt (follows your system language)
 - Auto-updates via Sparkle
@@ -53,13 +53,14 @@ Click **Open in Terminal**, enter `/hooks` and approve `notchi-codex-hook.sh` un
 
 ### Follow T3 Code on another Mac
 
-If your agents run on another Mac through T3 Code, Notchi can show their threads on this one:
+If your agents run on another Mac through T3 Code, Notchi can show their threads on this one, and count their usage and costs with this Mac's:
 
 1. In T3 Code on this Mac, open **Settings → Sharing & access** and set **Showing access for** to the Mac your agents run on. Do this first: choosing it in the **Create link** menu instead can make a link for this Mac
 2. Click **Create link**, check that the new link names the Mac your agents run on, and copy its code
 3. In Notchi on this Mac, open **Settings → Providers → T3 Code** and enter the code with that Mac's name or IP address on your network or Tailscale, such as `mac-mini`
+4. To include costs, open **Settings → Providers** in T3 Code, choose the other Mac, and turn on **Show in Usage** for each agent
 
-Clicking a mascot opens its thread in T3 Code on this Mac, so that app has to be connected to the other Mac too. Notchi can read your threads but not change them, so answer questions and approvals in T3 Code.
+Clicking a mascot opens its thread in T3 Code on this Mac, so that app has to be connected to the other Mac too. Notchi can read your threads but not change them, so answer questions and approvals in T3 Code. A Claude account you use on both Macs shows once on the usage page.
 
 ## How it works
 

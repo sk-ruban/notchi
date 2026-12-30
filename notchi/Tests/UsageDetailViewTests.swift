@@ -398,4 +398,68 @@ final class UsageDetailViewTests: XCTestCase {
 
         XCTAssertTrue(view.claudeHasData)
     }
+
+    // MARK: - Another Mac
+
+    private static let otherMacPeriods = [UsagePeriodDisplay(title: "Session", percentUsed: 34, resetText: nil)]
+    private static let staleOtherMacPeriods = [UsagePeriodDisplay(title: "Session", percentUsed: 34, resetText: nil, isStale: true)]
+
+    private func sharedAccount(
+        sessionPercent: Double?, isStale: Bool = false, otherMacPeriods: [UsagePeriodDisplay] = otherMacPeriods
+    ) -> UsageDetailView.ClaudeAccountUsage {
+        let own = account("Work", sessionPercent: sessionPercent)
+        own.usage?.isUsageStale = isStale
+        own.usage?.currentExtraUsage = ExtraUsage(isEnabled: true, monthlyLimit: 50_000, usedCredits: 100, utilization: nil)
+        return .init(id: own.id, name: own.name, color: own.color, usage: own.usage, otherMacShare: .init(periods: otherMacPeriods))
+    }
+
+    private func percents(_ account: UsageDetailView.ClaudeAccountUsage) -> [Int] {
+        usageView(claude: ClaudeUsageService(), accounts: [account]).periods.map(\.percentUsed)
+    }
+
+    func testThisMacsOwnLimitsAreShownWhileTheyAreCurrent() {
+        XCTAssertEqual(percents(sharedAccount(sessionPercent: 3)), [3])
+    }
+
+    func testAnotherMacsLimitsStandInForMissingOrOldOnes() {
+        XCTAssertEqual(percents(sharedAccount(sessionPercent: nil)), [34])
+        XCTAssertEqual(percents(sharedAccount(sessionPercent: 3, isStale: true)), [34])
+    }
+
+    func testOldLimitsOfAnotherMacDoNotReplaceThisMacsOldOnes() {
+        XCTAssertEqual(percents(sharedAccount(sessionPercent: 3, isStale: true, otherMacPeriods: Self.staleOtherMacPeriods)), [3])
+    }
+
+    func testClaudeTabOpensOnTheFirstAccountWithSomethingToShow() {
+        let elsewhere = UsageDetailView.ClaudeAccountUsage(
+            id: "t3-code/claudeAgent", name: "Claude Work", color: .blue, usage: nil, otherMacShare: .init(periods: Self.otherMacPeriods)
+        )
+        let view = usageView(claude: ClaudeUsageService(), accounts: [account("Default", sessionPercent: nil), elsewhere])
+
+        XCTAssertEqual(view.periods.map(\.percentUsed), [34])
+    }
+
+    func testOnlyNumbersThatCountAnotherMacAreMarked() {
+        let accounts = [account("Personal", sessionPercent: 3), sharedAccount(sessionPercent: 3)]
+        let shares = ["Personal", "Work", UsageDetailView.allClaudeAccountsId].map { id in
+            usageView(claude: ClaudeUsageService(), accounts: accounts, initialAccountId: id).otherMacShares.count
+        }
+
+        XCTAssertEqual(shares, [0, 1, 1])
+    }
+
+    func testCodexUsedOnlyOnAnotherMacShowsItsLimits() {
+        let view = UsageDetailView(
+            claudeUsage: ClaudeUsageService(), codexUsage: CodexUsageService(),
+            devinUsage: DevinUsageService(readUsage: { _ in nil }),
+            costStore: CostHistoryStore { _ in [:] },
+            codexCostStore: CostHistoryStore(provider: .codex) { _ in [:] },
+            devinCostStore: CostHistoryStore(provider: .devin) { _ in [:] },
+            defaultProvider: .claude,
+            otherMac: .init(name: "Mac mini", codexShare: .init(periods: Self.otherMacPeriods))
+        )
+
+        XCTAssertEqual(view.tabs, [.provider(.codex)])
+        XCTAssertEqual(view.periods.map(\.percentUsed), [34])
+    }
 }

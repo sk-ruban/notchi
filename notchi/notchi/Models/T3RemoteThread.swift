@@ -117,11 +117,7 @@ nonisolated extension T3RemoteThread {
     /// nil for an agent notchi has no mascot for.
     var provider: AgentProvider? {
         // T3 Code names a second copy of an agent `<kind>_<label>`.
-        switch providerInstanceId.prefix(while: { $0 != "_" }) {
-        case "claudeAgent": .claude
-        case "codex": .codex
-        default: nil
-        }
+        AgentProvider(t3AgentKind: providerInstanceId.prefix { $0 != "_" })
     }
 
     var isSubagent: Bool {

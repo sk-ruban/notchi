@@ -45,12 +45,13 @@ final class ClaudeAccountStoreTests: XCTestCase {
 
     /// Only `refresh` reads hooks through the default check, which it does on the main thread.
     private func makeStore(
+        defaultFolder: String = ".claude",
         hasNotchiHooks: (@Sendable (URL) -> Bool)? = nil,
         refreshes: Bool = true
     ) -> ClaudeAccountStore {
         let store = ClaudeAccountStore(
             home: home,
-            defaultDirectory: { [home] in home!.appendingPathComponent(".claude", isDirectory: true) },
+            defaultDirectory: { [home] in home!.appendingPathComponent(defaultFolder, isDirectory: true) },
             defaults: defaults,
             setClaudeHooksEnabled: { [unowned self] enabled in claudeHooksEnabled = enabled },
             removeSharedScript: { [unowned self] in sharedScriptRemovals += 1 },
@@ -77,6 +78,38 @@ final class ClaudeAccountStoreTests: XCTestCase {
 
     private func account(_ folder: String, in store: ClaudeAccountStore) throws -> ClaudeAccount {
         try XCTUnwrap(store.accounts.first { $0.directory.lastPathComponent == folder })
+    }
+
+    // MARK: - Sign-ins
+
+    func testDefaultAccountKeepsItsSignInDetailsInTheHomeFolder() throws {
+        try makeAccount(".claude")
+        try makeAccount(".claude-personal")
+        let store = makeStore()
+
+        let files = try [".claude", ".claude-personal"].map { store.settingsFile(for: try account($0, in: store)).path }
+
+        XCTAssertEqual(files, ["\(home.path)/.claude.json", "\(home.path)/.claude-personal/.claude.json"])
+    }
+
+    func testDefaultAccountInAFolderOfItsOwnKeepsItsSignInDetailsThere() throws {
+        try makeAccount(".claude")
+        try makeAccount(".claude-work")
+        let store = makeStore(defaultFolder: ".claude-work")
+
+        let files = try [".claude-work", ".claude"].map { store.settingsFile(for: try account($0, in: store)).path }
+
+        XCTAssertEqual(files, ["\(home.path)/.claude-work/.claude.json", "\(home.path)/.claude.json"])
+    }
+
+    func testFolderNamedInASessionHasItsSignInDetailsEvenIfItIsTheUsualOne() throws {
+        // As with CLAUDE_CONFIG_DIR=~/.claude, which makes Claude Code keep them in the folder after all.
+        let folder = try makeAccount(".claude")
+        let store = makeStore()
+
+        store.noteSession(directory: folder, rawConfigDir: folder.path)
+
+        XCTAssertEqual(store.settingsFile(for: try account(".claude", in: store)).path, "\(home.path)/.claude/.claude.json")
     }
 
     // MARK: - Finding accounts
