@@ -22,6 +22,16 @@ final class NotchPanelManager {
             height: notchRect.height
         )
     }
+    /// Covers the closed notch as it's drawn, so the ring and the mascot at its ends take clicks all the way across.
+    static func makeNotchRect(notchSize: CGSize, screenFrame: CGRect) -> CGRect {
+        let width = NotchContentView.closedWidth(notchSize: notchSize)
+        return CGRect(
+            x: screenFrame.midX - width / 2,
+            y: screenFrame.maxY - notchSize.height,
+            width: width,
+            height: notchSize.height
+        )
+    }
     private static func makeCollapsedHoverRect(baseRect: CGRect) -> CGRect {
         CGRect(
             x: baseRect.minX - collapsedHoverHorizontalInset,
@@ -167,17 +177,7 @@ final class NotchPanelManager {
         screenHasNotch = screen.hasNotch
         systemNotchPath = screen.notchPath
 
-        let notchCenterX = screenFrame.origin.x + screenFrame.width / 2
-        let sideWidth = max(0, newNotchSize.height - 12) + 24
-        let notchTotalWidth = newNotchSize.width + sideWidth
-
-        notchRect = CGRect(
-            x: notchCenterX - notchTotalWidth / 2,
-            y: screenFrame.maxY - newNotchSize.height,
-            width: notchTotalWidth,
-            height: newNotchSize.height
-        )
-
+        notchRect = Self.makeNotchRect(notchSize: newNotchSize, screenFrame: screenFrame)
         compactNotchRect = Self.makeCompactNotchRect(notchSize: newNotchSize, notchRect: notchRect)
 
         visibleScreenHeight = screen.visibleFrame.height
@@ -188,7 +188,7 @@ final class NotchPanelManager {
 
         let panelSize = NotchConstants.panelSize(scale: panelScale)
         panelRect = CGRect(
-            x: notchCenterX - panelSize.width / 2,
+            x: screenFrame.midX - panelSize.width / 2,
             y: screenFrame.maxY - panelSize.height,
             width: panelSize.width,
             height: panelSize.height
