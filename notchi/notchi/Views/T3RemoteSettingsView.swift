@@ -29,12 +29,12 @@ struct T3RemoteSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
-            Text("Shows the threads, usage and costs of T3 Code on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, set “Showing access for” to the other Mac, then create a link. Enter its code below with the other Mac's name or IP address. Costs only include agents with “Show in Usage” turned on in Settings → Providers. Notchi can't change anything there.")
-                .panelFont(size: 11)
-                .foregroundColor(TerminalColors.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            paragraph("Shows the threads, usage and costs of T3 Code on another Mac. Notchi can't change anything there.")
 
             if needsPairing {
+                paragraph("To connect, run this on that Mac, in Terminal or in the terminal of a T3 Code thread there. Then enter the code it prints and the Mac's name or IP address.")
+                pairingCommand
+                CopyCommandButton(command: T3RemoteAPI.pairingCommand)
                 SettingsRowView(icon: "desktopcomputer", title: "Address") {
                     field($address, placeholder: Self.addressPlaceholder)
                 }
@@ -48,6 +48,7 @@ struct T3RemoteSettingsView: View {
                 }
                 .disabled(!canPair)
             } else {
+                paragraph("Costs only include agents with “Show in Usage” turned on in T3 Code, under Settings → Providers.")
                 SettingsRowView(icon: "desktopcomputer", title: LocalizedStringKey(service.machineName ?? "")) {
                     let badge = service.status.badge
                     SettingsStatusBadge(text: badge.text, color: badge.color)
@@ -69,6 +70,26 @@ struct T3RemoteSettingsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onChange(of: address) { _, text in useLink(in: text) }
         .onChange(of: code) { _, text in useLink(in: text) }
+    }
+
+    private func paragraph(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .panelFont(size: 11)
+            .foregroundColor(TerminalColors.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var pairingCommand: some View {
+        // Word joiners keep a line from breaking between an option's dashes and its name.
+        Text(verbatim: T3RemoteAPI.pairingCommand.replacingOccurrences(of: "--", with: "-\u{2060}-\u{2060}"))
+            .panelFont(size: 10, design: .monospaced)
+            .foregroundColor(TerminalColors.primaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, SettingsLayout.fieldHorizontalPadding)
+            .padding(.vertical, SettingsLayout.fieldVerticalPadding)
+            .background(Color.white.opacity(0.06))
+            .cornerRadius(6)
     }
 
     private func field(_ text: Binding<String>, placeholder: String, isSecret: Bool = false) -> some View {
@@ -149,7 +170,7 @@ struct T3RemoteSettingsView: View {
     static func message(for error: Error) -> String {
         switch error as? T3RemoteError {
         case .codeRejected:
-            String(localized: "The other Mac didn't accept that code. It may have expired, been used already or be for a different Mac. Create a new one and check that it names the right Mac.")
+            String(localized: "The other Mac didn't accept that code. It may have expired, been used already or be for a different Mac. Run the command there again to get a new one.")
         case .unencryptedAddress:
             String(localized: "Use an https:// address for a Mac outside your network.")
         case .thisMac:

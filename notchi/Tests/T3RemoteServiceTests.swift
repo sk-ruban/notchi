@@ -480,6 +480,15 @@ final class T3RemoteServiceTests: XCTestCase {
         XCTAssertEqual(service.machineName, "Mac mini")
     }
 
+    func testPairingAcceptsTheWholeLineTheCommandPrints() async throws {
+        let service = makeService(server: Server())
+        addTeardownBlock { await service.stop() }
+
+        try await service.pair(address: "100.80.1.2", code: "Token: ABCD2345EFGH")
+
+        XCTAssertEqual(service.machineName, "Mac mini")
+    }
+
     func testPairingWithThisMacIsRefusedWithoutSpendingTheCode() async {
         let server = Server(environmentId: Self.localEnvironmentId)
 
@@ -988,6 +997,7 @@ private nonisolated final class Server: Sendable {
                 guard !self.isDown, let url = request.url else { throw T3RemoteError.connectionLost }
                 let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
                 let isRenewal = body.contains("subject_token=token-1")
+                let isRefused = isRenewal ? self.isSignInRevoked : url.path.contains("oauth") && !body.contains("subject_token=ABCD2345EFGH")
                 if url.path.contains("oauth") {
                     self.state.withLock { state in
                         if isRenewal { state.renewals += 1 } else { state.spentCodes += 1 }
@@ -1000,7 +1010,7 @@ private nonisolated final class Server: Sendable {
                 }
                 let response = HTTPURLResponse(
                     url: url,
-                    statusCode: isRenewal && self.isSignInRevoked ? 401 : 200,
+                    statusCode: isRefused ? 401 : 200,
                     httpVersion: nil,
                     headerFields: nil
                 )

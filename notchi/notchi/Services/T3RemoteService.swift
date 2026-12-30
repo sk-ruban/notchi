@@ -110,7 +110,7 @@ final class T3RemoteService {
               environment.capabilities?.accessTokenRenewal == true else { throw T3RemoteError.unsupportedVersion }
 
         let key = T3DeviceKey()
-        let token = try await api.signIn(code: code.trimmingCharacters(in: .whitespacesAndNewlines), at: address, key: key)
+        let token = try await api.signIn(code: T3PairingLink.code(in: code), at: address, key: key)
         let pairing = T3RemotePairing(
             address: savedAddress,
             environmentId: environment.environmentId,

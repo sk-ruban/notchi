@@ -9,7 +9,6 @@ struct CodexHookSetupView: View {
     let approvalFailed: Bool
     let approve: () -> Void
     let recheck: () -> Void
-    @State private var copied = false
     @State private var launchFailed = false
     @State private var isLaunching = false
     @Environment(\.panelScale) private var panelScale
@@ -55,12 +54,7 @@ struct CodexHookSetupView: View {
                     Button("Open in Terminal", action: openTerminal)
                         .buttonStyle(SetupButtonStyle())
                         .disabled(isLaunching)
-                    Button(copied ? "Copied" : "Copy Command") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(command, forType: .string)
-                        copied = true
-                    }
-                    .buttonStyle(SetupButtonStyle())
+                    CopyCommandButton(command: command)
                 }
 
                 if setup?.readiness != .approved {

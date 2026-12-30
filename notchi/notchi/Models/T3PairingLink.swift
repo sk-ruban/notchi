@@ -27,6 +27,7 @@ nonisolated struct T3PairingLink: Equatable, Sendable {
     private static let appLinkParameter = "pairingUrl"
     private static let hostParameter = "host"
     private static let codeParameter = "token"
+    private static let printedCodeLabel = "Token:"
 
     init(address: String, code: String) {
         self.address = address
@@ -53,6 +54,11 @@ nonisolated struct T3PairingLink: Equatable, Sendable {
               let host = components.host else { return nil }
         let port = components.port.map { ":\($0)" } ?? ""
         self.init(address: components.value(of: Self.hostParameter) ?? "\(scheme)://\(host)\(port)", code: code)
+    }
+
+    /// The code in what the user pasted, which may be the whole line T3 Code's command prints it on.
+    static func code(in text: String) -> String {
+        text.replacingOccurrences(of: printedCodeLabel, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
