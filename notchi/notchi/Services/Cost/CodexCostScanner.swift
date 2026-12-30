@@ -18,8 +18,11 @@ nonisolated final class CodexCostScanner {
 
     nonisolated deinit {}
 
+    private static let sessionMetaMarker = LogLineMarker(#""type":"session_meta""#)
     private static let turnContextMarker = LogLineMarker(#""turn_context""#)
     private static let tokenCountMarker = LogLineMarker(#""token_count""#)
+    // A fork copies usage milliseconds apart, even in a 300 MB log. A model takes longer than this to reply.
+    private static let longestPauseWhileCopying: TimeInterval = 0.5
 
     nonisolated func scan(cache input: CostUsageCache, now: Date) -> CostUsageCache {
         var cache = input
@@ -70,30 +73,60 @@ nonisolated final class CodexCostScanner {
                                        into buckets: inout DayModelBuckets)
         -> (offset: Int64, resume: CostUsageCache.CodexResume, dedupKeys: [String]) {
         var currentModel = resume?.model
+        var copiedHistory = resume?.copiedHistory
         var runningBaseline: (input: Int, cached: Int, output: Int)?
         if let i = resume?.baseInput, let c = resume?.baseCached, let o = resume?.baseOutput {
             runningBaseline = (i, c, o)
         }
 
+        var ownHeader: Data?
+        var isPastHeaders = startOffset > 0
         var dedupKeys: [String] = []
         let consumed = CostLogFiles.forEachLine(in: url, from: startOffset) { line in
+            // A log opens with its session's header. When a fork copied its parent's history, the parent's
+            // header comes next, then that history.
+            if !isPastHeaders, Self.sessionMetaMarker.occurs(in: line) {
+                if let ownHeader {
+                    copiedHistory = copiedHistory ?? Self.copiedHistory(inForkWithHeader: ownHeader)
+                } else {
+                    ownHeader = Data(line)
+                }
+                return
+            }
+            isPastHeaders = true
             if let dedupKey = handleLine(line, sinceKey: sinceKey, cutoffDay: cutoffDay, currentModel: &currentModel,
-                                         runningBaseline: &runningBaseline, seen: &seen, models: &models,
-                                         into: &buckets) {
+                                         copiedHistory: &copiedHistory, runningBaseline: &runningBaseline,
+                                         seen: &seen, models: &models, into: &buckets) {
                 dedupKeys.append(dedupKey)
             }
         }
-        return (consumed, resumeState(currentModel, runningBaseline), dedupKeys)
+        // Headers alone don't tell yet whether copied history follows, so the next scan reads them again.
+        return (isPastHeaders ? consumed : startOffset,
+                CostUsageCache.CodexResume(model: currentModel, baseInput: runningBaseline?.input,
+                                           baseCached: runningBaseline?.cached, baseOutput: runningBaseline?.output,
+                                           copiedHistory: copiedHistory),
+                dedupKeys)
     }
 
-    nonisolated private func resumeState(_ model: String?,
-                                         _ baseline: (input: Int, cached: Int, output: Int)?) -> CostUsageCache.CodexResume {
-        CostUsageCache.CodexResume(model: model, baseInput: baseline?.input,
-                                   baseCached: baseline?.cached, baseOutput: baseline?.output)
+    private static func copiedHistory(inForkWithHeader header: Data) -> CostUsageCache.CodexCopiedHistory? {
+        guard let obj = (try? JSONSerialization.jsonObject(with: header)) as? [String: Any],
+              let payload = obj["payload"] as? [String: Any],
+              let createdAt = (payload["timestamp"] as? String).flatMap(CostLogLine.date(fromTimestamp:)),
+              let writtenAt = (obj["timestamp"] as? String).flatMap(CostLogLine.date(fromTimestamp:)) else { return nil }
+        return .init(forkedAt: Int64((createdAt.timeIntervalSince1970 * 1_000).rounded()),
+                     latestCopy: writtenAt.timeIntervalSince1970)
+    }
+
+    /// When a turn began, in milliseconds since 1970: the first 48 bits of its id, a version 7 UUID.
+    /// Nil for turns from before February 2026, which have no id.
+    private static func startTime(ofTurn id: String) -> Int64? {
+        guard let uuid = UUID(uuidString: id)?.uuid, uuid.6 >> 4 == 7 else { return nil }
+        return [uuid.0, uuid.1, uuid.2, uuid.3, uuid.4, uuid.5].reduce(0) { $0 << 8 | Int64($1) }
     }
 
     nonisolated private func handleLine(_ line: UnsafeRawBufferPointer, sinceKey: String, cutoffDay: [UInt8],
                                         currentModel: inout String?,
+                                        copiedHistory: inout CostUsageCache.CodexCopiedHistory?,
                                         runningBaseline: inout (input: Int, cached: Int, output: Int)?,
                                         seen: inout Set<String>, models: inout ModelPricingLookup,
                                         into buckets: inout DayModelBuckets) -> String? {
@@ -105,9 +138,13 @@ nonisolated final class CodexCostScanner {
               let type_ = obj["type"] as? String else { return nil }
 
         if type_ == "turn_context" {
-            if let payload = obj["payload"] as? [String: Any],
-               let model = payload["model"] as? String {
+            let payload = obj["payload"] as? [String: Any]
+            if let model = payload?["model"] as? String {
                 currentModel = model
+            }
+            if let forkedAt = copiedHistory?.forkedAt,
+               let start = (payload?["turn_id"] as? String).flatMap(Self.startTime(ofTurn:)), start >= forkedAt {
+                copiedHistory = nil
             }
             return nil
         }
@@ -118,33 +155,39 @@ nonisolated final class CodexCostScanner {
               let ts = obj["timestamp"] as? String,
               let date = CostLogLine.date(fromTimestamp: ts) else { return nil }
 
+        guard let info = payload["info"] as? [String: Any] else { return nil }
+        let last = (info["last_token_usage"] as? [String: Any]).map(tokens)
+        let total = (info["total_token_usage"] as? [String: Any]).map(tokens)
+
+        let baseline = runningBaseline
+        if let total {
+            // Codex writes its running total again when only something else changed, such as the rate limits.
+            if let baseline, total == baseline { return nil }
+            runningBaseline = total
+        }
+        if let history = copiedHistory {
+            let time = date.timeIntervalSince1970
+            if time - history.latestCopy < Self.longestPauseWhileCopying {
+                copiedHistory?.latestCopy = time
+                return nil
+            }
+            copiedHistory = nil
+        }
+
         let dayKey = dayKey(date)
         guard dayKey >= sinceKey else { return nil }
 
-        guard let info = payload["info"] as? [String: Any] else { return nil }
-        let last = info["last_token_usage"] as? [String: Any]
-        let total = info["total_token_usage"] as? [String: Any]
-
         let delta: (input: Int, cached: Int, output: Int)
         if let last {
-            delta = (intval(last["input_tokens"]), intval(last["cached_input_tokens"]), intval(last["output_tokens"]))
+            delta = last
         } else if let total {
-            let totalTuple = (intval(total["input_tokens"]), intval(total["cached_input_tokens"]), intval(total["output_tokens"]))
-            if let baseline = runningBaseline {
-                delta = (
-                    max(0, totalTuple.0 - baseline.input),
-                    max(0, totalTuple.1 - baseline.cached),
-                    max(0, totalTuple.2 - baseline.output)
-                )
-            } else {
-                delta = totalTuple
-            }
+            delta = (
+                max(0, total.input - (baseline?.input ?? 0)),
+                max(0, total.cached - (baseline?.cached ?? 0)),
+                max(0, total.output - (baseline?.output ?? 0))
+            )
         } else {
             return nil
-        }
-
-        if let total {
-            runningBaseline = (intval(total["input_tokens"]), intval(total["cached_input_tokens"]), intval(total["output_tokens"]))
         }
 
         if delta.input == 0, delta.cached == 0, delta.output == 0 { return nil }
@@ -171,6 +214,10 @@ nonisolated final class CodexCostScanner {
             output: mappedOutput, costNanos: nanos, requestCount: 1, pricedCount: cost == nil ? 0 : 1)
         buckets[dayKey] = dayModels
         return dedupKey
+    }
+
+    nonisolated private func tokens(_ usage: [String: Any]) -> (input: Int, cached: Int, output: Int) {
+        (intval(usage["input_tokens"]), intval(usage["cached_input_tokens"]), intval(usage["output_tokens"]))
     }
 
     nonisolated private func intval(_ v: Any?) -> Int { (v as? NSNumber)?.intValue ?? 0 }

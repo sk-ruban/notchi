@@ -100,6 +100,25 @@ final class SavedCostHistoryTests: XCTestCase {
         XCTAssertEqual(store.report(over: .year)?.windowTokens, expectedInput)
     }
 
+    func testCodexUsageAnEarlierVersionCountedTwiceIsCountedAgain() async throws {
+        let yesterday = Self.daysAgo(1)
+        let counted = [DailyCostReport.dayKey(yesterday, calendar: .current): ["gpt-5.5": ModelTokenTotals(output: 14, requestCount: 2)]]
+        CostUsageCacheStore.save(CostUsageCache(
+            version: CostUsageCache.currentVersion, files: [:], buckets: counted, timeZoneIdentifier: TimeZone.current.identifier), to: cacheURL)
+        let folder = root.appendingPathComponent("projects")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("""
+            {"timestamp":"\(ISO8601DateFormatter().string(from: yesterday))","type":"event_msg","payload":{"type":"token_count",\
+            "info":{"last_token_usage":{"output_tokens":7},"total_token_usage":{"output_tokens":7}}}}
+
+            """.utf8).write(to: folder.appendingPathComponent("session.jsonl"))
+        let store = launch(provider: .codex)
+
+        await store.refresh()
+
+        XCTAssertEqual(store.report(over: .month)?.windowTokens, 7)
+    }
+
     // MARK: - Prices
 
     func testOldDayLeftWithoutAPriceIsPricedOnceALaterLaunchDownloadsIt() async throws {
