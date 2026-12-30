@@ -221,41 +221,15 @@ function drawAccounts(frame, step) {
   stamp(frame, ['lb....lb', 'bbbddbbb', 'bbbddbbb', 'bb....bb'], { l: BLUE.light, b: BLUE.body, d: BLUE.dark }, 8, 29 + workHop);
 }
 
-const HAMMER_IS_DOWN = [false, false, false, false, true, true, false, false, false, true, true, false];
-const NAIL_TOP = [31, 31, 31, 31, 32, 32, 32, 32, 32, 33, 33, 31];
+const PARENT_HOP = [0, -2, -3, -2, 0, 0, 0, 0, 0, 0, 0, 0];
+const LEFT_MINI_HOP = [0, 0, 0, 0, -2, -4, -3, 0, 0, 0, 0, 0];
+const RIGHT_MINI_HOP = [0, 0, 0, 0, 0, 0, 0, -2, -4, -3, 0, 0];
 
-function drawBuilder(frame, step) {
-  const isDown = HAMMER_IS_DOWN[step];
-
-  const nail = layer();
-  fill(nail, 31, NAIL_TOP[step], 6, 2, STEEL.body);
-  fill(nail, 33, NAIL_TOP[step] + 2, 2, 38 - NAIL_TOP[step] - 2, STEEL.shade);
-  place(frame, nail, STEEL);
-
-  const hammer = layer();
-  if (isDown) {
-    fill(hammer, 24, 25, 9, 2, CARDBOARD.body);
-    block(hammer, 32, NAIL_TOP[step] - 10, 5, 10, STEEL);
-  } else {
-    fill(hammer, 28, 15, 2, 12, CARDBOARD.body);
-    block(hammer, 25, 9, 10, 5, STEEL);
+function drawSubagents(frame, step) {
+  drawCrab(frame, { x: 11, y: 7, width: 18, height: 14, arms: ['left', 'right'], look: isBetween(step, 1, 9) ? 'happy' : 'open', dy: PARENT_HOP[step] });
+  for (const [x, hops] of [[3, LEFT_MINI_HOP], [23, RIGHT_MINI_HOP]]) {
+    drawCrab(frame, { x, y: 26, width: 14, height: 9, look: hops[step] < 0 ? 'happy' : 'open', dy: hops[step] });
   }
-  place(frame, hammer, STEEL);
-
-  const arm = layer();
-  fill(arm, 20, 25, isDown ? 5 : 9, 1, CRAB.light);
-  fill(arm, 20, 26, isDown ? 5 : 9, 2, CRAB.body);
-  place(frame, arm, CRAB);
-  drawCrab(frame, { x: 3, y: 22, width: 18, height: 12, look: isDown ? 'happy' : 'open' });
-  fill(frame, 21, 26, 2, 2, CRAB.body);
-
-  const hat = layer();
-  dome(hat, 12, [[12, 8], [13, 12], [14, 14], [15, 14], [16, 14], [17, 14], [18, 14], [19, 14]], GOLD);
-  fill(hat, 10, 11, 4, 7, GOLD.light);
-  fill(hat, 13, 11, 1, 7, GOLD.shade);
-  fill(hat, 2, 20, 22, 2, GOLD.body);
-  fill(hat, 2, 20, 22, 1, GOLD.light);
-  place(frame, hat, GOLD, { dy: isDown ? 1 : 0 });
 }
 
 const HEAD_SHAKE = [0, 0, -1, -2, -1, 1, 2, 1, -1, -2, -1, 0];
@@ -318,7 +292,7 @@ const ICONS = {
   quiet: drawSleepingBell,
   languages: drawBubbles,
   accounts: drawAccounts,
-  hooks: drawBuilder,
+  subagents: drawSubagents,
   privacy: drawPadlock,
   'open-source': drawBox,
 };

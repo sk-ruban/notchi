@@ -97,7 +97,7 @@
         </div>
       </Squircle>
       <h3>Know what it costs</h3>
-      <p>Daily spend and tokens for all three agents over the last 30 days, worked out from the logs already on your Mac.</p>
+      <p>Spend and tokens for all three agents over 30 days, 90 days or a year. Notchi keeps the history even after your agents delete their logs.</p>
     </article>
   </div>
 </section>
