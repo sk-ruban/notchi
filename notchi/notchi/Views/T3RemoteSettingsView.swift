@@ -29,7 +29,7 @@ struct T3RemoteSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
-            Text("Shows the T3 Code threads running on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, choose the other Mac and create a link. Paste it below, or enter the other Mac's address and the code. Notchi can only read your threads.")
+            Text("Shows the T3 Code threads running on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, set “Showing access for” to the other Mac, then create a link. Enter its code below with the other Mac's name or IP address. Notchi can only read your threads.")
                 .panelFont(size: 11)
                 .foregroundColor(TerminalColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -149,7 +149,7 @@ struct T3RemoteSettingsView: View {
     static func message(for error: Error) -> String {
         switch error as? T3RemoteError {
         case .codeRejected:
-            String(localized: "That code has expired or was already used. Create a new one.")
+            String(localized: "The other Mac didn't accept that code. It may have expired, been used already or be for a different Mac. Create a new one and check that it names the right Mac.")
         case .unencryptedAddress:
             String(localized: "Use an https:// address for a Mac outside your network.")
         case .thisMac:
