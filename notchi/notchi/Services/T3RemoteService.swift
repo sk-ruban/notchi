@@ -18,6 +18,8 @@ final class T3RemoteService {
         case unreachable
         /// T3 Code no longer accepts the sign-in, so only pairing again helps.
         case signInEnded
+
+        var needsPairing: Bool { self == .notPaired || self == .signInEnded }
     }
 
     private(set) var status: Status = .notPaired

@@ -59,6 +59,7 @@ struct ExpandedPanelView: View {
     let usageDetailClaudeAccountId: String?
     @Binding var showingSettings: Bool
     @Binding var settingsPath: [SettingsScreen]
+    @Binding var t3PairingDraft: T3PairingDraft
     @Binding var showingSessionActivity: Bool
     @Binding var openSubagentId: String?
     @Binding var showingUsageDetail: Bool
@@ -89,6 +90,7 @@ struct ExpandedPanelView: View {
         usageDetailClaudeAccountId: String? = nil,
         showingSettings: Binding<Bool>,
         settingsPath: Binding<[SettingsScreen]>,
+        t3PairingDraft: Binding<T3PairingDraft>,
         showingSessionActivity: Binding<Bool>,
         openSubagentId: Binding<String?>,
         showingUsageDetail: Binding<Bool>,
@@ -103,6 +105,7 @@ struct ExpandedPanelView: View {
         self.usageDetailClaudeAccountId = usageDetailClaudeAccountId
         _showingSettings = showingSettings
         _settingsPath = settingsPath
+        _t3PairingDraft = t3PairingDraft
         _showingSessionActivity = showingSessionActivity
         _openSubagentId = openSubagentId
         _showingUsageDetail = showingUsageDetail
@@ -408,7 +411,7 @@ struct ExpandedPanelView: View {
                 }
 
                 if showingSettings {
-                    PanelSettingsView(path: $settingsPath)
+                    PanelSettingsView(path: $settingsPath, t3PairingDraft: $t3PairingDraft)
                         .frame(width: geometry.size.width)
                         .transition(settingsContentTransition)
                 }

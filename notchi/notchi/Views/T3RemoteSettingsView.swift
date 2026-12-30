@@ -9,9 +9,9 @@ struct T3RemoteSettingsView: View {
     }
 
     var service: T3RemoteService = .shared
+    @Binding var address: String
+    @Binding var code: String
 
-    @State private var address = ""
-    @State private var code = ""
     @State private var progress: Progress = .idle
 
     private static let addressPlaceholder = "mac-mini:3773"
@@ -20,7 +20,7 @@ struct T3RemoteSettingsView: View {
     private static let fieldMaxWidth: CGFloat = 260
 
     private var needsPairing: Bool {
-        service.status == .notPaired || service.status == .signInEnded
+        service.status.needsPairing
     }
 
     private var canPair: Bool {

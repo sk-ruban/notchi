@@ -56,6 +56,7 @@ enum PanelUsageBadgeState: Equatable {
 
 struct PanelSettingsView: View {
     @Binding private var path: [SettingsScreen]
+    @Binding private var t3PairingDraft: T3PairingDraft
     private let sessionStore: SessionStore
     @State private var claudeHooksStatus = IntegrationCoordinator.shared.installStatus(for: .claude)
     @State private var codexHooksStatus = IntegrationCoordinator.shared.installStatus(for: .codex)
@@ -81,9 +82,11 @@ struct PanelSettingsView: View {
 
     init(
         path: Binding<[SettingsScreen]> = .constant([]),
+        t3PairingDraft: Binding<T3PairingDraft> = .constant(T3PairingDraft()),
         sessionStore: SessionStore? = nil
     ) {
         _path = path
+        _t3PairingDraft = t3PairingDraft
         self.sessionStore = sessionStore ?? .shared
     }
 
@@ -139,7 +142,7 @@ struct PanelSettingsView: View {
         case .devinCloud:
             DevinCloudSettingsView()
         case .t3Remote:
-            T3RemoteSettingsView()
+            T3RemoteSettingsView(address: $t3PairingDraft.address, code: $t3PairingDraft.code)
         }
     }
 
