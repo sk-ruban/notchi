@@ -185,7 +185,7 @@ struct UsageDetailView: View {
     /// Another Mac's reading of the shown limits, when this Mac has none or only old ones.
     private var otherMacPeriods: [UsagePeriodDisplay]? {
         let (own, other) = switch resolvedProvider {
-        case .claude: (selectedClaudeUsage.map(Self.claudePeriods) ?? [], selectedClaudeAccount?.otherMacShare?.periods ?? [])
+        case .claude: (claudePeriods, selectedClaudeAccount?.otherMacShare?.periods ?? [])
         case .codex: (codexPeriods, otherMac?.codexShare?.periods ?? [])
         case .devin: ([UsagePeriodDisplay](), [UsagePeriodDisplay]())
         }
@@ -193,7 +193,8 @@ struct UsageDetailView: View {
         return isNewer && !other.isEmpty ? other : nil
     }
 
-    static func claudePeriods(_ usage: ClaudeUsageService) -> [UsagePeriodDisplay] {
+    private var claudePeriods: [UsagePeriodDisplay] {
+        guard let usage = selectedClaudeUsage else { return [] }
         let stale = usage.isUsageStale
         let heldOver = usage.isWeeklyUsageHeldOver
         return [
@@ -307,7 +308,7 @@ struct UsageDetailView: View {
         if let otherMacPeriods { return otherMacPeriods }
         switch resolvedProvider {
         case .claude:
-            return selectedClaudeUsage.map(Self.claudePeriods) ?? []
+            return claudePeriods
         case .codex:
             return codexPeriods
         case .devin:
