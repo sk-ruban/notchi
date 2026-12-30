@@ -28,10 +28,11 @@ nonisolated func runProcessWithTimeout(
     }
 
     // A child that fills the pipe (64 KB) blocks until it's read, so stdout is drained while
-    // waiting rather than after; otherwise any larger output would end in a timeout.
+    // waiting rather than after; otherwise any larger output would end in a timeout. The queue is its
+    // own, so the read has the caller's priority and never waits behind other background work.
     let output = ProcessOutput()
     let drained = DispatchSemaphore(value: 0)
-    DispatchQueue.global(qos: .utility).async {
+    DispatchQueue(label: "com.ruban.notchi.process.output").async {
         output.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
         drained.signal()
     }
