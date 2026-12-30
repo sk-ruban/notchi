@@ -9,6 +9,9 @@ final class ProcessRunnerTests: XCTestCase {
     private static let shortTimeout: TimeInterval = 0.2
     private static let longRunningSeconds = "5"
     private static let stdoutAfterStderr = "done"
+    // More than the shared queue has threads for, so work queued after it can't start.
+    private static let stuckBackgroundTaskCount = 128
+    private static let echoedOutput = "ready"
 
     func testOutputLargerThanThePipeBufferIsReturnedWhole() {
         let output = runProcessWithTimeout(
@@ -28,6 +31,24 @@ final class ProcessRunnerTests: XCTestCase {
         )
 
         XCTAssertEqual(output, Data(Self.stdoutAfterStderr.utf8))
+    }
+
+    func testOutputIsReturnedWhileTheSharedBackgroundQueueIsStuck() {
+        let release = DispatchSemaphore(value: 0)
+        for _ in 0..<Self.stuckBackgroundTaskCount {
+            DispatchQueue.global(qos: .utility).async { release.wait() }
+        }
+        defer {
+            for _ in 0..<Self.stuckBackgroundTaskCount { release.signal() }
+        }
+
+        let output = runProcessWithTimeout(
+            executablePath: "/bin/echo",
+            arguments: ["-n", Self.echoedOutput],
+            commandTimeout: Self.commandTimeout
+        )
+
+        XCTAssertEqual(output, Data(Self.echoedOutput.utf8))
     }
 
     func testProcessOutlivingTheTimeoutReturnsNil() {
