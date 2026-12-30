@@ -2934,37 +2934,37 @@
         }
       }
     },
-    "Shows the T3 Code threads running on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, choose the other Mac and create a link. Paste it below, or enter the other Mac's address and the code. Notchi can only read your threads." : {
-      "comment" : "Explains the T3 Code pairing screen. \"Settings → Sharing & access\" is a screen in the T3 Code app.",
+    "Shows the T3 Code threads running on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, set “Showing access for” to the other Mac, then create a link. Enter its code below with the other Mac's name or IP address. Notchi can only read your threads." : {
+      "comment" : "Explains the T3 Code pairing screen. \"Settings → Sharing & access\" and \"Showing access for\" are what the T3 Code app calls them.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別の Mac で実行中の T3 Code スレッドを表示します。この Mac の T3 Code で「Settings → Sharing & access」を開き、もう一方の Mac を選んでリンクを作成してください。リンクを下に貼り付けるか、もう一方の Mac のアドレスとコードを入力します。Notchi はスレッドを読み取るだけです。"
+            "value" : "別の Mac で実行中の T3 Code スレッドを表示します。この Mac の T3 Code で「Settings → Sharing & access」を開き、「Showing access for」でもう一方の Mac を選んでからリンクを作成してください。そのコードと、もう一方の Mac の名前または IP アドレスを下に入力します。Notchi はスレッドを読み取るだけです。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다른 Mac에서 실행 중인 T3 Code 스레드를 표시합니다. 이 Mac의 T3 Code에서 Settings → Sharing & access를 열고 다른 Mac을 선택한 다음 링크를 만드세요. 링크를 아래에 붙여넣거나 다른 Mac의 주소와 코드를 입력하세요. Notchi는 스레드를 읽기만 합니다."
+            "value" : "다른 Mac에서 실행 중인 T3 Code 스레드를 표시합니다. 이 Mac의 T3 Code에서 Settings → Sharing & access를 열고 “Showing access for”에서 다른 Mac을 선택한 다음 링크를 만드세요. 링크의 코드와 다른 Mac의 이름 또는 IP 주소를 아래에 입력하세요. Notchi는 스레드를 읽기만 합니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hiển thị các luồng T3 Code đang chạy trên máy Mac khác. Trong T3 Code trên máy Mac này, mở Settings → Sharing & access, chọn máy Mac kia rồi tạo liên kết. Dán liên kết vào bên dưới, hoặc nhập địa chỉ của máy Mac kia và mã. Notchi chỉ có thể đọc các luồng của bạn."
+            "value" : "Hiển thị các luồng T3 Code đang chạy trên máy Mac khác. Trong T3 Code trên máy Mac này, mở Settings → Sharing & access, chọn máy Mac kia ở “Showing access for” rồi tạo liên kết. Nhập mã của liên kết cùng tên hoặc địa chỉ IP của máy Mac kia vào bên dưới. Notchi chỉ có thể đọc các luồng của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示在另一台 Mac 上运行的 T3 Code 线程。在本机的 T3 Code 中打开 Settings → Sharing & access，选择那台 Mac 并创建链接。将链接粘贴到下方，或输入那台 Mac 的地址和配对码。Notchi 只能读取你的线程。"
+            "value" : "显示在另一台 Mac 上运行的 T3 Code 线程。在本机的 T3 Code 中打开 Settings → Sharing & access，在“Showing access for”中选择那台 Mac，然后创建链接。在下方输入该链接的配对码，以及那台 Mac 的名称或 IP 地址。Notchi 只能读取你的线程。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "顯示在另一台 Mac 上執行的 T3 Code 執行緒。在本機的 T3 Code 中開啟 Settings → Sharing & access，選擇那台 Mac 並建立連結。將連結貼到下方，或輸入那台 Mac 的位址和配對碼。Notchi 只能讀取你的執行緒。"
+            "value" : "顯示在另一台 Mac 上執行的 T3 Code 執行緒。在本機的 T3 Code 中開啟 Settings → Sharing & access，在「Showing access for」中選擇那台 Mac，然後建立連結。在下方輸入該連結的配對碼，以及那台 Mac 的名稱或 IP 位址。Notchi 只能讀取你的執行緒。"
           }
         }
       }
@@ -3177,41 +3177,6 @@
         }
       }
     },
-    "That code has expired or was already used. Create a new one." : {
-      "comment" : "Shown when T3 Code refuses a pairing code.",
-      "localizations" : {
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このコードは有効期限切れか、すでに使用されています。新しいコードを作成してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "코드가 만료되었거나 이미 사용되었습니다. 새 코드를 만드세요."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mã này đã hết hạn hoặc đã được sử dụng. Hãy tạo mã mới."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此配对码已过期或已被使用。请创建新的配对码。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此配對碼已過期或已被使用。請建立新的配對碼。"
-          }
-        }
-      }
-    },
     "That's this Mac, whose threads already show up." : {
       "comment" : "Shown when pairing with T3 Code on the Mac Notchi itself runs on.",
       "localizations" : {
@@ -3243,6 +3208,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這就是本機，它的執行緒已經會顯示。"
+          }
+        }
+      }
+    },
+    "The other Mac didn't accept that code. It may have expired, been used already or be for a different Mac. Create a new one and check that it names the right Mac." : {
+      "comment" : "Shown when T3 Code on the other Mac refuses a pairing code. Its window for a new link shows the name of the Mac the link is for.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "もう一方の Mac がこのコードを受け付けませんでした。有効期限切れか使用済み、または別の Mac 用のコードかもしれません。新しいコードを作成し、正しい Mac の名前が表示されているか確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결하려는 Mac에서 이 코드를 받아들이지 않았습니다. 만료되었거나 이미 사용되었거나 다른 Mac용 코드일 수 있습니다. 새 코드를 만들고 올바른 Mac 이름이 표시되는지 확인하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy Mac kia không chấp nhận mã này. Mã có thể đã hết hạn, đã được sử dụng hoặc dành cho máy Mac khác. Hãy tạo mã mới và kiểm tra xem mã có ghi đúng tên máy Mac không."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "那台 Mac 没有接受此配对码。它可能已过期、已被使用，或属于其他 Mac。请创建新的配对码，并确认显示的是正确的 Mac 名称。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "那台 Mac 沒有接受此配對碼。它可能已過期、已被使用，或屬於其他 Mac。請建立新的配對碼，並確認顯示的是正確的 Mac 名稱。"
           }
         }
       }

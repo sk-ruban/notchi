@@ -55,8 +55,9 @@ Click **Open in Terminal**, enter `/hooks` and approve `notchi-codex-hook.sh` un
 
 If your agents run on another Mac through T3 Code, Notchi can show their threads on this one:
 
-1. In T3 Code on this Mac, open **Settings → Sharing & access**, choose the Mac your agents run on and create a link
-2. In Notchi on this Mac, open **Settings → Providers → T3 Code** and paste the link. If T3 Code only gives you a code, enter that Mac's address (such as `mac-mini:3773`) and the code
+1. In T3 Code on this Mac, open **Settings → Sharing & access** and set **Showing access for** to the Mac your agents run on. Do this first: choosing it in the **Create link** menu instead can make a link for this Mac
+2. Click **Create link**, check that the new link names the Mac your agents run on, and copy its code
+3. In Notchi on this Mac, open **Settings → Providers → T3 Code** and enter the code with that Mac's name or IP address on your network or Tailscale, such as `mac-mini`
 
 Clicking a mascot opens its thread in T3 Code on this Mac, so that app has to be connected to the other Mac too. Notchi can read your threads but not change them, so answer questions and approvals in T3 Code.
 
