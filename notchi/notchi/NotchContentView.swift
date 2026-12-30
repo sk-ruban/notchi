@@ -344,6 +344,10 @@ struct NotchContentView: View {
     }
 
     private var sideWidth: CGFloat {
+        Self.sideWidth(notchSize: notchSize)
+    }
+
+    private static func sideWidth(notchSize: CGSize) -> CGFloat {
         max(0, notchSize.height - 12) + 24
     }
 
@@ -432,7 +436,16 @@ struct NotchContentView: View {
     }
 
     private var headerWidth: CGFloat {
-        notchSize.width - cornerRadiusInsets.closed.top + sideWidth
+        Self.headerWidth(notchSize: notchSize)
+    }
+
+    private static func headerWidth(notchSize: CGSize) -> CGFloat {
+        notchSize.width - cornerRadiusInsets.closed.top + sideWidth(notchSize: notchSize)
+    }
+
+    /// How wide the closed notch is drawn, up to where its top corners flare out.
+    static func closedWidth(notchSize: CGSize) -> CGFloat {
+        headerWidth(notchSize: notchSize) + 2 * (cornerRadiusInsets.closed.bottom - cornerRadiusInsets.closed.top)
     }
 
     private var headsUpWidth: CGFloat {
@@ -941,6 +954,8 @@ struct NotchContentView: View {
                 animationStartDate: content.startedAt,
                 repeatsAnimation: content.repeatsAnimation
             )
+            // The sprite's layer lets clicks through, so its frame catches them for the slot's gesture.
+            .contentShape(Rectangle())
             .modifier(SpriteHueRotation(angle: content.hueRotation))
             .scaleEffect(collapsedHeaderSpriteScale * content.scale, anchor: .bottom)
             .offset(x: content.xOffset)
