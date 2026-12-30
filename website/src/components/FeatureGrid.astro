@@ -1,22 +1,31 @@
 ---
 import accounts from '../assets/features/accounts.png';
-import hooks from '../assets/features/hooks.png';
 import languages from '../assets/features/languages.png';
 import native from '../assets/features/native.png';
 import openSource from '../assets/features/open-source.png';
 import privacy from '../assets/features/privacy.png';
 import quiet from '../assets/features/quiet.png';
+import subagents from '../assets/features/subagents.png';
 import tabs from '../assets/features/tabs.png';
 
+const LANGUAGES = [
+  { lang: 'en', name: 'English' },
+  { lang: 'ja', name: '日本語' },
+  { lang: 'ko', name: '한국어' },
+  { lang: 'vi', name: 'Tiếng Việt' },
+  { lang: 'zh-Hans', name: '简体中文' },
+  { lang: 'zh-Hant', name: '繁體中文' },
+];
+
 const FEATURES = [
-  { icon: native, title: 'Native\nMac app' },
+  { icon: native, title: 'Native app,\nbuilt in Swift' },
+  { icon: openSource, title: 'Free and\nopen source' },
+  { icon: privacy, title: 'No sign-up,\nno tracking', href: '/privacy' },
   { icon: tabs, title: 'Jumps to\nthe right tab' },
   { icon: quiet, title: 'Quiet while\nyou’re watching' },
-  { icon: languages, title: 'Speaks six\nlanguages' },
   { icon: accounts, title: 'Multiple\nClaude accounts' },
-  { icon: hooks, title: 'Installs\nits own hooks' },
-  { icon: privacy, title: 'No sign-up,\nno tracking' },
-  { icon: openSource, title: 'Free and\nopen source' },
+  { icon: languages, title: 'Speaks six\nlanguages', languages: LANGUAGES },
+  { icon: subagents, title: 'Subagents get\nmini mascots' },
 ];
 
 // Every sheet is one row of square frames.
@@ -26,10 +35,15 @@ const sheetStyle = ({ src, width, height }: ImageMetadata) =>
 
 <section class="column" aria-label="More features">
   <ul style={`--features:${FEATURES.length}`}>
-    {FEATURES.map(({ icon, title }, index) => (
-      <li>
+    {FEATURES.map(({ icon, title, href, languages }, index) => (
+      <li tabindex={languages && 0}>
         <span class="icon" style={`${sheetStyle(icon)};--order:${index}`}></span>
-        <h3>{title}</h3>
+        <h3>{href ? <a href={href}>{title}</a> : title}</h3>
+        {languages && (
+          <p class="languages">
+            {languages.map(({ lang, name }) => <span lang={lang}>{name}</span>)}
+          </p>
+        )}
       </li>
     ))}
   </ul>
@@ -50,7 +64,9 @@ const sheetStyle = ({ src, width, height }: ImageMetadata) =>
   }
 
   li {
+    position: relative;
     display: grid;
+    align-content: start;
     justify-items: center;
     text-align: center;
   }
@@ -66,7 +82,7 @@ const sheetStyle = ({ src, width, height }: ImageMetadata) =>
     --pixel: 3px;
   }
 
-  li:hover .icon {
+  li:is(:hover, :focus-visible) .icon {
     animation: act 1.2s steps(var(--frames), jump-none) infinite;
   }
 
@@ -90,6 +106,40 @@ const sheetStyle = ({ src, width, height }: ImageMetadata) =>
     white-space: pre-line;
   }
 
+  h3 a {
+    text-decoration: none;
+  }
+
+  h3 a:hover {
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+  }
+
+  .languages {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 12px;
+    max-width: 15em;
+    margin-top: 10px;
+    color: var(--ink-soft);
+    font-size: 16px;
+  }
+
+  /* Out of the flow, so the row keeps its height while they're hidden. A touchscreen can't hover, so there they always show. */
+  @media (hover: hover) {
+    .languages {
+      position: absolute;
+      top: 100%;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+
+    li:is(:hover, :focus-visible) .languages {
+      opacity: 1;
+    }
+  }
+
   @keyframes act {
     to { background-position-x: 100%; }
   }
@@ -110,6 +160,6 @@ const sheetStyle = ({ src, width, height }: ImageMetadata) =>
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .icon, li:hover .icon { animation: none; }
+    .icon, li:is(:hover, :focus-visible) .icon { animation: none; }
   }
 </style>
