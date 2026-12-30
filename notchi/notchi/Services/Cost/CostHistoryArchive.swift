@@ -4,7 +4,7 @@ import Foundation
 nonisolated struct CostHistoryArchive: Codable, Equatable, Sendable {
     private(set) var buckets: DayModelBuckets = [:]
     var timeZones = SpendTimeZones()
-    /// How the recent days were counted; see `CostUsageCache.currentVersion`.
+    /// How the recent days were counted; see `CostUsageCache.version(for:)`.
     private var countingVersion: Int?
     /// The day of the latest update that left no log out.
     private var caughtUpDay: String?

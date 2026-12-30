@@ -6,6 +6,15 @@ nonisolated struct CostUsageCache: Codable, Equatable {
         var baseInput: Int?
         var baseCached: Int?
         var baseOutput: Int?
+        var copiedHistory: CodexCopiedHistory?
+    }
+
+    /// The part of a forked Codex session's log that repeats its parent's, with every line stamped again.
+    nonisolated struct CodexCopiedHistory: Codable, Equatable {
+        /// When the fork was made, in milliseconds since 1970 like the start times in turn ids.
+        let forkedAt: Int64
+        /// The time of the latest usage copied so far, or of the log's first line.
+        var latestCopy: Double
     }
 
     nonisolated struct FileState: Codable, Equatable {
@@ -31,6 +40,13 @@ nonisolated struct CostUsageCache: Codable, Equatable {
     }
 
     static let currentVersion = 4
+    // Raised on its own when Codex usage stopped being counted twice, so other providers keep what they have.
+    private static let codexVersion = 5
+
+    static func version(for provider: CostProvider) -> Int {
+        provider == .codex ? codexVersion : currentVersion
+    }
+
     var version: Int
     var files: [String: FileState]
     var buckets: DayModelBuckets
@@ -56,17 +72,17 @@ nonisolated struct CostUsageCache: Codable, Equatable {
     func reconciled(withPricingSignature signature: String) -> CostUsageCache {
         pricingSignature == signature
             ? self
-            : CostUsageCache(version: Self.currentVersion, files: [:], buckets: [:], pricingSignature: signature,
+            : CostUsageCache(version: version, files: [:], buckets: [:], pricingSignature: signature,
                              timeZoneIdentifier: timeZoneIdentifier)
     }
 }
 
 nonisolated enum CostUsageCacheStore {
-    static func load(url: URL) -> CostUsageCache {
+    static func load(url: URL, version: Int = CostUsageCache.currentVersion) -> CostUsageCache {
         guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(CostUsageCache.self, from: data),
-              decoded.version == CostUsageCache.currentVersion
-        else { return CostUsageCache(version: CostUsageCache.currentVersion, files: [:], buckets: [:], pricingSignature: nil) }
+              decoded.version == version
+        else { return CostUsageCache(version: version, files: [:], buckets: [:], pricingSignature: nil) }
         return decoded
     }
 

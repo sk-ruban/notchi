@@ -66,6 +66,7 @@ final class CostHistoryStore {
                                  pricing: pricing, windowDays: windowDays, calendar: calendar)
         let scanEveryLog = Self.makeScan(provider: provider, projectsRoots: projectsRoots,
                                          pricing: pricing, windowDays: Self.everyLogDays, calendar: calendar)
+        let countingVersion = CostUsageCache.version(for: provider)
         // Only this store uses its files, so after the first load it keeps their latest contents in memory,
         // along with the copies last written, to write a file only when the two differ.
         let states = OSAllocatedUnfairLock<(latest: ScanState, saved: ScanState)?>(initialState: nil)
@@ -76,7 +77,7 @@ final class CostHistoryStore {
                 let timeZoneID = calendar.timeZone.identifier
                 let known = states.withLock { $0 }
                 var (latest, saved) = known ?? {
-                    let cache = CostUsageCacheStore.load(url: cacheURL)
+                    let cache = CostUsageCacheStore.load(url: cacheURL, version: countingVersion)
                     let history: CostHistoryArchive? = CostHistoryFile.load(from: historyURL)
                     return (ScanState(cache: cache, history: history ?? CostHistoryArchive(continuing: cache)),
                             ScanState(cache: cache, history: history ?? CostHistoryArchive()))
@@ -91,12 +92,12 @@ final class CostHistoryStore {
                     with: latest.cache.buckets,
                     windowStartDay: DailyCostReport.windowStartDay(days: windowDays, today: now, calendar: calendar),
                     today: DailyCostReport.dayKey(now, calendar: calendar),
-                    priceList: sig) {
+                    priceList: sig, countingVersion: countingVersion) {
                         // Not on the first scan after launch: that keeps the chart from waiting on it, and
                         // prices the older days with the list fetched right after.
                         guard known != nil else { return nil }
                         let everyLog = scanEveryLog(
-                            .init(version: CostUsageCache.currentVersion, files: [:], buckets: [:]), now, timeZones)
+                            .init(version: countingVersion, files: [:], buckets: [:]), now, timeZones)
                         return everyLog.files.isEmpty ? nil : everyLog.buckets
                     }
                 if latest.cache != saved.cache, CostUsageCacheStore.save(latest.cache, to: cacheURL) {
