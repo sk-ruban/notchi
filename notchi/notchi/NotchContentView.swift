@@ -83,6 +83,7 @@ struct NotchContentView: View {
     @AppStorage(AppSettings.notchRightContentKey) private var rightContentRaw = NotchSlotContent.latest.rawValue
     @State private var showingPanelSettings = false
     @State private var settingsPath: [SettingsScreen] = []
+    @State private var t3PairingDraft = T3PairingDraft()
     @State private var showingUsageDetail = false
     @State private var usageDetailProvider: AgentProvider?
     @State private var usageDetailClaudeAccountId: String?
@@ -413,6 +414,8 @@ struct NotchContentView: View {
     }
 
     private func openUsage(for limit: UsageLimit) {
+        // The alert is about usage, so it opens that even while settings keeps its place.
+        closeSettings()
         isActivityCollapsed = false
         usageDetailProvider = limit.provider
         usageDetailClaudeAccountId = limit.accountId
@@ -473,6 +476,9 @@ struct NotchContentView: View {
               sessionStore.activeSessionCount < 2 || showingSessionActivity else { return false }
         return sessionStore.effectiveSession?.feedSubagent(id: openSubagentId) != nil
     }
+
+    /// How long settings keeps its place while the panel is closed: enough to get a code or key from another app.
+    private static let settingsReturnWindow: Duration = .seconds(5 * 60)
 
     static let islandOnlyPanelHeight: CGFloat = 155
     /// Keeps the outage line below the grass, which fills the rest of the island-only panel.
@@ -630,14 +636,18 @@ struct NotchContentView: View {
             )
             updateKeyboardFocus(for: expanded)
             if !expanded {
-                showingPanelSettings = false
-                settingsPath = []
+                if !settingsKeepsPlace { closeSettings() }
                 showingSessionActivity = false
                 openSubagentId = nil
                 showingUsageDetail = false
                 usageDetailProvider = nil
                 hoveredSessionId = nil
             }
+        }
+        .task(id: isExpanded) {
+            guard !isExpanded, showingPanelSettings else { return }
+            try? await Task.sleep(for: Self.settingsReturnWindow)
+            if !Task.isCancelled { closeSettings() }
         }
         // However usage closes (Back, Settings, collapsing), the ring's account only applies to the next ring click.
         .onChange(of: showingUsageDetail) { _, showing in
@@ -677,6 +687,7 @@ struct NotchContentView: View {
                         usageDetailClaudeAccountId: usageDetailClaudeAccountId,
                         showingSettings: $showingPanelSettings,
                         settingsPath: $settingsPath,
+                        t3PairingDraft: $t3PairingDraft,
                         showingSessionActivity: $showingSessionActivity,
                         openSubagentId: $openSubagentId,
                         showingUsageDetail: $showingUsageDetail,
@@ -783,8 +794,9 @@ struct NotchContentView: View {
             switch SettingsScreen.backAction(for: settingsPath) {
             case .popScreen:
                 settingsPath.removeLast()
+                t3PairingDraft = T3PairingDraft()
             case .exitSettings:
-                showingPanelSettings = false
+                closeSettings()
             }
         } else if showingUsageDetail {
             showingUsageDetail = false
@@ -795,6 +807,22 @@ struct NotchContentView: View {
             showingSessionActivity = false
             sessionStore.clearSelectedSession()
         }
+    }
+
+    /// However the panel is opened again, it comes back to the screen. The ring and the mascot are most of what shows
+    /// of the closed notch, so clicking them does too; what they open is behind it.
+    private var settingsKeepsPlace: Bool {
+        SettingsScreen.keepsPlace(
+            for: settingsPath,
+            isT3Paired: !T3RemoteService.shared.status.needsPairing,
+            isDevinConnected: DevinCloudService.shared.connection == .connected
+        )
+    }
+
+    private func closeSettings() {
+        showingPanelSettings = false
+        settingsPath = []
+        t3PairingDraft = T3PairingDraft()
     }
 
     private func selectGrassSession(_ sessionId: String) {
