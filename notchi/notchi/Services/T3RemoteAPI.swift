@@ -24,10 +24,29 @@ nonisolated struct T3RemotePairing: Codable, Equatable, Sendable {
     let token: String
 }
 
-/// The few calls notchi makes to T3 Code before it can listen to the live feed. It only ever asks to read threads.
+/// What opens the live feed, for the next hour.
+nonisolated struct T3RemoteToken: Decodable, Equatable, Sendable {
+    fileprivate static let readThreadsScope = "orchestration:read"
+    fileprivate static let readSpendScope = "diagnostics:read"
+
+    let value: String
+    private let scope: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case value = "access_token"
+        case scope
+    }
+
+    /// Not allowed by a sign-in from before notchi asked for it, or by a code that leaves it out.
+    var canReadSpend: Bool {
+        scope?.split(separator: " ").contains { $0 == Self.readSpendScope } == true
+    }
+}
+
+/// The few calls notchi makes to T3 Code before it can listen to the live feed. It only ever asks to read.
 nonisolated struct T3RemoteAPI: Sendable {
     static let protocolVersion = 2
-    private static let readThreadsScope = "orchestration:read"
+    private static let scopes = [T3RemoteToken.readThreadsScope, T3RemoteToken.readSpendScope].joined(separator: " ")
     private static let clientName = "Notchi"
     private static let tokenExchangeGrant = "urn:ietf:params:oauth:grant-type:token-exchange"
     private static let accessTokenType = "urn:ietf:params:oauth:token-type:access_token"
@@ -52,14 +71,6 @@ nonisolated struct T3RemoteAPI: Sendable {
         return T3RemoteWebSocket(task: task)
     }
 
-    private struct TokenResponse: Decodable {
-        let accessToken: String
-
-        enum CodingKeys: String, CodingKey {
-            case accessToken = "access_token"
-        }
-    }
-
     private struct TicketResponse: Decodable {
         let ticket: String
     }
@@ -78,13 +89,13 @@ nonisolated struct T3RemoteAPI: Sendable {
         try await send(request("GET", address.appending(path: ".well-known/t3/environment")))
     }
 
-    /// Spends the pairing code and returns the sign-in's token, which may only read threads whatever the code allows.
-    func signIn(code: String, at address: URL, key: T3DeviceKey) async throws -> String {
+    /// Spends the pairing code and returns the sign-in's token, which may only read whatever else the code allows.
+    func signIn(code: String, at address: URL, key: T3DeviceKey) async throws -> T3RemoteToken {
         do {
             return try await exchange(at: address, key: key, fields: [
                 "subject_token": code,
                 "subject_token_type": Self.pairingCodeType,
-                "scope": Self.readThreadsScope,
+                "scope": Self.scopes,
                 "client_label": Self.clientName,
                 "client_device_type": "desktop",
                 "client_os": "macOS",
@@ -95,7 +106,7 @@ nonisolated struct T3RemoteAPI: Sendable {
     }
 
     /// A fresh token. Asking for one also moves the end of the sign-in to 30 days from now.
-    func renewToken(of pairing: T3RemotePairing, at address: URL) async throws -> String {
+    func renewToken(of pairing: T3RemotePairing, at address: URL) async throws -> T3RemoteToken {
         try await exchange(at: address, key: T3DeviceKey(rawRepresentation: pairing.deviceKey), fields: [
             "subject_token": pairing.token,
             "subject_token_type": Self.accessTokenType,
@@ -126,7 +137,7 @@ nonisolated struct T3RemoteAPI: Sendable {
         return openSocket(socketRequest)
     }
 
-    private func exchange(at address: URL, key: T3DeviceKey, fields: [String: String]) async throws -> String {
+    private func exchange(at address: URL, key: T3DeviceKey, fields: [String: String]) async throws -> T3RemoteToken {
         let url = address.appending(path: "oauth/token")
         var form = URLComponents()
         form.queryItems = fields
@@ -141,7 +152,7 @@ nonisolated struct T3RemoteAPI: Sendable {
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue(try key.proof(method: "POST", url: url), forHTTPHeaderField: "DPoP")
         request.httpBody = form.percentEncodedQuery.map { Data($0.utf8) }
-        return (try await send(request) as TokenResponse).accessToken
+        return try await send(request)
     }
 
     private func request(_ method: String, _ url: URL) -> URLRequest {

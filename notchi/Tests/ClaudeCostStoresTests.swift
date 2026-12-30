@@ -1,4 +1,5 @@
 import Foundation
+import os
 import XCTest
 @testable import notchi
 
@@ -69,6 +70,40 @@ final class ClaudeCostStoresTests: XCTestCase {
         stores.sync(with: [Self.work])
 
         XCTAssertNil(stores.store(for: Self.personal))
+    }
+
+    func testSpendThatChangedElsewhereIsNotCountedForAccountsSwitchedOff() async throws {
+        let scans = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let stores = ClaudeCostStores(
+            sharedStore: CostHistoryStore { _ in
+                scans.withLock { $0.append("shared") }
+                return [:]
+            },
+            sharedStoreDirectory: Self.sharedFolder
+        ) { account in
+            let name = account.name
+            return CostHistoryStore { _ in
+                scans.withLock { $0.append(name) }
+                return [:]
+            }
+        }
+        stores.sync(with: [Self.work, Self.personal, Self.team])
+        stores.sync(with: [Self.work, Self.personal])
+        // Each account's store scans once when it's switched on.
+        try await waitUntil { scans.withLock { $0.sorted() } == ["Personal", "Team"] }
+
+        stores.refreshAdditionalSpend()
+
+        try await waitUntil { scans.withLock { $0.count } >= 4 }
+        XCTAssertEqual(scans.withLock { $0.sorted() }, ["Personal", "Personal", "Team", "shared"])
+    }
+
+    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return XCTFail("Timed out", file: file, line: line) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
     }
 
     func testSwitchingAnAccountBackOnReusesItsStore() {

@@ -17,7 +17,8 @@ final class ClaudeAccountStore {
     nonisolated private static let accountFolderPrefix = ".claude"
     // A real config dir holds transcripts or its own login state; other `.claude*` folders
     // (MCP servers and the like) have neither.
-    nonisolated private static let accountMarkers = ["projects", ".claude.json"]
+    nonisolated private static let accountMarkers = ["projects", settingsFileName]
+    nonisolated private static let settingsFileName = ".claude.json"
     private static let minimumAccountsForBadges = 2
 
     private let home: URL
@@ -49,7 +50,10 @@ final class ClaudeAccountStore {
         addHooks: @escaping (URL) -> Bool = { HookInstaller.addHooks(toAccount: $0) },
         removeHooks: @escaping (URL) -> Void = { HookInstaller.removeHooks(fromAccount: $0) },
         accountsDidChange: @escaping @MainActor ([ClaudeUsageAccount]) -> Void = { ClaudeUsageServices.shared.sync(with: $0) },
-        costAccountsDidChange: @escaping @MainActor ([ClaudeAccount]) -> Void = { ClaudeCostStores.shared.sync(with: $0) }
+        costAccountsDidChange: @escaping @MainActor ([ClaudeAccount]) -> Void = {
+            ClaudeCostStores.shared.sync(with: $0)
+            Task { await T3RemoteService.shared.usage.localAccountsDidChange() }
+        }
     ) {
         self.home = home
         self.defaultDirectory = defaultDirectory
@@ -180,6 +184,14 @@ final class ClaudeAccountStore {
         let usageAccount = resolvedUsageAccount(for: account)
         usageAccountsByKey[account.key] = usageAccount
         return usageAccount
+    }
+
+    /// The file Claude Code keeps an account's sign-in details in.
+    func settingsFile(for account: ClaudeAccount) -> URL {
+        // Claude Code uses ~/.claude without being told to, and then keeps the file next to it.
+        let usualFolder = home.appendingPathComponent(Self.accountFolderPrefix, isDirectory: true)
+        let isNextToFolder = Self.preferences(in: defaults)[account.key]?.configDir == nil && account.key == Self.key(for: usualFolder)
+        return (isNextToFolder ? home : account.directory).appendingPathComponent(Self.settingsFileName)
     }
 
     private func resolvedUsageAccount(for account: ClaudeAccount) -> ClaudeUsageAccount {

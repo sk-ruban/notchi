@@ -147,7 +147,8 @@ struct ExpandedPanelView: View {
 
     private var claudeAccountUsages: [UsageDetailView.ClaudeAccountUsage] {
         let accounts = ClaudeAccountStore.shared
-        return accounts.accounts.filter(\.isNotchiEnabled).map { account in
+        let accountsOn = accounts.accounts.filter(\.isNotchiEnabled)
+        let here = accountsOn.map { account in
             let usageAccount = accounts.usageAccount(for: account)
             return UsageDetailView.ClaudeAccountUsage(
                 id: account.id,
@@ -157,6 +158,19 @@ struct ExpandedPanelView: View {
                 cost: ClaudeCostStores.shared.store(for: account)
             )
         }
+        let defaultAccount = UsageDetailView.ClaudeAccountUsage(
+            id: "default",
+            name: String(localized: "Default"),
+            color: ClaudeAccountColor.orange.color,
+            usage: usageService,
+            cost: .shared
+        )
+        return UsageDetailView.accounts(
+            here,
+            colors: accountsOn.isEmpty ? [.orange] : accountsOn.map(\.color),
+            fallback: defaultAccount,
+            with: .shared
+        )
     }
 
     private var claudeUsageAccountName: String? {
@@ -184,6 +198,8 @@ struct ExpandedPanelView: View {
             || codexUsageService.hasUsageData || devinUsageService.hasUsageData
             || hasClaudeCostData || !CostHistoryStore.sharedCodex.buckets.isEmpty
             || !CostHistoryStore.sharedDevin.buckets.isEmpty
+            || claudeAccountUsages.contains { $0.otherMacShare?.periods.isEmpty == false }
+            || T3RemoteService.shared.usage.codexLimits != nil
     }
 
     private var state: NotchiState {
@@ -495,8 +511,11 @@ struct ExpandedPanelView: View {
                 claudeAccounts: claudeAccountUsages,
                 // Opens on the account whose ring or usage bar led here.
                 initialClaudeAccountId: usageDetailClaudeAccountId
-                    ?? ClaudeUsageServices.shared.account(forSession: usageContextSession)?.id
+                    ?? ClaudeUsageServices.shared.account(forSession: usageContextSession)?.id,
+                otherMac: UsageDetailView.OtherMac(.shared)
             )
+            .onAppear { T3RemoteService.shared.isUsageShown = true }
+            .onDisappear { T3RemoteService.shared.isUsageShown = false }
             .padding(.horizontal, 12)
             .padding(.top, 8)
             .padding(.bottom, 12)

@@ -19,6 +19,7 @@ final class ClaudeCostStores {
         sharedStoreDirectory: URL = CostHistoryStore.sharedClaudeDirectory,
         makeStore: @escaping @MainActor (ClaudeAccount) -> CostHistoryStore = { account in
             CostHistoryStore.claudeAccountStore(
+                accountKey: account.key,
                 projectsRoot: account.directory.appendingPathComponent("projects", isDirectory: true),
                 cacheFile: "claude-\(ClaudeAccountStore.storageSuffix(for: account.key)).json"
             )
@@ -40,6 +41,13 @@ final class ClaudeCostStores {
     func store(for account: ClaudeAccount) -> CostHistoryStore? {
         guard accountKeysWithNotchi.contains(account.key) else { return nil }
         return account.key == sharedStoreKey ? sharedStore : stores[account.key]
+    }
+
+    func refreshAdditionalSpend() {
+        let accountStores = stores.filter { accountKeysWithNotchi.contains($0.key) }.values
+        for store in [sharedStore] + accountStores {
+            Task { await store.refreshAdditionalSpend() }
+        }
     }
 
     func sync(with accounts: [ClaudeAccount]) {

@@ -9,24 +9,52 @@ struct UsageDetailView: View {
     let devinCostStore: CostHistoryStore
     let defaultProvider: AgentProvider
     let outages: [AgentProvider: ProviderOutage]
-    /// Every Claude account running notchi; with two or more, the Claude tab can switch between them.
+    /// Every Claude account running notchi, and those only another Mac uses; with two or more, the Claude tab can
+    /// switch between them.
     let claudeAccounts: [ClaudeAccountUsage]
+    let otherMac: OtherMac?
 
     struct ClaudeAccountUsage: Identifiable {
         let id: String
         let name: String
         let color: Color
-        let usage: ClaudeUsageService
+        /// Nil for an account only another Mac uses.
+        let usage: ClaudeUsageService?
         /// Nil until the account's cost history has been set up.
         let cost: CostHistoryStore?
+        /// Nil for an account only this Mac uses.
+        let otherMacShare: OtherMacShare?
 
-        init(id: String, name: String, color: Color, usage: ClaudeUsageService, cost: CostHistoryStore? = nil) {
+        init(
+            id: String,
+            name: String,
+            color: Color,
+            usage: ClaudeUsageService?,
+            cost: CostHistoryStore? = nil,
+            otherMacShare: OtherMacShare? = nil
+        ) {
             self.id = id
             self.name = name
             self.color = color
             self.usage = usage
             self.cost = cost
+            self.otherMacShare = otherMacShare
         }
+    }
+
+    /// The Mac whose agents are included, through T3 Code.
+    struct OtherMac {
+        let name: String
+        /// Nil when Codex isn't used there.
+        var codexShare: OtherMacShare?
+    }
+
+    /// What another Mac's agents add to the numbers of an account or provider.
+    struct OtherMacShare {
+        /// The limits as last read there.
+        let periods: [UsagePeriodDisplay]
+        /// What it takes to have their costs counted too, if they aren't.
+        var spendRequirement: T3RemoteUsage.SpendRequirement?
     }
 
     /// Picks every Claude account at once: one chart stacked by account, without usage rows.
@@ -54,7 +82,8 @@ struct UsageDetailView: View {
         defaultProvider: AgentProvider,
         outages: [AgentProvider: ProviderOutage] = ProviderStatusService.shared.outages,
         claudeAccounts: [ClaudeAccountUsage] = [],
-        initialClaudeAccountId: String? = nil
+        initialClaudeAccountId: String? = nil,
+        otherMac: OtherMac? = nil
     ) {
         self.claudeUsage = claudeUsage
         self.codexUsage = codexUsage
@@ -65,13 +94,13 @@ struct UsageDetailView: View {
         self.defaultProvider = defaultProvider
         self.outages = outages
         self.claudeAccounts = claudeAccounts
+        self.otherMac = otherMac
         _selectedClaudeAccountId = State(initialValue: initialClaudeAccountId)
         _selectedTab = State(initialValue: .provider(defaultProvider))
     }
 
     var claudeHasData: Bool {
-        claudeUsage.hasUsageData || claudeAccounts.contains { $0.usage.hasUsageData }
-            || claudeCostStores.contains(where: hasSpend)
+        claudeUsage.hasUsageData || claudeCostStores.contains(where: hasSpend) || claudeAccounts.contains(where: hasData)
     }
 
     /// Whether the store has anything to show in the chosen window. Its older history alone would keep
@@ -138,14 +167,30 @@ struct UsageDetailView: View {
         return stores.count == 1 ? stores[0].buckets : DailyCostReport.merged(stores.map(\.buckets))
     }
 
-    /// The picked account, else the first one listed, which the picker then shows as picked.
+    /// The picked account, else the first one with something to show, which the picker then shows as picked.
     private var selectedClaudeAccount: ClaudeAccountUsage? {
-        claudeAccounts.first { $0.id == selectedClaudeAccountId } ?? claudeAccounts.first
+        claudeAccounts.first { $0.id == selectedClaudeAccountId } ?? claudeAccounts.first(where: hasData) ?? claudeAccounts.first
+    }
+
+    private func hasData(_ account: ClaudeAccountUsage) -> Bool {
+        account.usage?.hasUsageData == true || account.otherMacShare?.periods.isEmpty == false || account.cost.map(hasSpend) == true
     }
 
     /// The Claude usage the tab shows: the picked account's, else the one this view was given.
-    private var selectedClaudeUsage: ClaudeUsageService {
-        selectedClaudeAccount?.usage ?? claudeUsage
+    private var selectedClaudeUsage: ClaudeUsageService? {
+        guard let selectedClaudeAccount else { return claudeUsage }
+        return selectedClaudeAccount.usage
+    }
+
+    /// Another Mac's reading of the shown limits, when this Mac has none or only old ones.
+    private var otherMacPeriods: [UsagePeriodDisplay]? {
+        let (own, other) = switch resolvedProvider {
+        case .claude: (selectedClaudeUsage.map(Self.claudePeriods) ?? [], selectedClaudeAccount?.otherMacShare?.periods ?? [])
+        case .codex: (codexPeriods, otherMac?.codexShare?.periods ?? [])
+        case .devin: ([UsagePeriodDisplay](), [UsagePeriodDisplay]())
+        }
+        let isNewer = own.isEmpty || own.contains(where: \.isStale) && !other.contains(where: \.isStale)
+        return isNewer && !other.isEmpty ? other : nil
     }
 
     static func claudePeriods(_ usage: ClaudeUsageService) -> [UsagePeriodDisplay] {
@@ -163,7 +208,7 @@ struct UsageDetailView: View {
     }
 
     var codexHasData: Bool {
-        codexUsage.hasUsageData || hasSpend(codexCostStore)
+        codexUsage.hasUsageData || otherMac?.codexShare?.periods.isEmpty == false || hasSpend(codexCostStore)
     }
 
     var devinHasData: Bool {
@@ -249,17 +294,22 @@ struct UsageDetailView: View {
             .map(\.0)
     }
 
+    private var codexPeriods: [UsagePeriodDisplay] {
+        let stale = codexUsage.isUsageStale
+        return [
+            UsageMetrics.periodDisplay(title: String(localized: "Session"), usage: codexUsage.currentUsage, isStale: stale),
+            UsageMetrics.periodDisplay(title: String(localized: "Weekly"), usage: codexUsage.currentWeeklyUsage, isStale: stale),
+            UsageMetrics.periodDisplay(title: String(localized: "Reviews"), usage: codexUsage.currentReviewsUsage, isStale: stale),
+        ].compactMap { $0 }
+    }
+
     var periods: [UsagePeriodDisplay] {
+        if let otherMacPeriods { return otherMacPeriods }
         switch resolvedProvider {
         case .claude:
-            return Self.claudePeriods(selectedClaudeUsage)
+            return selectedClaudeUsage.map(Self.claudePeriods) ?? []
         case .codex:
-            let stale = codexUsage.isUsageStale
-            return [
-                UsageMetrics.periodDisplay(title: String(localized: "Session"), usage: codexUsage.currentUsage, isStale: stale),
-                UsageMetrics.periodDisplay(title: String(localized: "Weekly"), usage: codexUsage.currentWeeklyUsage, isStale: stale),
-                UsageMetrics.periodDisplay(title: String(localized: "Reviews"), usage: codexUsage.currentReviewsUsage, isStale: stale),
-            ].compactMap { $0 }
+            return codexPeriods
         case .devin:
             return [
                 UsageMetrics.periodDisplay(title: String(localized: "Daily"), usage: devinUsage.currentUsage, isStale: devinUsage.isUsageStale),
@@ -273,8 +323,9 @@ struct UsageDetailView: View {
     }
 
     private var extraUsage: ExtraUsageDisplay? {
-        resolvedProvider == .claude
-            ? UsageMetrics.extraUsageDisplay(selectedClaudeUsage.currentExtraUsage)
+        // Another Mac's limits come with their own.
+        resolvedProvider == .claude && otherMacPeriods == nil
+            ? UsageMetrics.extraUsageDisplay(selectedClaudeUsage?.currentExtraUsage)
             : nil
     }
 
@@ -389,6 +440,8 @@ struct UsageDetailView: View {
         VStack(alignment: .leading, spacing: Self.sectionSpacing(showGrassIsland: showGrassIsland)) {
             header
                 .padding(.bottom, -4)
+                // The other Mac's name shows over the numbers below.
+                .zIndex(1)
 
             costDashboard
                 .padding(.bottom, showGrassIsland ? -4 : 2)
@@ -495,10 +548,24 @@ struct UsageDetailView: View {
 
             Spacer()
 
+            if let otherMac, !otherMacShares.isEmpty {
+                OtherMacIcon(name: otherMac.name, spendRequirement: otherMacShares.lazy.compactMap(\.spendRequirement).first)
+            }
             if resolvedTab == .provider(.claude), showsClaudeAccountPicker {
                 claudeAccountPicker
             }
         }
+    }
+
+    /// What agents on another Mac add to the shown numbers.
+    var otherMacShares: [OtherMacShare] {
+        let shares: [OtherMacShare?] = switch resolvedTab {
+        case .all: claudeAccounts.map(\.otherMacShare) + [otherMac?.codexShare]
+        case .provider(.claude): isShowingAllClaudeAccounts ? claudeAccounts.map(\.otherMacShare) : [selectedClaudeAccount?.otherMacShare]
+        case .provider(.codex): [otherMac?.codexShare]
+        case .provider(.devin): []
+        }
+        return shares.compactMap { $0 }
     }
 
     private static let breakdownChevronSize: CGFloat = 9

@@ -29,7 +29,7 @@ struct T3RemoteSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
-            Text("Shows the T3 Code threads running on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, set “Showing access for” to the other Mac, then create a link. Enter its code below with the other Mac's name or IP address. Notchi can only read your threads.")
+            Text("Shows the threads, usage and costs of T3 Code on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, set “Showing access for” to the other Mac, then create a link. Enter its code below with the other Mac's name or IP address. Costs only include agents with “Show in Usage” turned on in Settings → Providers. Notchi can't change anything there.")
                 .panelFont(size: 11)
                 .foregroundColor(TerminalColors.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)

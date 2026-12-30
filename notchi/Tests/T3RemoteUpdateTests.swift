@@ -177,6 +177,126 @@ final class T3RemoteUpdateTests: XCTestCase {
         )
     }
 
+    // MARK: - Agents and spend
+
+    private static let agentJSON = """
+        {"instanceId": "claudeAgent_claude_personal", "driver": "claudeAgent", "displayName": "Claude Personal",
+         "continuation": {"groupKey": "claude:home:/Users/me/.claude-personal"}, "enabled": true, "installed": true, "status": "ready",
+         "auth": {"status": "authenticated", "type": "max", "label": "Claude Max Subscription", "email": "me@home.example"},
+         "checkedAt": "2026-12-30T06:24:36.562Z",
+         "usageLimits": {"checkedAt": "2026-12-30T06:24:48.324Z", "windows": [
+             {"id": "five_hour", "kind": "session", "label": "Session", "usedPercent": 5, "resetsAt": "2026-12-30T08:44:35.000Z",
+              "windowDurationMins": 300},
+             {"id": "monthly_spend", "kind": "monthly", "label": "Monthly spend", "usedPercent": 62.78}]},
+         "catalogDigest": "d4a1027f36f1bf27"}
+        """
+    private static let expectedAgent = T3RemoteAgent(
+        instanceId: "claudeAgent_claude_personal",
+        driver: "claudeAgent",
+        enabled: true,
+        displayName: "Claude Personal",
+        auth: .init(email: "me@home.example"),
+        usageLimits: .init(checkedAt: "2026-12-30T06:24:48.324Z", windows: [
+            .init(label: "Session", usedPercent: 5, resetsAt: "2026-12-30T08:44:35.000Z", windowDurationMins: 300),
+            .init(label: "Monthly spend", usedPercent: 62.78),
+        ]),
+        continuation: .init(groupKey: "claude:home:/Users/me/.claude-personal")
+    )
+
+    func testAgentsAreReadFromT3CodesStateAndFromWhatChangesInIt() throws {
+        let agents = [T3RemoteUpdate.agents([Self.expectedAgent])]
+
+        XCTAssertEqual(
+            try updates(#"{"version": 1, "type": "snapshot", "config": {"cwd": "/", "providers": [\#(Self.agentJSON)], "settings": {}}}"#),
+            agents
+        )
+        XCTAssertEqual(
+            try updates(#"{"version": 1, "type": "providerStatusDeltas", "payload": {"providers": [\#(Self.agentJSON)]}}"#),
+            agents
+        )
+    }
+
+    func testAgentInAShapeNotchiDoesNotKnowLeavesTheOthersListed() throws {
+        XCTAssertEqual(
+            try updates(#"{"version": 1, "type": "snapshot", "config": {"providers": [{"instanceId": 7}, \#(Self.agentJSON)]}}"#),
+            [.agents([Self.expectedAgent])]
+        )
+    }
+
+    func testChangeToT3CodesSettingsDoesNotEmptyTheListOfAgents() throws {
+        XCTAssertEqual(try updates(#"{"version": 1, "type": "settingsUpdated", "payload": {"settings": {}}}"#), [])
+    }
+
+    func testAnswerAboutSpendIsSortedByFolderDayAndModel() throws {
+        let expectedSpend = T3RemoteSpend(buckets: [
+            .init(provider: .claude, path: "/Users/me/.claude"): [
+                "2026-12-28": ["claude-opus-5-6": ModelTokenTotals(
+                    input: 3_436, cacheRead: 760_369_894, cacheCreation: 8_820_388, output: 3_247_865,
+                    costNanos: 287_608_126_800, requestCount: 1_546, pricedCount: 1_546
+                )],
+                "2026-12-29": ["claude-haiku-4-5": ModelTokenTotals(input: 10, output: 5, requestCount: 3, pricedCount: 1)],
+            ],
+            .init(provider: .claude, path: "/Users/me/.claude-personal"): [:],
+            .init(provider: .codex, path: "/Users/me/.codex"): [
+                "2026-12-29": ["gpt-5.5": ModelTokenTotals(
+                    input: 100_000, cacheRead: 100_000, output: 60_000, costNanos: 2_350_000_000, requestCount: 1, pricedCount: 1
+                )],
+            ],
+        ], undecidedAgentIds: ["claudeAgent_new"])
+        let answer = """
+            {"_tag": "Exit", "requestId": "3", "exit": {"_tag": "Success", "value": {
+              "contractVersion": 6, "readAt": "2026-12-30T06:24:46.890Z", "timeZone": "America/Los_Angeles",
+              "sinceDay": "2025-12-30", "untilDay": "2026-12-29", "buckets": [
+                {"day": "2026-12-28", "provider": "claude", "model": "claude-opus-5-6", "sourcePath": "/Users/me/.claude/projects",
+                 "totals": {"uncachedInputTokens": 3436, "cachedInputTokens": 760369894, "cacheCreationTokens": 8820388,
+                            "outputTokens": 3247865, "reasoningTokens": 1601398},
+                 "costUsd": 287.6081268, "cacheSavingsUsd": 2889.4, "costSource": "modelPriced", "records": 1546, "unpricedRecords": 0, "sessions": 16},
+                {"day": "2026-12-29", "provider": "claude", "model": "claude-haiku-4-5-20251001", "sourcePath": "/Users/me/.claude/projects",
+                 "totals": {"uncachedInputTokens": 10, "cachedInputTokens": 0, "cacheCreationTokens": 0, "outputTokens": 5, "reasoningTokens": 0},
+                 "costUsd": 0, "cacheSavingsUsd": 0, "costSource": "unpriced", "records": 3, "unpricedRecords": 2, "sessions": 1},
+                {"day": "2026-12-29", "provider": "codex", "model": "gpt-5.5", "sourcePath": "/Users/me/.codex/sessions",
+                 "totals": {"uncachedInputTokens": 100000, "cachedInputTokens": 100000, "cacheCreationTokens": 0, "outputTokens": 60000,
+                            "reasoningTokens": 1000},
+                 "costUsd": 2.35, "cacheSavingsUsd": 0.1, "costSource": "modelPriced", "records": 1, "unpricedRecords": 0, "sessions": 1},
+                {"day": "2026-12-29", "provider": "grok", "model": "grok-5", "sourcePath": "/Users/me/.grok/sessions",
+                 "totals": {"uncachedInputTokens": 1, "cachedInputTokens": 0, "cacheCreationTokens": 0, "outputTokens": 1, "reasoningTokens": 0},
+                 "costUsd": 1, "cacheSavingsUsd": 0, "costSource": "modelPriced", "records": 1, "unpricedRecords": 0, "sessions": 1}],
+              "sources": [
+                {"fingerprint": {"hostId": "mac", "provider": "claude", "resolvedHomePath": "/Users/me/.claude/projects", "volumeId": "1:2"}, "status": "ok"},
+                {"fingerprint": {"hostId": "mac", "provider": "claude", "resolvedHomePath": "/Users/me/.claude-personal/projects", "volumeId": "1:3"}, "status": "ok"},
+                {"fingerprint": {"hostId": "mac", "provider": "codex", "resolvedHomePath": "/Users/me/.codex/sessions", "volumeId": "1:4"}, "status": "ok"},
+                {"fingerprint": {"hostId": "mac", "provider": "grok", "resolvedHomePath": "/Users/me/.grok/sessions", "volumeId": "1:5"}, "status": "ok"}],
+              "accessRequests": [{"instanceId": "claudeAgent_new", "driver": "claudeAgent", "provider": "claude", "paths": ["/Users/me/.claude-new/projects"]}]}}}
+            """
+
+        XCTAssertEqual(try T3RemoteMessage.messages(in: answer).flatMap(\.updates), [.spend(expectedSpend)])
+    }
+
+    func testFoldersT3CodeCouldNotReadAllOfAreIncomplete() throws {
+        let sources = [("ok", false), ("partial", false), ("failed", false), ("ok", true)].enumerated().map { index, source in
+            """
+            {"fingerprint": {"provider": "claude", "resolvedHomePath": "/\(index)/projects"}, "status": "\(source.0)", "refreshing": \(source.1)}
+            """
+        }
+        let answer = """
+            {"_tag": "Exit", "requestId": "3", "exit": {"_tag": "Success", "value": {"buckets": [], "sources": [\(sources.joined(separator: ","))]}}}
+            """
+
+        guard case .spend(let spend)? = try T3RemoteMessage.messages(in: answer).flatMap(\.updates).first else {
+            return XCTFail("Expected an answer about spend")
+        }
+
+        XCTAssertEqual(spend.incompleteFolders.map(\.path).sorted(), ["/1", "/2", "/3"])
+    }
+
+    func testAnswerToAnotherCallIsNoUpdate() throws {
+        let answer = #"{"_tag": "Exit", "requestId": "4", "exit": {"_tag": "Success", "value": {"providers": []}}}"#
+
+        XCTAssertEqual(try T3RemoteMessage.messages(in: answer).flatMap(\.updates), [])
+    }
+
+    // MARK: - Helpers
+
     private func runEvent(status: String) -> String {
         """
         {"kind": "event", "sequence": 9, "event": {"id": "event-1", "threadId": "a", "type": "run.updated",

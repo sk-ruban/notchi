@@ -1,7 +1,7 @@
 import Foundation
 
 /// Follows the threads T3 Code runs on another Mac over its live feed, and feeds what changes to the
-/// same pipeline the local hooks use.
+/// same pipeline the local hooks use. The same feed tells what the agents use and spend.
 @MainActor
 @Observable
 final class T3RemoteService {
@@ -22,10 +22,26 @@ final class T3RemoteService {
 
     private(set) var status: Status = .notPaired
     private(set) var machineName: String?
+    let usage: T3RemoteUsage
+    /// Whether the usage page is open. Only then is T3 Code asked for newer numbers: to read a plan's limits, it
+    /// has to start the agent.
+    var isUsageShown = false {
+        didSet {
+            guard isUsageShown, !oldValue else { return }
+            Task {
+                await usage.localAccountsDidChange()
+                if let connection { try? await refreshUsage(over: connection) }
+            }
+        }
+    }
 
     nonisolated static let defaultRetryDelays: [Duration] = [.seconds(2), .seconds(5), .seconds(15), .seconds(30), .seconds(60)]
     nonisolated static let defaultHeartbeatInterval: Duration = .seconds(15)
     nonisolated static let defaultRenewalInterval: Duration = .seconds(86_400)
+    /// As often as T3 Code's own usage page does by itself.
+    private static let limitsRefreshInterval: Duration = .seconds(300)
+    /// As often as notchi counts this Mac's own spend.
+    private static let spendRefreshInterval: Duration = .seconds(90)
     private static let processingStatus = "processing"
     private static let waitingForInputStatus = "waiting_for_input"
     private static let endedStatus = "ended"
@@ -40,6 +56,9 @@ final class T3RemoteService {
     private let heartbeatInterval: Duration
     private let renewalInterval: Duration
     private var connectionTask: Task<Void, Never>?
+    private var connection: T3RemoteConnection?
+    private var limitsAskedAt: ContinuousClock.Instant?
+    private var spendAskedAt: ContinuousClock.Instant?
     /// Connections in a row that didn't last until their first heartbeat.
     private var failedAttempts = 0
     private var environmentId = ""
@@ -53,6 +72,7 @@ final class T3RemoteService {
         savePairing: @escaping (T3RemotePairing?) -> Bool = { KeychainManager.setT3RemotePairing($0) },
         localEnvironmentId: @escaping () -> String? = { T3ThreadOpener.localEnvironmentId() },
         sessionStore: SessionStore = .shared,
+        usage: T3RemoteUsage = T3RemoteUsage(),
         handleEvent: @escaping @MainActor (HookEvent) -> Void = { NotchiStateMachine.shared.handleEvent($0) },
         retryDelays: [Duration] = T3RemoteService.defaultRetryDelays,
         heartbeatInterval: Duration = T3RemoteService.defaultHeartbeatInterval,
@@ -63,6 +83,7 @@ final class T3RemoteService {
         self.savePairing = savePairing
         self.localEnvironmentId = localEnvironmentId
         self.sessionStore = sessionStore
+        self.usage = usage
         self.handleEvent = handleEvent
         self.retryDelays = retryDelays
         self.heartbeatInterval = heartbeatInterval
@@ -95,7 +116,7 @@ final class T3RemoteService {
             environmentId: environment.environmentId,
             machineName: environment.label,
             deviceKey: key.rawRepresentation,
-            token: token
+            token: token.value
         )
         guard savePairing(pairing) else { throw T3RemoteError.pairingNotSaved }
         stop()
@@ -108,6 +129,7 @@ final class T3RemoteService {
         guard savePairing(nil) else { throw T3RemoteError.pairingNotRemoved }
         stop()
         endSessions()
+        usage.forget()
         status = .notPaired
         machineName = nil
     }
@@ -123,6 +145,7 @@ final class T3RemoteService {
 
     private func stayConnected(to pairing: T3RemotePairing) async {
         failedAttempts = 0
+        await usage.open(owner: pairing.environmentId)
         while !Task.isCancelled {
             do {
                 try await follow(pairing)
@@ -146,8 +169,17 @@ final class T3RemoteService {
     private func follow(_ pairing: T3RemotePairing) async throws {
         let address = try await api.resolve(pairing.address)
         let token = try await api.renewToken(of: pairing, at: address)
-        let socket = try await api.connect(to: pairing, at: address, token: token)
-        let connection = T3RemoteConnection(socket: socket)
+        let socket = try await api.connect(to: pairing, at: address, token: token.value)
+        let connection = T3RemoteConnection(socket: socket, canReadSpend: token.canReadSpend)
+        self.connection = connection
+        usage.canReadSpend = token.canReadSpend
+        // The answers to what was asked over the last connection may never have come.
+        limitsAskedAt = nil
+        spendAskedAt = nil
+        defer {
+            // Pairing again may already have opened the next one.
+            if self.connection === connection { self.connection = nil }
+        }
         try await withTaskCancellationHandler {
             try await withThrowingTaskGroup(of: Void.self) { group in
                 group.addTask { try await self.receiveUpdates(from: connection) }
@@ -167,10 +199,13 @@ final class T3RemoteService {
 
     private func receiveUpdates(from connection: T3RemoteConnection) async throws {
         try await connection.followThreadList()
+        try await connection.followAgents()
+        try await isUsageShown ? refreshUsage(over: connection) : askForSpend(over: connection)
         while true {
             let updates = try await connection.nextUpdates()
             try Task.checkCancellation()
             apply(updates)
+            await updateUsage(updates)
             try await connection.followTimelines(of: timelinesToFollow)
         }
     }
@@ -186,6 +221,9 @@ final class T3RemoteService {
             // A session dismissed since the last change no longer needs its timeline.
             try await connection.followTimelines(of: timelinesToFollow)
             try await connection.ping()
+            if isUsageShown {
+                try await refreshUsage(over: connection)
+            }
         }
     }
 
@@ -201,6 +239,46 @@ final class T3RemoteService {
                 // One missed renewal leaves weeks to try again.
             }
         }
+    }
+
+    // MARK: - Usage
+
+    private func updateUsage(_ updates: [T3RemoteUpdate]) async {
+        for update in updates {
+            switch update {
+            case .agents(let agents): await usage.update(agents)
+            case .spend(let spend): await usage.record(spend)
+            default: break
+            }
+        }
+    }
+
+    private func refreshUsage(over connection: T3RemoteConnection) async throws {
+        if Self.isDue(limitsAskedAt, every: Self.limitsRefreshInterval) {
+            limitsAskedAt = .now
+            try await connection.refreshLimits()
+        }
+        try await askForSpend(over: connection)
+    }
+
+    /// For as far back as the usage page reaches.
+    private func askForSpend(over connection: T3RemoteConnection) async throws {
+        guard connection.canReadSpend, Self.isDue(spendAskedAt, every: Self.spendRefreshInterval) else { return }
+        spendAskedAt = .now
+        let timeZone = TimeZone.autoupdatingCurrent
+        let today = Date()
+        let firstDay = CostWindow.year.start(today: today, calendar: .autoupdatingCurrent)
+        // T3 Code names days in the Gregorian calendar, whatever this Mac uses.
+        let dayFormat = Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day()
+        try await connection.askForSpend(
+            from: firstDay.formatted(dayFormat),
+            through: today.formatted(dayFormat),
+            timeZone: timeZone.identifier
+        )
+    }
+
+    private static func isDue(_ askedAt: ContinuousClock.Instant?, every interval: Duration) -> Bool {
+        askedAt.map { $0.duration(to: .now) >= interval } ?? true
     }
 
     // MARK: - Threads
@@ -228,7 +306,7 @@ final class T3RemoteService {
                 if conversations[item.threadId] != nil {
                     updateConversation(ofThread: item.threadId) { $0.apply(item) }
                 }
-            case .rolledBack, .other:
+            case .rolledBack, .agents, .spend, .other:
                 break
             }
         }

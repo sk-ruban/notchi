@@ -8,6 +8,8 @@ final class T3RemoteServiceTests: XCTestCase {
     private static let localEnvironmentId = "env-macbook"
     private static let title = "Fix the login redirect"
     private static let approval = T3RemoteThread.PendingRequest(kind: "command")
+    // After those for the thread list and the agents.
+    private static let firstTimelineRequest = "3"
     private static let patience: Duration = .seconds(10)
     // Longer than any test, so a slow machine can't make a healthy connection look silent.
     private static let restingHeartbeat: Duration = .seconds(60)
@@ -553,7 +555,7 @@ final class T3RemoteServiceTests: XCTestCase {
         socket.deliver(threadMessage("a", "running"))
 
         try await waitUntil { socket.sent(tag: "Interrupt").count == 1 }
-        XCTAssertEqual(socket.sent(tag: "Interrupt").first?["requestId"] as? String, "2")
+        XCTAssertEqual(socket.sent(tag: "Interrupt").first?["requestId"] as? String, Self.firstTimelineRequest)
     }
 
     func testTimelineThatT3CodeStopsSendingIsFollowedAgain() async throws {
@@ -564,7 +566,7 @@ final class T3RemoteServiceTests: XCTestCase {
         socket.deliver(listMessage([("a", "running")]))
         try await waitUntil { socket.followedThreads == ["a"] }
 
-        socket.deliver(#"{"_tag": "Exit", "requestId": "2", "exit": {"_tag": "Failure", "cause": []}}"#)
+        socket.deliver(#"{"_tag": "Exit", "requestId": "\#(Self.firstTimelineRequest)", "exit": {"_tag": "Failure", "cause": []}}"#)
 
         try await waitUntil { socket.followedThreads == ["a", "a"] }
     }
@@ -577,12 +579,12 @@ final class T3RemoteServiceTests: XCTestCase {
         try await waitUntil { socket.followedThreads == ["a"] }
 
         socket.deliver("""
-            {"_tag": "Chunk", "requestId": "2", "values": [{"kind": "event", "sequence": 9, "event":
+            {"_tag": "Chunk", "requestId": "\(Self.firstTimelineRequest)", "values": [{"kind": "event", "sequence": 9, "event":
              {"id": "e", "threadId": "a", "type": "run.updated", "payload": {"id": "run-2", "threadId": "a", "status": "rolled_back"}}}]}
             """)
 
         try await waitUntil { socket.followedThreads == ["a", "a"] }
-        XCTAssertEqual(socket.sent(tag: "Interrupt").compactMap { $0["requestId"] as? String }, ["2"])
+        XCTAssertEqual(socket.sent(tag: "Interrupt").compactMap { $0["requestId"] as? String }, [Self.firstTimelineRequest])
     }
 
     func testThreadThatFinishedWhileTheConnectionWasLostGoesIdleOnceItIsBack() async throws {
@@ -609,8 +611,8 @@ final class T3RemoteServiceTests: XCTestCase {
         // Nothing answers the pings on the first socket.
         let second = try await connection(2, to: server)
 
-        try await waitUntil { second.sent(tag: "Request").count == 1 }
-        XCTAssertEqual(second.sent(tag: "Request").first?["tag"] as? String, "orchestration.subscribeShell")
+        try await waitUntil { !second.calls.isEmpty }
+        XCTAssertEqual(second.calls.first, "orchestration.subscribeShell")
     }
 
     func testRevokedSignInRemovesTheSessionsAndStopsTrying() async throws {
@@ -669,6 +671,124 @@ final class T3RemoteServiceTests: XCTestCase {
         try await waitUntil { service.status == .connected }
     }
 
+    // MARK: - Usage
+
+    func testConnectingAsksWhatTheAgentsSpentOverTheLastYear() async throws {
+        let dayFormat = Date.ISO8601FormatStyle(timeZone: .autoupdatingCurrent).year().month().day()
+        let expectedLastDay = Date().formatted(dayFormat)
+        let expectedFirstDay = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: -364, to: Date())).formatted(dayFormat)
+        let server = Server(scope: "orchestration:read diagnostics:read")
+        _ = start(server)
+
+        let socket = try await connection(1, to: server)
+
+        try await waitUntil { socket.calls.count == 3 }
+        XCTAssertEqual(socket.calls, ["orchestration.subscribeShell", "subscribeServerConfig", "server.getUsageSummary"])
+        let question = socket.sent(tag: "Request").last?["payload"] as? [String: Any]
+        XCTAssertEqual(question?["sinceDay"] as? String, expectedFirstDay)
+        XCTAssertEqual(question?["untilDay"] as? String, expectedLastDay)
+        XCTAssertEqual(question?["timeZone"] as? String, TimeZone.autoupdatingCurrent.identifier)
+    }
+
+    func testPairingAgainAsksWhatTheAgentsSpentRightAway() async throws {
+        let server = Server(scope: "orchestration:read diagnostics:read")
+        let service = start(server)
+        let first = try await connection(1, to: server)
+        try await waitUntil { first.calls.contains("server.getUsageSummary") }
+
+        try await service.pair(address: "100.80.1.2", code: "ABCD2345EFGH")
+
+        let second = try await connection(2, to: server)
+        second.deliver(listMessage([("a", "running")]))
+        // The timeline is asked for after everything asked at the start.
+        try await waitUntil { second.followedThreads == ["a"] }
+        XCTAssertEqual(second.calls.filter { $0 == "server.getUsageSummary" }.count, 1)
+    }
+
+    func testWhatWasAskedOverALostConnectionIsAskedAgain() async throws {
+        let expectedCalls = [
+            "orchestration.subscribeShell", "subscribeServerConfig", "server.refreshProviders", "server.getUsageSummary",
+        ]
+        let server = Server(scope: "orchestration:read diagnostics:read")
+        let service = start(server)
+        let first = try await connection(1, to: server)
+        service.isUsageShown = true
+        try await waitUntil { Set(first.calls) == Set(expectedCalls) }
+
+        // As after this Mac slept: the answers never come.
+        first.close()
+
+        let second = try await connection(2, to: server)
+        try await waitUntil { second.calls.count >= expectedCalls.count }
+        XCTAssertEqual(second.calls, expectedCalls)
+    }
+
+    func testSignInThatMayNotReadSpendDoesNotAskForIt() async throws {
+        let server = Server(scope: "orchestration:read")
+        _ = start(server)
+        let socket = try await connection(1, to: server)
+
+        socket.deliver(listMessage([("a", "running")]))
+
+        // The timeline is asked for after everything asked at the start.
+        try await waitUntil { socket.followedThreads == ["a"] }
+        XCTAssertEqual(socket.calls, ["orchestration.subscribeShell", "subscribeServerConfig", "orchestration.subscribeThread"])
+    }
+
+    func testLimitsAreReadAgainWhenTheUsagePageOpensButNotEveryTime() async throws {
+        let server = Server()
+        let service = start(server)
+        let socket = try await connection(1, to: server)
+        try await waitUntil { socket.calls.count == 2 }
+
+        for _ in 1...2 {
+            service.isUsageShown = true
+            try await waitUntil { socket.calls.contains("server.refreshProviders") }
+            service.isUsageShown = false
+        }
+
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(socket.calls.filter { $0 == "server.refreshProviders" }.count, 1)
+    }
+
+    func testLimitsAreLeftAloneWhileTheUsagePageIsClosed() async throws {
+        let server = Server()
+        _ = start(server, heartbeatInterval: .milliseconds(20))
+
+        // It would be done along with a ping. Unanswered ones only make notchi connect again.
+        try await waitUntil { server.sockets.flatMap { $0.sent(tag: "Ping") }.count >= 3 }
+
+        XCTAssertFalse(server.sockets.flatMap(\.calls).contains("server.refreshProviders"))
+    }
+
+    func testAgentsAndTheirSpendReachTheUsagePage() async throws {
+        let server = Server(scope: "orchestration:read diagnostics:read")
+        let service = start(server)
+        let socket = try await connection(1, to: server)
+
+        socket.deliver("""
+            {"_tag": "Chunk", "requestId": "2", "values": [{"version": 1, "type": "snapshot", "config": {"providers": [
+              {"instanceId": "claudeAgent", "driver": "claudeAgent", "displayName": "Claude Work", "enabled": true,
+               "continuation": {"groupKey": "claude:home:/Users/me/.claude"}}]}}]}
+            """)
+        socket.deliver("""
+            {"_tag": "Exit", "requestId": "3", "exit": {"_tag": "Success", "value": {"buckets": [], "sources": [
+              {"fingerprint": {"provider": "codex", "resolvedHomePath": "/Users/me/.codex/sessions"}, "status": "ok"}]}}}
+            """)
+
+        try await waitUntil { service.usage.isCodexCounted }
+        XCTAssertEqual(service.usage.claudeAccounts.map(\.name), ["Claude Work"])
+    }
+
+    func testUnpairingForgetsTheUsage() async throws {
+        let service = makeService()
+        await service.usage.update([T3RemoteAgent(instanceId: "claudeAgent", driver: "claudeAgent", enabled: true)])
+
+        try service.unpair()
+
+        XCTAssertEqual(service.usage.claudeAccounts, [])
+    }
+
     // MARK: - Helpers
 
     /// Without a server, updates are applied by hand.
@@ -679,7 +799,9 @@ final class T3RemoteServiceTests: XCTestCase {
         heartbeatInterval: Duration = restingHeartbeat,
         renewalInterval: Duration = T3RemoteService.defaultRenewalInterval
     ) -> T3RemoteService {
-        T3RemoteService(
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("T3RemoteServiceTests-\(UUID().uuidString)")
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return T3RemoteService(
             api: server?.api ?? T3RemoteAPI(fetch: { _ in throw T3RemoteError.connectionLost }),
             readPairing: { pairing },
             savePairing: { [weak self] pairing in
@@ -687,6 +809,11 @@ final class T3RemoteServiceTests: XCTestCase {
                 return self?.keychainAcceptsChanges ?? false
             },
             localEnvironmentId: { Self.localEnvironmentId },
+            usage: T3RemoteUsage(
+                spendStore: T3RemoteSpendStore(url: folder.appendingPathComponent("spend.json")),
+                readSignIns: { [:] },
+                refreshLocalCosts: {}
+            ),
             handleEvent: { [weak self] event in
                 self?.deliveredEvents.append(event.event)
                 _ = SessionStore.shared.process(event)
@@ -830,8 +957,10 @@ private nonisolated final class Server: Sendable {
 
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let environment: String
+    private let scope: String
 
-    init(environmentId: String = "env-mini", protocolVersion: Int = 2) {
+    init(environmentId: String = "env-mini", protocolVersion: Int = 2, scope: String = "orchestration:read") {
+        self.scope = scope
         environment = """
             {"environmentId": "\(environmentId)", "label": "Mac mini", "orchestrationProtocolVersion": \(protocolVersion),
              "capabilities": {"accessTokenRenewal": true}}
@@ -867,7 +996,7 @@ private nonisolated final class Server: Sendable {
                 let answer = switch url.lastPathComponent {
                 case "environment": self.environment
                 case "rpc": #"{"ticket": "ticket-1"}"#
-                default: #"{"access_token": "\#(isRenewal ? "token-2" : "token-1")", "expires_in": 3600}"#
+                default: #"{"access_token": "\#(isRenewal ? "token-2" : "token-1")", "expires_in": 3600, "scope": "\#(self.scope)"}"#
                 }
                 let response = HTTPURLResponse(
                     url: url,
@@ -925,6 +1054,11 @@ private nonisolated final class Socket: T3RemoteSocket {
         sentMessages.withLock { $0 }
             .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
             .filter { $0["_tag"] as? String == tag }
+    }
+
+    /// What notchi asked for, in order.
+    var calls: [String] {
+        sent(tag: "Request").compactMap { $0["tag"] as? String }
     }
 
     var followedThreads: [String] {
