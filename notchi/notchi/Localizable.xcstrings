@@ -940,6 +940,41 @@
         }
       }
     },
+    "Costs only include agents with “Show in Usage” turned on in T3 Code, under Settings → Providers." : {
+      "comment" : "On the T3 Code settings screen once it's connected to another Mac. \"Show in Usage\" and \"Settings → Providers\" are what the T3 Code app calls them.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コストに含まれるのは、T3 Code の「Settings → Providers」で「Show in Usage」をオンにしたエージェントだけです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비용에는 T3 Code의 Settings → Providers에서 “Show in Usage”를 켠 에이전트만 포함됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chi phí chỉ gồm các tác nhân đã bật “Show in Usage” trong Settings → Providers của T3 Code."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "费用只包含在 T3 Code 的 Settings → Providers 中开启了“Show in Usage”的代理。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "費用只包含在 T3 Code 的 Settings → Providers 中開啟「Show in Usage」的代理。"
+          }
+        }
+      }
+    },
     "Couldn't reach T3 Code at that address." : {
       "comment" : "Shown when nothing answers at the address of another Mac.",
       "localizations" : {
@@ -2969,37 +3004,37 @@
         }
       }
     },
-    "Shows the threads, usage and costs of T3 Code on another Mac. In T3 Code on this Mac, open Settings → Sharing & access, set “Showing access for” to the other Mac, then create a link. Enter its code below with the other Mac's name or IP address. Costs only include agents with “Show in Usage” turned on in Settings → Providers. Notchi can't change anything there." : {
-      "comment" : "Explains the T3 Code pairing screen. \"Settings → Sharing & access\", \"Showing access for\", \"Show in Usage\" and \"Settings → Providers\" are what the T3 Code app calls them.",
+    "Shows the threads, usage and costs of T3 Code on another Mac. Notchi can't change anything there." : {
+      "comment" : "Explains the T3 Code settings screen.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "別の Mac の T3 Code のスレッド、使用量、コストを表示します。この Mac の T3 Code で「Settings → Sharing & access」を開き、「Showing access for」でもう一方の Mac を選んでからリンクを作成してください。そのコードと、もう一方の Mac の名前または IP アドレスを下に入力します。コストに含まれるのは、「Settings → Providers」で「Show in Usage」をオンにしたエージェントだけです。Notchi がもう一方の Mac の内容を変更することはありません。"
+            "value" : "別の Mac の T3 Code のスレッド、使用量、コストを表示します。Notchi がその Mac の内容を変更することはありません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다른 Mac에 있는 T3 Code의 스레드, 사용량, 비용을 표시합니다. 이 Mac의 T3 Code에서 Settings → Sharing & access를 열고 “Showing access for”에서 다른 Mac을 선택한 다음 링크를 만드세요. 링크의 코드와 다른 Mac의 이름 또는 IP 주소를 아래에 입력하세요. 비용에는 Settings → Providers에서 “Show in Usage”를 켠 에이전트만 포함됩니다. Notchi는 다른 Mac의 어떤 것도 변경할 수 없습니다."
+            "value" : "다른 Mac에 있는 T3 Code의 스레드, 사용량, 비용을 표시합니다. Notchi는 그 Mac의 어떤 것도 변경할 수 없습니다."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hiển thị các luồng, mức sử dụng và chi phí của T3 Code trên máy Mac khác. Trong T3 Code trên máy Mac này, mở Settings → Sharing & access, chọn máy Mac kia ở “Showing access for” rồi tạo liên kết. Nhập mã của liên kết cùng tên hoặc địa chỉ IP của máy Mac kia vào bên dưới. Chi phí chỉ gồm các tác nhân đã bật “Show in Usage” trong Settings → Providers. Notchi không thể thay đổi gì trên máy Mac kia."
+            "value" : "Hiển thị các luồng, mức sử dụng và chi phí của T3 Code trên máy Mac khác. Notchi không thể thay đổi gì trên máy Mac đó."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "显示另一台 Mac 上 T3 Code 的线程、用量和费用。在本机的 T3 Code 中打开 Settings → Sharing & access，在“Showing access for”中选择那台 Mac，然后创建链接。在下方输入该链接的配对码，以及那台 Mac 的名称或 IP 地址。费用只包含在 Settings → Providers 中开启了“Show in Usage”的代理。Notchi 无法更改那台 Mac 上的任何内容。"
+            "value" : "显示另一台 Mac 上 T3 Code 的线程、用量和费用。Notchi 无法更改那台 Mac 上的任何内容。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "顯示另一台 Mac 上 T3 Code 的執行緒、用量和費用。在本機的 T3 Code 中開啟 Settings → Sharing & access，在「Showing access for」中選擇那台 Mac，然後建立連結。在下方輸入該連結的配對碼，以及那台 Mac 的名稱或 IP 位址。費用只包含在 Settings → Providers 中開啟「Show in Usage」的代理。Notchi 無法更改那台 Mac 上的任何內容。"
+            "value" : "顯示另一台 Mac 上 T3 Code 的執行緒、用量和費用。Notchi 無法更改那台 Mac 上的任何內容。"
           }
         }
       }
@@ -3247,37 +3282,37 @@
         }
       }
     },
-    "The other Mac didn't accept that code. It may have expired, been used already or be for a different Mac. Create a new one and check that it names the right Mac." : {
-      "comment" : "Shown when T3 Code on the other Mac refuses a pairing code. Its window for a new link shows the name of the Mac the link is for.",
+    "The other Mac didn't accept that code. It may have expired, been used already or be for a different Mac. Run the command there again to get a new one." : {
+      "comment" : "Shown when T3 Code on the other Mac refuses a pairing code. The command is the one shown on the same screen.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "もう一方の Mac がこのコードを受け付けませんでした。有効期限切れか使用済み、または別の Mac 用のコードかもしれません。新しいコードを作成し、正しい Mac の名前が表示されているか確認してください。"
+            "value" : "もう一方の Mac がこのコードを受け付けませんでした。有効期限切れか使用済み、または別の Mac 用のコードかもしれません。もう一方の Mac でコマンドをもう一度実行し、新しいコードを取得してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "연결하려는 Mac에서 이 코드를 받아들이지 않았습니다. 만료되었거나 이미 사용되었거나 다른 Mac용 코드일 수 있습니다. 새 코드를 만들고 올바른 Mac 이름이 표시되는지 확인하세요."
+            "value" : "연결하려는 Mac에서 이 코드를 받아들이지 않았습니다. 만료되었거나 이미 사용되었거나 다른 Mac용 코드일 수 있습니다. 그 Mac에서 명령어를 다시 실행하여 새 코드를 받으세요."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Máy Mac kia không chấp nhận mã này. Mã có thể đã hết hạn, đã được sử dụng hoặc dành cho máy Mac khác. Hãy tạo mã mới và kiểm tra xem mã có ghi đúng tên máy Mac không."
+            "value" : "Máy Mac kia không chấp nhận mã này. Mã có thể đã hết hạn, đã được sử dụng hoặc dành cho máy Mac khác. Hãy chạy lại lệnh trên máy Mac đó để lấy mã mới."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "那台 Mac 没有接受此配对码。它可能已过期、已被使用，或属于其他 Mac。请创建新的配对码，并确认显示的是正确的 Mac 名称。"
+            "value" : "那台 Mac 没有接受此配对码。它可能已过期、已被使用，或属于其他 Mac。请在那台 Mac 上重新运行命令以获取新的配对码。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "那台 Mac 沒有接受此配對碼。它可能已過期、已被使用，或屬於其他 Mac。請建立新的配對碼，並確認顯示的是正確的 Mac 名稱。"
+            "value" : "那台 Mac 沒有接受此配對碼。它可能已過期、已被使用，或屬於其他 Mac。請在那台 Mac 上重新執行指令以取得新的配對碼。"
           }
         }
       }
@@ -3313,6 +3348,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此帳號已不在這台 Mac 上。"
+          }
+        }
+      }
+    },
+    "To connect, run this on that Mac, in Terminal or in the terminal of a T3 Code thread there. Then enter the code it prints and the Mac's name or IP address." : {
+      "comment" : "Above the terminal command that prints a pairing code. \"That Mac\" is the other Mac from the sentence before. Terminal is the Mac app; T3 Code's threads have a terminal of their own.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続するには、その Mac のターミナル、またはその Mac で動いている T3 Code のスレッドのターミナルで、このコマンドを実行してください。表示されたコードと、その Mac の名前または IP アドレスを下に入力します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결하려면 그 Mac의 터미널이나 그 Mac에서 실행되는 T3 Code 스레드의 터미널에서 이 명령어를 실행하세요. 그런 다음 표시된 코드와 그 Mac의 이름 또는 IP 주소를 입력하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Để kết nối, hãy chạy lệnh này trên máy Mac đó, trong Terminal hoặc trong terminal của một luồng T3 Code chạy trên máy đó. Sau đó nhập mã được in ra cùng tên hoặc địa chỉ IP của máy."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要连接，请在那台 Mac 的“终端”中，或在那台 Mac 上运行的 T3 Code 线程的终端中，运行此命令。然后输入显示的配对码，以及那台 Mac 的名称或 IP 地址。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "若要連線，請在那台 Mac 的「終端機」中，或在那台 Mac 上執行的 T3 Code 執行緒的終端機中，執行此指令。然後輸入顯示的配對碼，以及那台 Mac 的名稱或 IP 位址。"
           }
         }
       }

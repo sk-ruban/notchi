@@ -68,6 +68,16 @@ final class T3RemoteAPITests: XCTestCase {
         XCTAssertEqual(try formFields(of: requests.all[0]), expectedFields)
     }
 
+    func testReadmeGivesTheSamePairingCommandAsTheApp() throws {
+        let readme = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("README.md")
+
+        XCTAssertTrue(try String(contentsOf: readme, encoding: .utf8).contains(T3RemoteAPI.pairingCommand))
+    }
+
     func testRenewingTradesTheSavedTokenWithoutNamingAScope() async throws {
         // T3 Code refuses a renewal that names one.
         let expectedFields = [

@@ -46,8 +46,11 @@ nonisolated struct T3RemoteToken: Decodable, Equatable, Sendable {
 /// The few calls notchi makes to T3 Code before it can listen to the live feed. It only ever asks to read.
 nonisolated struct T3RemoteAPI: Sendable {
     static let protocolVersion = 2
-    private static let scopes = [T3RemoteToken.readThreadsScope, T3RemoteToken.readSpendScope].joined(separator: " ")
+    private static let scopes = [T3RemoteToken.readThreadsScope, T3RemoteToken.readSpendScope]
     private static let clientName = "Notchi"
+    /// Run on the other Mac, prints a code that allows only what notchi asks for. The T3 Code app puts `t3` there.
+    /// From the home folder, because inside a worktree `t3` only looks for that worktree's own server.
+    static let pairingCommand = "cd ~ && ~/.t3/bin/t3 pair --label \(clientName) --ttl 15m \(scopes.map { "--scope \($0)" }.joined(separator: " ")) | grep Token"
     private static let tokenExchangeGrant = "urn:ietf:params:oauth:grant-type:token-exchange"
     private static let accessTokenType = "urn:ietf:params:oauth:token-type:access_token"
     private static let pairingCodeType = "urn:t3:params:oauth:token-type:environment-bootstrap"
@@ -95,7 +98,7 @@ nonisolated struct T3RemoteAPI: Sendable {
             return try await exchange(at: address, key: key, fields: [
                 "subject_token": code,
                 "subject_token_type": Self.pairingCodeType,
-                "scope": Self.scopes,
+                "scope": Self.scopes.joined(separator: " "),
                 "client_label": Self.clientName,
                 "client_device_type": "desktop",
                 "client_os": "macOS",
