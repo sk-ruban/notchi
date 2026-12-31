@@ -15,6 +15,8 @@ final class DevinCloudService {
         case disconnected
         case connected
         case tokenRejected
+        /// macOS doesn't let this build read the saved token, so only entering it again helps.
+        case tokenUnreadable
     }
 
     enum ConnectError: Error, Equatable {
@@ -41,7 +43,7 @@ final class DevinCloudService {
     private static let endedStatus = "ended"
 
     private let api: DevinCloudAPI
-    private let readToken: () -> String?
+    private let readToken: () throws -> String?
     private let saveToken: (String?) -> Bool
     private let sessionStore: SessionStore
     private let handleEvent: @MainActor (HookEvent) -> Void
@@ -70,7 +72,7 @@ final class DevinCloudService {
 
     init(
         api: DevinCloudAPI = DevinCloudAPI(),
-        readToken: @escaping () -> String? = { KeychainManager.getDevinCloudToken() },
+        readToken: @escaping () throws -> String? = { try KeychainManager.getDevinCloudToken() },
         saveToken: @escaping (String?) -> Bool = { KeychainManager.setDevinCloudToken($0) },
         sessionStore: SessionStore = .shared,
         handleEvent: @escaping @MainActor (HookEvent) -> Void = { NotchiStateMachine.shared.handleEvent($0) },
@@ -87,8 +89,13 @@ final class DevinCloudService {
     }
 
     func startPolling() {
-        guard pollTask == nil, let token = readToken() else { return }
-        startPolling(token: token, identity: nil)
+        guard pollTask == nil else { return }
+        do {
+            guard let token = try readToken() else { return }
+            startPolling(token: token, identity: nil)
+        } catch {
+            connection = .tokenUnreadable
+        }
     }
 
     func stopPolling() {

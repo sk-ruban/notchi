@@ -1639,6 +1639,74 @@
         }
       }
     },
+    "Notchi can't read the saved connection. Pair again to fix it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi は保存された接続情報を読み取れません。もう一度ペアリングすると解決します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi가 저장된 연결 정보를 읽을 수 없습니다. 다시 페어링하면 해결됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi không đọc được kết nối đã lưu. Hãy ghép nối lại để khắc phục."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi 无法读取已保存的连接信息。重新配对即可解决。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi 無法讀取已儲存的連線資訊。重新配對即可解決。"
+          }
+        }
+      }
+    },
+    "Notchi can't read the saved key. Paste it again to fix it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi は保存されたキーを読み取れません。もう一度貼り付けると解決します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi가 저장된 키를 읽을 수 없습니다. 다시 붙여넣으면 해결됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi không đọc được khóa đã lưu. Hãy dán lại để khắc phục."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi 无法读取已保存的密钥。重新粘贴即可解决。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi 無法讀取已儲存的金鑰。重新貼上即可解決。"
+          }
+        }
+      }
+    },
     "Notchi doesn't work with that Mac's version of T3 Code. Update both, then try again." : {
       "comment" : "Shown when T3 Code on another Mac is too old or too new for Notchi.",
       "localizations" : {

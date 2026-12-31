@@ -7,7 +7,7 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
     private static let storedKey = "sk-stored"
     private static let savedKey = "sk-saved"
 
-    private var keychainReads: [(provider: EmotionAnalysisProvider, allowInteraction: Bool)] = []
+    private var keychainReads: [EmotionAnalysisProvider] = []
     private var keychainWrites: [String?] = []
     private var settingsLoads = 0
     private var currentTime = Date(timeIntervalSince1970: 1_800_000_000)
@@ -25,7 +25,7 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
 
     func testStoredKeyIsReadFromTheKeychainOnlyOnce() {
         let expectedReadCount = 1
-        let credentials = makeCredentials(keychain: { _ in Self.storedKey })
+        let credentials = makeCredentials(keychain: { Self.storedKey })
 
         _ = credentials.apiKey(for: .claude)
         _ = credentials.apiKey(for: .claude)
@@ -35,7 +35,7 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
 
     func testMissingKeyIsReadFromTheKeychainOnlyOnce() {
         let expectedReadCount = 1
-        let credentials = makeCredentials(keychain: { _ in nil })
+        let credentials = makeCredentials(keychain: { nil })
 
         _ = credentials.apiKey(for: .openAI)
         _ = credentials.apiKey(for: .openAI)
@@ -43,88 +43,88 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
         XCTAssertEqual(keychainReads.count, expectedReadCount)
     }
 
-    func testNonInteractiveMissIsRetriedOnceTheRetryIntervalPasses() {
+    func testMissIsRetriedOnceTheRetryIntervalPasses() {
         var keychainUnlocked = false
-        let credentials = makeCredentials(keychain: { _ in keychainUnlocked ? Self.storedKey : nil })
+        let credentials = makeCredentials(keychain: { keychainUnlocked ? Self.storedKey : nil })
         XCTAssertNil(credentials.apiKey(for: .claude), "precondition: the locked Keychain misses")
 
         keychainUnlocked = true
-        currentTime += EmotionAnalysisCredentials.unconfirmedMissRetryInterval + 1
+        currentTime += EmotionAnalysisCredentials.missRetryInterval + 1
 
         XCTAssertEqual(credentials.apiKey(for: .claude), Self.storedKey)
     }
 
-    func testNonInteractiveMissIsNotRetriedWithinTheRetryInterval() {
+    func testMissIsNotRetriedWithinTheRetryInterval() {
         let expectedReadCount = 1
-        let credentials = makeCredentials(keychain: { _ in nil })
+        let credentials = makeCredentials(keychain: { nil })
         _ = credentials.apiKey(for: .claude)
 
-        currentTime += EmotionAnalysisCredentials.unconfirmedMissRetryInterval - 1
+        currentTime += EmotionAnalysisCredentials.missRetryInterval - 1
         _ = credentials.apiKey(for: .claude)
 
         XCTAssertEqual(keychainReads.count, expectedReadCount)
     }
 
-    func testInteractiveReadRetriesAKeyANonInteractiveReadMissed() {
-        let credentials = makeCredentials(keychain: { allowInteraction in allowInteraction ? Self.storedKey : nil })
+    // MARK: - Saved, but macOS won't let notchi read it
 
-        _ = credentials.apiKey(for: .claude, allowInteraction: false)
+    func testKeyMacOSDoesNotLetNotchiReadIsUnreadable() {
+        let credentials = makeCredentials(keychain: { throw KeychainReadError.notAllowed })
 
-        XCTAssertEqual(credentials.apiKey(for: .claude, allowInteraction: true), Self.storedKey)
+        XCTAssertTrue(credentials.isKeyUnreadable(for: .claude))
     }
 
-    func testInteractiveMissIsRetriedOnceTheRetryIntervalPasses() {
-        // A locked Keychain or a cancelled access prompt also misses an interactive read.
-        var keychainUnlocked = false
-        let credentials = makeCredentials(keychain: { _ in keychainUnlocked ? Self.storedKey : nil })
-        XCTAssertNil(credentials.apiKey(for: .claude, allowInteraction: true), "precondition: the locked Keychain misses")
+    func testKeyThatWasNeverSavedIsNotUnreadable() {
+        let credentials = makeCredentials(keychain: { nil })
 
-        keychainUnlocked = true
-        currentTime += EmotionAnalysisCredentials.unconfirmedMissRetryInterval + 1
-
-        XCTAssertEqual(credentials.apiKey(for: .claude, allowInteraction: true), Self.storedKey)
+        XCTAssertFalse(credentials.isKeyUnreadable(for: .claude))
     }
 
-    func testInteractiveMissIsNotReadAgainWithinTheRetryInterval() {
-        // Each interactive read of a denied item would prompt again.
-        let expectedReadCount = 1
-        let credentials = makeCredentials(keychain: { _ in nil })
-        _ = credentials.apiKey(for: .claude, allowInteraction: true)
+    func testKeyInALockedKeychainIsNotUnreadable() {
+        // Entering it again wouldn't help: a locked Keychain can't save either.
+        let credentials = makeCredentials(keychain: { throw KeychainReadError.locked })
 
-        currentTime += EmotionAnalysisCredentials.unconfirmedMissRetryInterval - 1
-        _ = credentials.apiKey(for: .claude, allowInteraction: true)
-
-        XCTAssertEqual(keychainReads.count, expectedReadCount)
+        XCTAssertFalse(credentials.isKeyUnreadable(for: .claude))
     }
+
+    func testUnreadableKeyIsReadableOnceItIsSavedAgain() {
+        let credentials = makeCredentials(keychain: { throw KeychainReadError.notAllowed })
+        XCTAssertTrue(credentials.isKeyUnreadable(for: .claude), "precondition: macOS doesn't let notchi read it")
+
+        credentials.setApiKey(Self.savedKey, for: .claude)
+
+        XCTAssertFalse(credentials.isKeyUnreadable(for: .claude))
+    }
+
+    // MARK: - Saving
 
     func testFailedSaveReportsFailure() {
-        let credentials = makeCredentials(keychain: { _ in nil }, keychainAcceptsWrites: false)
+        let credentials = makeCredentials(keychain: { nil }, keychainAcceptsWrites: false)
 
         XCTAssertFalse(credentials.setApiKey(Self.savedKey, for: .claude))
     }
 
     func testSavedKeyIsServedWithoutReadingTheKeychain() {
         let expectedReadCount = 0
-        let credentials = makeCredentials(keychain: { _ in Self.storedKey })
+        let credentials = makeCredentials(keychain: { Self.storedKey })
 
         credentials.setApiKey(Self.savedKey, for: .claude)
-        _ = credentials.apiKey(for: .claude, allowInteraction: true)
+        _ = credentials.apiKey(for: .claude)
 
         XCTAssertEqual(keychainReads.count, expectedReadCount)
     }
 
     func testClearedKeyIsServedAsMissing() {
-        let credentials = makeCredentials(keychain: { _ in Self.storedKey })
+        let credentials = makeCredentials(keychain: { Self.storedKey })
         _ = credentials.apiKey(for: .claude)
 
         credentials.setApiKey(nil, for: .claude)
 
-        XCTAssertNil(credentials.apiKey(for: .claude, allowInteraction: true))
+        XCTAssertNil(credentials.apiKey(for: .claude))
     }
 
     func testSavingAKeyWritesItToTheKeychain() {
         let expectedWrites: [String?] = [Self.savedKey]
-        let credentials = makeCredentials(keychain: { _ in nil })
+        let credentials = makeCredentials(keychain: { nil })
 
         credentials.setApiKey(Self.savedKey, for: .openAI)
 
@@ -132,16 +132,16 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
     }
 
     func testFailedSaveServesTheKeyTheKeychainStillHolds() {
-        let credentials = makeCredentials(keychain: { _ in Self.storedKey }, keychainAcceptsWrites: false)
+        let credentials = makeCredentials(keychain: { Self.storedKey }, keychainAcceptsWrites: false)
 
         credentials.setApiKey(Self.savedKey, for: .claude)
 
-        XCTAssertEqual(credentials.apiKey(for: .claude, allowInteraction: true), Self.storedKey)
+        XCTAssertEqual(credentials.apiKey(for: .claude), Self.storedKey)
     }
 
     func testSavingAKeyChangesTheRevision() {
         let expectedRevision = 1
-        let credentials = makeCredentials(keychain: { _ in nil })
+        let credentials = makeCredentials(keychain: { nil })
 
         credentials.setApiKey(Self.savedKey, for: .claude)
 
@@ -151,7 +151,7 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
     func testUnchangedClaudeSettingsAreLoadedOnlyOnce() throws {
         let expectedLoadCount = 1
         try writeSettings(authToken: "token-one")
-        let credentials = makeCredentials(keychain: { _ in nil })
+        let credentials = makeCredentials(keychain: { nil })
 
         _ = credentials.claudeSettingsConfig()
         _ = credentials.claudeSettingsConfig()
@@ -162,7 +162,7 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
     func testChangedClaudeSettingsAreLoadedAgain() throws {
         let expectedAuthToken = "token-replaced"
         try writeSettings(authToken: "token-one")
-        let credentials = makeCredentials(keychain: { _ in nil })
+        let credentials = makeCredentials(keychain: { nil })
         _ = credentials.claudeSettingsConfig()
 
         try writeSettings(authToken: expectedAuthToken)
@@ -172,7 +172,7 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
 
     func testClaudeSettingsCreatedAfterAMissAreLoaded() throws {
         let expectedAuthToken = "token-created"
-        let credentials = makeCredentials(keychain: { _ in nil })
+        let credentials = makeCredentials(keychain: { nil })
         XCTAssertNil(credentials.claudeSettingsConfig(), "precondition: no settings.json yet")
 
         try writeSettings(authToken: expectedAuthToken)
@@ -185,7 +185,7 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
         let targetURL = settingsDirectory.appendingPathComponent("dotfiles-settings.json")
         try writeSettings(authToken: "token-one", to: targetURL)
         try FileManager.default.createSymbolicLink(at: settingsURL, withDestinationURL: targetURL)
-        let credentials = makeCredentials(keychain: { _ in nil })
+        let credentials = makeCredentials(keychain: { nil })
         _ = credentials.claudeSettingsConfig()
 
         try writeSettings(authToken: expectedAuthToken, to: targetURL)
@@ -198,13 +198,13 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
     }
 
     private func makeCredentials(
-        keychain: @escaping (Bool) -> String?,
+        keychain: @escaping () throws -> String?,
         keychainAcceptsWrites: Bool = true
     ) -> EmotionAnalysisCredentials {
         EmotionAnalysisCredentials(
-            readKey: { [unowned self] provider, allowInteraction in
-                keychainReads.append((provider, allowInteraction))
-                return keychain(allowInteraction)
+            readKey: { [unowned self] provider in
+                keychainReads.append(provider)
+                return try keychain()
             },
             writeKey: { [unowned self] key, _ in
                 keychainWrites.append(key)

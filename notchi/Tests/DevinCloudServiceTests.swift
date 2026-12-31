@@ -459,6 +459,14 @@ final class DevinCloudServiceTests: XCTestCase {
         XCTAssertEqual(shownSession("a")?.activeSubagents.map(\.title), expectedSubagentTitles)
     }
 
+    func testTokenMacOSDoesNotLetNotchiReadIsReportedUnreadable() {
+        let service = makeService(readToken: { throw KeychainReadError.notAllowed })
+
+        service.startPolling()
+
+        XCTAssertEqual(service.connection, .tokenUnreadable)
+    }
+
     func testDisconnectThrowsWhenTheKeychainKeepsTheToken() {
         let service = makeService()
         keychainAcceptsChanges = false
@@ -721,6 +729,7 @@ final class DevinCloudServiceTests: XCTestCase {
     /// A service whose events go straight to the session store; `identityStatus` is what Devin answers `/v3/self` with.
     private func makeService(
         identityStatus: Int = 200,
+        readToken: @escaping () throws -> String? = { nil },
         recordingInto requests: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: []),
         failingPaths: OSAllocatedUnfairLock<Set<String>> = OSAllocatedUnfairLock(initialState: [])
     ) -> DevinCloudService {
@@ -737,7 +746,7 @@ final class DevinCloudServiceTests: XCTestCase {
         })
         return DevinCloudService(
             api: api,
-            readToken: { nil },
+            readToken: readToken,
             saveToken: { [weak self] token in
                 self?.savedTokens.append(token)
                 return self?.keychainAcceptsChanges ?? false

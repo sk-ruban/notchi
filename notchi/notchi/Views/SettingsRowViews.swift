@@ -27,6 +27,18 @@ struct SettingsStatusBadge: View {
     }
 }
 
+/// Says under a setting what's wrong with it and what helps.
+struct SettingsProblemText: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .panelFont(size: 11)
+            .foregroundColor(TerminalColors.red)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct SettingsRowView<Trailing: View>: View {
     private enum Icon {
         case symbol(String)

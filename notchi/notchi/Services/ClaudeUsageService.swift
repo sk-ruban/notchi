@@ -123,6 +123,8 @@ final class ClaudeUsageService {
     }
 
     func connectAndStartPolling() {
+        // Otherwise, a read that just failed would keep this one from asking the keychain.
+        dependencies.forgetCredentialReads()
         connect(keepsRetryingWithoutLogin: false)
     }
 
@@ -165,7 +167,7 @@ final class ClaudeUsageService {
             guard externalStopGeneration == stop else { return }
             guard let resolution else {
                 presentReconnectRequired(message: String(localized: "Claude authentication needs attention."))
-                if currentUsage != nil || keepsRetryingWithoutLogin {
+                if currentUsage != nil || keepsRetryingWithoutLogin || dependencies.isLoginSaved() {
                     scheduleSelfHealRetry()
                 } else {
                     dependencies.setUsageEnabled(false)
@@ -226,7 +228,8 @@ final class ClaudeUsageService {
             guard let resolution else {
                 isConnected = false
                 clearOAuthBackoffState()
-                if currentUsage != nil {
+                // A saved login that can't be read yet, as in a locked keychain, is no reason to switch usage off.
+                if currentUsage != nil || (dependencies.isUsageEnabled() && dependencies.isLoginSaved()) {
                     presentReconnectRequired(message: String(localized: "Claude authentication needs attention."))
                     scheduleSelfHealRetry()
                 } else {

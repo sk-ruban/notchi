@@ -505,6 +505,18 @@ final class T3RemoteServiceTests: XCTestCase {
         XCTAssertEqual(server.spentCodes, 0)
     }
 
+    func testPairingMacOSDoesNotLetNotchiReadIsReportedUnreadable() {
+        let service = makeService(isPairingReadable: false)
+
+        service.start()
+
+        XCTAssertEqual(service.status, .pairingUnreadable)
+    }
+
+    func testUnreadablePairingOffersPairingAgain() {
+        XCTAssertTrue(T3RemoteService.Status.pairingUnreadable.needsPairing)
+    }
+
     func testUnpairingRemovesTheSessionsAndTheSavedSignIn() throws {
         let service = makeService()
         service.apply([.list([makeThread("a", "running")])])
@@ -804,6 +816,7 @@ final class T3RemoteServiceTests: XCTestCase {
     private func makeService(
         server: Server? = nil,
         pairing: T3RemotePairing? = nil,
+        isPairingReadable: Bool = true,
         retryDelays: [Duration] = [.milliseconds(10)],
         heartbeatInterval: Duration = restingHeartbeat,
         renewalInterval: Duration = T3RemoteService.defaultRenewalInterval
@@ -812,7 +825,10 @@ final class T3RemoteServiceTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         return T3RemoteService(
             api: server?.api ?? T3RemoteAPI(fetch: { _ in throw T3RemoteError.connectionLost }),
-            readPairing: { pairing },
+            readPairing: {
+                guard isPairingReadable else { throw KeychainReadError.notAllowed }
+                return pairing
+            },
             savePairing: { [weak self] pairing in
                 self?.savedPairings.append(pairing)
                 return self?.keychainAcceptsChanges ?? false

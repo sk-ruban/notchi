@@ -19,6 +19,8 @@ struct ClaudeUsageServiceDependencies {
     // Per account, so one account's failed login can't switch the others' usage off.
     var isUsageEnabled: () -> Bool = { AppSettings.isUsageEnabled }
     var setUsageEnabled: (Bool) -> Void = { AppSettings.isUsageEnabled = $0 }
+    /// Whether the account has a login saved, even one that can't be read right now.
+    var isLoginSaved: () -> Bool = { false }
     var loadExtraUsageObservation: () -> ClaudeExtraUsageObservation? = { AppSettings.claudeExtraUsageObservation }
     var saveExtraUsageObservation: (ClaudeExtraUsageObservation?) -> Void = { AppSettings.claudeExtraUsageObservation = $0 }
 }
@@ -73,10 +75,10 @@ extension ClaudeUsageServiceDependencies {
             getCachedOAuthToken: {
                 KeychainManager.getCachedOAuthToken(service: service)
             },
-            getOAuthCredentials: { allowInteraction in
+            getOAuthCredentials: { _ in
                 // WHY: the /usr/bin/security read can block for seconds, and every account does one.
                 await Task.detached(priority: .utility) {
-                    KeychainManager.getOAuthCredentials(service: service, allowInteraction: allowInteraction)
+                    KeychainManager.getOAuthCredentials(service: service)
                 }.value
             },
             cacheOAuthToken: { token in
@@ -122,6 +124,9 @@ extension ClaudeUsageServiceDependencies {
                 return LiveUsagePollTimer(timer: timer)
             }
         )
+        dependencies.isLoginSaved = {
+            KeychainManager.isClaudeLoginSaved(service: service)
+        }
         dependencies.loadExtraUsageObservation = {
             decoded(ClaudeExtraUsageObservation.self, forKey: observationKey, in: defaults)
         }

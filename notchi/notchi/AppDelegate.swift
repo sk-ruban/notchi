@@ -45,6 +45,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Before anything reads the keychain. A key notchi can't read then fails quietly, instead of asking for a password.
+        LoginKeychain.calls.turnOffPasswordDialogs()
         AppSettings.registerDefaults()
         guard !isRunningTests else { return }
 
@@ -79,8 +81,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             await ClaudeAccountStore.shared.refreshInBackground()
             await CodexUsageService.shared.startPolling()
             await DevinUsageService.shared.startPolling()
-            await DevinCloudService.shared.startPolling()
-            await T3RemoteService.shared.start()
+            Task { @MainActor in
+                // Both read their sign-in only once, so a keychain locked at launch would keep them off until the next one.
+                await KeychainManager.waitUntilUnlocked()
+                DevinCloudService.shared.startPolling()
+                T3RemoteService.shared.start()
+            }
             await ProviderStatusService.shared.startPolling()
             await CostHistoryStore.shared.start()
             await CostHistoryStore.sharedCodex.start()

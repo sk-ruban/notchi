@@ -18,8 +18,10 @@ final class T3RemoteService {
         case unreachable
         /// T3 Code no longer accepts the sign-in, so only pairing again helps.
         case signInEnded
+        /// macOS doesn't let this build read the saved pairing, so only pairing again helps.
+        case pairingUnreadable
 
-        var needsPairing: Bool { self == .notPaired || self == .signInEnded }
+        var needsPairing: Bool { [.notPaired, .signInEnded, .pairingUnreadable].contains(self) }
     }
 
     private(set) var status: Status = .notPaired
@@ -49,7 +51,7 @@ final class T3RemoteService {
     private static let endedStatus = "ended"
 
     private let api: T3RemoteAPI
-    private let readPairing: () -> T3RemotePairing?
+    private let readPairing: () throws -> T3RemotePairing?
     private let savePairing: (T3RemotePairing?) -> Bool
     private let localEnvironmentId: () -> String?
     private let sessionStore: SessionStore
@@ -70,7 +72,7 @@ final class T3RemoteService {
 
     init(
         api: T3RemoteAPI = T3RemoteAPI(),
-        readPairing: @escaping () -> T3RemotePairing? = { KeychainManager.getT3RemotePairing() },
+        readPairing: @escaping () throws -> T3RemotePairing? = { try KeychainManager.getT3RemotePairing() },
         savePairing: @escaping (T3RemotePairing?) -> Bool = { KeychainManager.setT3RemotePairing($0) },
         localEnvironmentId: @escaping () -> String? = { T3ThreadOpener.localEnvironmentId() },
         sessionStore: SessionStore = .shared,
@@ -93,8 +95,13 @@ final class T3RemoteService {
     }
 
     func start() {
-        guard connectionTask == nil, let pairing = readPairing() else { return }
-        start(pairing)
+        guard connectionTask == nil else { return }
+        do {
+            guard let pairing = try readPairing() else { return }
+            start(pairing)
+        } catch {
+            status = .pairingUnreadable
+        }
     }
 
     func stop() {
