@@ -7,6 +7,8 @@ final class DevinCloudServiceTests: XCTestCase {
     private var deliveredEvents: [NormalizedAgentEvent] = []
     private var savedTokens: [String?] = []
     private var keychainAcceptsChanges = true
+    /// Why the saved token can't be read, if it can't.
+    private var tokenReadError: KeychainReadError?
     private var spendChangeCount = 0
     private var spendStore = DevinCloudSpendStore(url: FileManager.default.temporaryDirectory.appendingPathComponent("unused.json"))
 
@@ -459,12 +461,38 @@ final class DevinCloudServiceTests: XCTestCase {
         XCTAssertEqual(shownSession("a")?.activeSubagents.map(\.title), expectedSubagentTitles)
     }
 
-    func testTokenMacOSDoesNotLetNotchiReadIsReportedUnreadable() {
-        let service = makeService(readToken: { throw KeychainReadError.notAllowed })
+    func testTokenMacOSDoesNotLetNotchiReadIsReportedNotAllowed() {
+        tokenReadError = .notAllowed
+        let service = makeService()
 
         service.startPolling()
 
-        XCTAssertEqual(service.connection, .tokenUnreadable)
+        XCTAssertEqual(service.connection, .tokenUnreadable(.notAllowed))
+    }
+
+    func testTokenInALockedKeychainIsReportedLocked() {
+        tokenReadError = .locked
+        let service = makeService()
+        defer { service.stopPolling() }
+
+        service.startPolling()
+
+        XCTAssertEqual(service.connection, .tokenUnreadable(.locked))
+    }
+
+    func testTokenInALockedKeychainConnectsOnceItIsUnlocked() async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        tokenReadError = .locked
+        let service = makeService(token: "cog_saved")
+        defer { service.stopPolling() }
+        service.startPolling()
+
+        tokenReadError = nil
+
+        while service.connection != .connected, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(service.connection, .connected)
     }
 
     func testDisconnectThrowsWhenTheKeychainKeepsTheToken() {
@@ -729,7 +757,7 @@ final class DevinCloudServiceTests: XCTestCase {
     /// A service whose events go straight to the session store; `identityStatus` is what Devin answers `/v3/self` with.
     private func makeService(
         identityStatus: Int = 200,
-        readToken: @escaping () throws -> String? = { nil },
+        token: String? = nil,
         recordingInto requests: OSAllocatedUnfairLock<[String]> = OSAllocatedUnfairLock(initialState: []),
         failingPaths: OSAllocatedUnfairLock<Set<String>> = OSAllocatedUnfairLock(initialState: [])
     ) -> DevinCloudService {
@@ -746,7 +774,10 @@ final class DevinCloudServiceTests: XCTestCase {
         })
         return DevinCloudService(
             api: api,
-            readToken: readToken,
+            readToken: { [weak self] () throws(KeychainReadError) in
+                if let error = self?.tokenReadError { throw error }
+                return token
+            },
             saveToken: { [weak self] token in
                 self?.savedTokens.append(token)
                 return self?.keychainAcceptsChanges ?? false
@@ -757,7 +788,8 @@ final class DevinCloudServiceTests: XCTestCase {
                 _ = SessionStore.shared.process(event)
             },
             spendStore: spendStore,
-            onSpendChanged: { [weak self] in self?.spendChangeCount += 1 }
+            onSpendChanged: { [weak self] in self?.spendChangeCount += 1 },
+            lockedRetryInterval: .milliseconds(10)
         )
     }
 

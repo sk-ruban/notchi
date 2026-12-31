@@ -4,7 +4,7 @@ import Security
 
 /// Why a saved item can't be read. Reading one that was never saved isn't an error.
 nonisolated enum KeychainReadError: Error, Equatable {
-    /// It can be read again once the user unlocks the keychain.
+    /// The keychain is locked or doesn't answer, so it can be read again later.
     case locked
     /// An app macOS doesn't take for this one saved it, like an Xcode build for a release. Only saving it again helps.
     case notAllowed
@@ -32,10 +32,10 @@ nonisolated enum KeychainManager {
     static let devinCloudTokenAccount = "devinCloudToken"
     private static let t3RemotePairingAccount = "t3RemotePairing"
     private static let recentCredentialCacheTTL: TimeInterval = 5
-    private static let securityCLIPath = "/usr/bin/security"
     private static let securityCLIBackoffInterval: TimeInterval = 60
     private static let securityCLITimeout: TimeInterval = 2
-    static let lockedKeychainCheckInterval: Duration = .seconds(30)
+    /// How long to wait before reading from a locked keychain again. Nothing tells when it's unlocked.
+    static let lockedRetryInterval: Duration = .seconds(30)
     private static let credentialReadLock = NSLock()
     private nonisolated(unsafe) static var recentCredentialCacheEntries: [String: ClaudeCredentialCacheEntry] = [:]
     private nonisolated(unsafe) static var lastSecurityCLIFailureAt: [String: Date] = [:]
@@ -48,7 +48,7 @@ nonisolated enum KeychainManager {
     }
 
     #if DEBUG
-    /// A keychain file to use instead of the login keychain.
+    /// A keychain file to use instead of the user's own.
     nonisolated(unsafe) static var keychainPathForTesting: String?
     private nonisolated(unsafe) static var taskSecurityCLIReadOverride: (() -> [String: Any]?)?
     private nonisolated(unsafe) static var taskSecurityFrameworkReadOverride: (() -> [String: Any]?)?
@@ -72,28 +72,18 @@ nonisolated enum KeychainManager {
 
     // MARK: - Login Keychain
 
+    /// Whether the keychain that new items are saved in is locked, so nothing can be saved.
     static var isLocked: Bool {
         LoginKeychain.calls.isLocked(keychain)
     }
 
-    /// Returns right away unless the keychain is locked.
-    static func waitUntilUnlocked(checkingEvery interval: Duration = lockedKeychainCheckInterval) async {
-        while isLocked, !Task.isCancelled {
-            try? await Task.sleep(for: interval)
-        }
-    }
-
-    /// Nil for the login keychain.
-    private static var keychainPath: String? {
+    /// Nil for the user's own.
+    private static var keychain: SecKeychain? {
         #if DEBUG
-        keychainPathForTesting
+        keychainPathForTesting.flatMap(LoginKeychain.calls.open)
         #else
         nil
         #endif
-    }
-
-    private static var keychain: SecKeychain? {
-        keychainPath.flatMap(LoginKeychain.calls.open)
     }
 
     // MARK: - Anthropic API Key
@@ -178,7 +168,18 @@ nonisolated enum KeychainManager {
 
     /// Whether Claude Code has a login saved, even one that can't be read right now.
     static func isClaudeLoginSaved(service: String = claudeCodeService) -> Bool {
-        isSaved(itemQuery(service: service))
+        do {
+            return try findItem(itemQuery(service: service)) != nil
+        } catch {
+            // The keychain doesn't answer, so there may be one.
+            return true
+        }
+    }
+
+    /// Whether the CLI would put up a password dialog of its own to read the login.
+    private static func wouldSecurityCLIAsk(service: String) -> Bool {
+        guard let item = try? findItem(itemQuery(service: service)) else { return false }
+        return LoginKeychain.calls.isInLockedKeychain(item) || !LoginKeychain.calls.isReadableBySecurityCLI(item)
     }
 
     static func getOAuthCredentials(service: String = claudeCodeService) -> ClaudeOAuthCredentials? {
@@ -189,8 +190,7 @@ nonisolated enum KeychainManager {
         let generation = credentialReadLock.withLock { credentialReadGenerations[service, default: 0] }
 
         // Primary: /usr/bin/security CLI, which Claude Code saves its login with and so may read it.
-        // On a locked keychain, it would put up a password dialog of its own.
-        if !isLocked, shouldAttemptSecurityCLI(service: service, at: now) {
+        if shouldAttemptSecurityCLI(service: service, at: now), !wouldSecurityCLIAsk(service: service) {
             if let json = readClaudeCodeKeychainViaCLI(service: service),
                let credentials = decodeClaudeOAuthCredentials(from: json) {
                 cacheRecentCredential(credentials, for: service, at: now, generation: generation)
@@ -217,7 +217,7 @@ nonisolated enum KeychainManager {
         #endif
 
         let data = runProcessWithTimeout(
-            executablePath: securityCLIPath,
+            executablePath: LoginKeychain.securityCLIPath,
             arguments: ["find-generic-password", "-s", service, "-w"],
             commandTimeout: securityCLITimeout
         )
@@ -440,47 +440,58 @@ nonisolated enum KeychainManager {
         return query
     }
 
-    /// Finding an item needs no permission, only reading it does.
-    private static func isSaved(_ query: [String: Any]) -> Bool {
-        SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    /// Nil when none is saved. Finding an item needs no permission and works in a locked keychain, unlike reading it.
+    private static func findItem(_ query: [String: Any]) throws(KeychainReadError) -> SecKeychainItem? {
+        var query = query
+        query[kSecReturnRef as String] = true
+        var item: CFTypeRef?
+        switch SecItemCopyMatching(query as CFDictionary, &item) {
+        case errSecSuccess: return (item as! SecKeychainItem)
+        case errSecItemNotFound: return nil
+        default: throw .locked
+        }
     }
 
     private static func readString(account: String) throws(KeychainReadError) -> String? {
-        guard !isLocked else { throw .locked }
         var query = itemQuery(account: account)
+        guard let item = try findItem(query) else { return nil }
+        guard !LoginKeychain.calls.isInLockedKeychain(item) else { throw .locked }
+
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
-
         var result: AnyObject?
-        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess {
-            return (result as? Data).flatMap { String(data: $0, encoding: .utf8) }
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else {
+            throw .notAllowed
         }
-        guard isSaved(itemQuery(account: account)) else { return nil }
-        throw .notAllowed
+        return String(data: data, encoding: .utf8)
     }
 
-    /// Replaces the item. Updating it would keep letting in only the app that saved it first.
     private static func saveString(_ value: String, account: String) -> Bool {
         #if DEBUG
         keychainWritesForTesting += 1
         #endif
-        guard deleteItem(account: account) else { return false }
-        var item = itemQuery(account: account)
-        item[kSecValueData as String] = Data(value.utf8)
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        let query = itemQuery(account: account)
+        let value = [kSecValueData as String: Data(value.utf8)]
+        do {
+            if try readString(account: account) != nil {
+                return SecItemUpdate(query as CFDictionary, value as CFDictionary) == errSecSuccess
+            }
+        } catch .notAllowed {
+            // An update would keep letting in only the app that saved it, so replace it instead.
+            guard deleteItem(account: account) else { return false }
+        } catch {
+            return false
+        }
+        return SecItemAdd(query.merging(value) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
     /// Returns whether nothing is saved any more.
     private static func deleteItem(account: String) -> Bool {
-        guard !isLocked else { return false }
-        // Refused when an app with another file name saved the item. Apple's own tool may delete it.
-        if SecItemDelete(itemQuery(account: account) as CFDictionary) == errSecInvalidOwnerEdit {
-            _ = runProcessWithTimeout(
-                executablePath: securityCLIPath,
-                arguments: ["delete-generic-password", "-s", notchiService, "-a", account] + [keychainPath].compactMap { $0 },
-                commandTimeout: securityCLITimeout
-            )
+        do {
+            guard let item = try findItem(itemQuery(account: account)) else { return true }
+            return LoginKeychain.calls.delete(item)
+        } catch {
+            return false
         }
-        return !isSaved(itemQuery(account: account))
     }
 }

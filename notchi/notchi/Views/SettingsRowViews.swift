@@ -39,6 +39,20 @@ struct SettingsProblemText: View {
     }
 }
 
+extension KeychainReadError {
+    static var lockedMessage: String {
+        String(localized: "Your keychain is locked. Unlock it so Notchi can use it.")
+    }
+
+    /// For a saved key, unlike a saved connection.
+    var keyMessage: String {
+        switch self {
+        case .locked: Self.lockedMessage
+        case .notAllowed: String(localized: "Notchi can't read the saved key. Paste it again to fix it.")
+        }
+    }
+}
+
 struct SettingsRowView<Trailing: View>: View {
     private enum Icon {
         case symbol(String)

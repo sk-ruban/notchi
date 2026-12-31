@@ -1464,6 +1464,40 @@
         }
       }
     },
+    "Locked" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ロック中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠김"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã khóa"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已锁定"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已鎖定"
+          }
+        }
+      }
+    },
     "Mute" : {
       "comment" : "VoiceOver label for the button that silences notification sounds.",
       "localizations" : {
@@ -11002,6 +11036,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 個工作階段"
+          }
+        }
+      }
+    },
+    "Your keychain is locked. Unlock it so Notchi can use it." : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーチェーンがロックされています。Notchi が使えるように、ロックを解除してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키체인이 잠겨 있습니다. Notchi가 사용할 수 있도록 잠금을 해제하세요."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuỗi khóa của bạn đang bị khóa. Hãy mở khóa để Notchi có thể sử dụng."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的钥匙串已锁定。请解锁，以便 Notchi 使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的鑰匙圈已鎖定。請解鎖，讓 Notchi 可以使用。"
           }
         }
       }

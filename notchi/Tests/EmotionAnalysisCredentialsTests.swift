@@ -65,34 +65,33 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
         XCTAssertEqual(keychainReads.count, expectedReadCount)
     }
 
-    // MARK: - Saved, but macOS won't let notchi read it
+    // MARK: - Saved, but unreadable
 
-    func testKeyMacOSDoesNotLetNotchiReadIsUnreadable() {
-        let credentials = makeCredentials(keychain: { throw KeychainReadError.notAllowed })
+    func testKeyMacOSDoesNotLetNotchiReadIsReportedNotAllowed() {
+        let credentials = makeCredentials(keychain: { () throws(KeychainReadError) in throw .notAllowed })
 
-        XCTAssertTrue(credentials.isKeyUnreadable(for: .claude))
+        XCTAssertEqual(credentials.readError(for: .claude), .notAllowed)
     }
 
-    func testKeyThatWasNeverSavedIsNotUnreadable() {
+    func testKeyInALockedKeychainIsReportedLocked() {
+        let credentials = makeCredentials(keychain: { () throws(KeychainReadError) in throw .locked })
+
+        XCTAssertEqual(credentials.readError(for: .claude), .locked)
+    }
+
+    func testKeyThatWasNeverSavedReportsNoError() {
         let credentials = makeCredentials(keychain: { nil })
 
-        XCTAssertFalse(credentials.isKeyUnreadable(for: .claude))
+        XCTAssertNil(credentials.readError(for: .claude))
     }
 
-    func testKeyInALockedKeychainIsNotUnreadable() {
-        // Entering it again wouldn't help: a locked Keychain can't save either.
-        let credentials = makeCredentials(keychain: { throw KeychainReadError.locked })
-
-        XCTAssertFalse(credentials.isKeyUnreadable(for: .claude))
-    }
-
-    func testUnreadableKeyIsReadableOnceItIsSavedAgain() {
-        let credentials = makeCredentials(keychain: { throw KeychainReadError.notAllowed })
-        XCTAssertTrue(credentials.isKeyUnreadable(for: .claude), "precondition: macOS doesn't let notchi read it")
+    func testSavingAnUnreadableKeyAgainEndsItsError() {
+        let credentials = makeCredentials(keychain: { () throws(KeychainReadError) in throw .notAllowed })
+        XCTAssertEqual(credentials.readError(for: .claude), .notAllowed, "precondition: macOS doesn't let notchi read it")
 
         credentials.setApiKey(Self.savedKey, for: .claude)
 
-        XCTAssertFalse(credentials.isKeyUnreadable(for: .claude))
+        XCTAssertNil(credentials.readError(for: .claude))
     }
 
     // MARK: - Saving
@@ -198,11 +197,11 @@ final class EmotionAnalysisCredentialsTests: XCTestCase {
     }
 
     private func makeCredentials(
-        keychain: @escaping () throws -> String?,
+        keychain: @escaping () throws(KeychainReadError) -> String?,
         keychainAcceptsWrites: Bool = true
     ) -> EmotionAnalysisCredentials {
         EmotionAnalysisCredentials(
-            readKey: { [unowned self] provider in
+            readKey: { [unowned self] (provider) throws(KeychainReadError) in
                 keychainReads.append(provider)
                 return try keychain()
             },

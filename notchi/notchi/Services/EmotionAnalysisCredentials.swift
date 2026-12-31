@@ -25,7 +25,7 @@ final class EmotionAnalysisCredentials {
     private(set) var revision = 0
     @ObservationIgnored private var storedKeys: [EmotionAnalysisProvider: StoredKey] = [:]
     @ObservationIgnored private var claudeSettings: (signature: SettingsFileSignature, config: ClaudeSettingsConfig?)?
-    @ObservationIgnored private let readKey: (EmotionAnalysisProvider) throws -> String?
+    @ObservationIgnored private let readKey: (EmotionAnalysisProvider) throws(KeychainReadError) -> String?
     @ObservationIgnored private let writeKey: (String?, EmotionAnalysisProvider) -> Bool
     @ObservationIgnored private let claudeSettingsURL: () -> URL
     @ObservationIgnored private let loadClaudeSettings: (URL) -> ClaudeSettingsConfig?
@@ -35,7 +35,7 @@ final class EmotionAnalysisCredentials {
     static let missRetryInterval: TimeInterval = 5 * 60
 
     init(
-        readKey: @escaping (EmotionAnalysisProvider) throws -> String? = { provider in
+        readKey: @escaping (EmotionAnalysisProvider) throws(KeychainReadError) -> String? = { (provider) throws(KeychainReadError) in
             switch provider {
             case .claude:
                 try KeychainManager.getAnthropicApiKey()
@@ -82,16 +82,16 @@ final class EmotionAnalysisCredentials {
             storedKeys[provider] = key.map(StoredKey.value) ?? .missing(nil, checkedAt: now())
             return key
         } catch {
-            storedKeys[provider] = .missing(error as? KeychainReadError, checkedAt: now())
+            storedKeys[provider] = .missing(error, checkedAt: now())
             return nil
         }
     }
 
-    /// Whether a key is saved that macOS doesn't let this build read, so only entering it again helps.
-    func isKeyUnreadable(for provider: EmotionAnalysisProvider) -> Bool {
+    /// Why the saved key can't be read; nil when it can, or when none is saved.
+    func readError(for provider: EmotionAnalysisProvider) -> KeychainReadError? {
         _ = apiKey(for: provider)
-        guard case .missing(.notAllowed, _) = storedKeys[provider] else { return false }
-        return true
+        guard case .missing(let error, _) = storedKeys[provider] else { return nil }
+        return error
     }
 
     /// Returns false when the Keychain write failed.

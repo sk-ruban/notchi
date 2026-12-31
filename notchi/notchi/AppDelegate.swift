@@ -81,12 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
             await ClaudeAccountStore.shared.refreshInBackground()
             await CodexUsageService.shared.startPolling()
             await DevinUsageService.shared.startPolling()
-            Task { @MainActor in
-                // Both read their sign-in only once, so a keychain locked at launch would keep them off until the next one.
-                await KeychainManager.waitUntilUnlocked()
-                DevinCloudService.shared.startPolling()
-                T3RemoteService.shared.start()
-            }
+            await DevinCloudService.shared.startPolling()
+            await T3RemoteService.shared.start()
             await ProviderStatusService.shared.startPolling()
             await CostHistoryStore.shared.start()
             await CostHistoryStore.sharedCodex.start()
