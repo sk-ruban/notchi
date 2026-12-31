@@ -7,6 +7,13 @@ struct SettingsAppearanceView: View {
     @AppStorage(AppSettings.showGitBranchAndPullRequestKey) private var showGitBranchAndPullRequest = true
 
     var body: some View {
+        ScrollView {
+            settings
+        }
+        .scrollIndicators(.never)
+    }
+
+    private var settings: some View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
             IslandBackgroundSettingsView()
 
@@ -50,7 +57,8 @@ struct SettingsAppearanceView: View {
 
             NotchLayoutSettingsView()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(.bottom, SettingsLayout.panelHorizontalPadding)
     }
 }
 
