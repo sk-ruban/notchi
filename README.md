@@ -45,11 +45,9 @@ https://github.com/user-attachments/assets/e417bd40-cae8-47c0-998a-905166cf3513
 
 ### Finish Codex setup
 
-If Codex shows **Needs Approval**, open **Settings → Agent Hooks → Codex**.
+If Codex shows **Needs Approval**, open **Settings → Providers** and click **Approve** under Codex. Then **start a new Codex chat and send a message**.
 
-<img src="assets/codex-setup.png" alt="Codex hook approval setup in Notchi" width="400">
-
-Click **Open in Terminal**, enter `/hooks` and approve `notchi-codex-hook.sh` under **SessionStart**, **UserPromptSubmit** and **Stop**. Then **start a new Codex chat and send a message**.
+If approving from Notchi fails, it shows the steps to do it in Codex instead: enter `/hooks` and approve `notchi-codex-hook.sh` under **SessionStart**, **UserPromptSubmit** and **Stop**.
 
 ### Follow T3 Code on another Mac
 
@@ -99,4 +97,4 @@ Notchi is free and open source. If it's useful to you, you can [sponsor developm
 
 GPL-3.0-only. See [LICENSE](LICENSE).
 
-[dmg]: https://github.com/sk-ruban/notchi/releases/download/v1.3.5/Notchi-1.3.5.dmg
+[dmg]: https://github.com/sk-ruban/notchi/releases/download/v1.3.6/Notchi-1.3.6.dmg
