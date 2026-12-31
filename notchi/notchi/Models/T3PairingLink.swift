@@ -12,6 +12,8 @@ nonisolated enum T3RemoteError: Error, Equatable {
     /// The address is this Mac's own T3 Code, whose agents notchi already hears from.
     case thisMac
     case unsupportedVersion
+    /// Checked before the code is spent, because the sign-in it gives couldn't be saved.
+    case keychainLocked
     case pairingNotSaved
     case pairingNotRemoved
     case unexpectedResponse

@@ -15,8 +15,8 @@ final class DevinCloudService {
         case disconnected
         case connected
         case tokenRejected
-        /// macOS doesn't let this build read the saved token, so only entering it again helps.
-        case tokenUnreadable
+        /// A token is saved. notchi reads it again if the keychain was locked; otherwise only entering it again helps.
+        case tokenUnreadable(KeychainReadError)
     }
 
     enum ConnectError: Error, Equatable {
@@ -43,12 +43,13 @@ final class DevinCloudService {
     private static let endedStatus = "ended"
 
     private let api: DevinCloudAPI
-    private let readToken: () throws -> String?
+    private let readToken: () throws(KeychainReadError) -> String?
     private let saveToken: (String?) -> Bool
     private let sessionStore: SessionStore
     private let handleEvent: @MainActor (HookEvent) -> Void
     private let spendStore: DevinCloudSpendStore
     private let onSpendChanged: @MainActor () -> Void
+    private let lockedRetryInterval: Duration
     private var pollTask: Task<Void, Never>?
     private var tracked: [String: DevinCloudTrackedSession] = [:]
 
@@ -72,12 +73,13 @@ final class DevinCloudService {
 
     init(
         api: DevinCloudAPI = DevinCloudAPI(),
-        readToken: @escaping () throws -> String? = { try KeychainManager.getDevinCloudToken() },
+        readToken: @escaping () throws(KeychainReadError) -> String? = { try KeychainManager.getDevinCloudToken() },
         saveToken: @escaping (String?) -> Bool = { KeychainManager.setDevinCloudToken($0) },
         sessionStore: SessionStore = .shared,
         handleEvent: @escaping @MainActor (HookEvent) -> Void = { NotchiStateMachine.shared.handleEvent($0) },
         spendStore: DevinCloudSpendStore = .shared,
-        onSpendChanged: @escaping @MainActor () -> Void = { Task { await CostHistoryStore.sharedDevin.refresh() } }
+        onSpendChanged: @escaping @MainActor () -> Void = { Task { await CostHistoryStore.sharedDevin.refresh() } },
+        lockedRetryInterval: Duration = KeychainManager.lockedRetryInterval
     ) {
         self.api = api
         self.readToken = readToken
@@ -86,15 +88,26 @@ final class DevinCloudService {
         self.handleEvent = handleEvent
         self.spendStore = spendStore
         self.onSpendChanged = onSpendChanged
+        self.lockedRetryInterval = lockedRetryInterval
     }
 
     func startPolling() {
         guard pollTask == nil else { return }
         do {
-            guard let token = try readToken() else { return }
+            guard let token = try readToken() else {
+                connection = .disconnected
+                return
+            }
             startPolling(token: token, identity: nil)
         } catch {
-            connection = .tokenUnreadable
+            connection = .tokenUnreadable(error)
+            guard error == .locked else { return }
+            pollTask = Task {
+                try? await Task.sleep(for: lockedRetryInterval)
+                guard !Task.isCancelled else { return }
+                pollTask = nil
+                startPolling()
+            }
         }
     }
 

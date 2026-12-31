@@ -328,8 +328,17 @@ struct PanelSettingsView: View {
             StatusBadge(text: PanelUsageBadgeState.connected.text, color: PanelUsageBadgeState.connected.color)
         case .disconnected:
             StatusBadge(text: PanelUsageBadgeState.setup.text, color: PanelUsageBadgeState.setup.color)
-        case .tokenRejected, .tokenUnreadable:
+        case .tokenRejected:
             StatusBadge(text: String(localized: "Error"), color: TerminalColors.red)
+        case .tokenUnreadable(let error):
+            savedKeyBadge(for: error)
+        }
+    }
+
+    private func savedKeyBadge(for error: KeychainReadError) -> StatusBadge {
+        switch error {
+        case .locked: StatusBadge(text: String(localized: "Locked"), color: TerminalColors.amber)
+        case .notAllowed: StatusBadge(text: String(localized: "Error"), color: TerminalColors.red)
         }
     }
 
@@ -780,8 +789,8 @@ struct PanelSettingsView: View {
         let provider = AppSettings.emotionAnalysisProvider
         if hasStoredApiKey(for: provider) {
             emotionAnalysisStatus = StatusBadge(text: provider.displayName, color: TerminalColors.green)
-        } else if EmotionAnalysisCredentials.shared.isKeyUnreadable(for: provider) {
-            emotionAnalysisStatus = StatusBadge(text: String(localized: "Error"), color: TerminalColors.red)
+        } else if let error = EmotionAnalysisCredentials.shared.readError(for: provider) {
+            emotionAnalysisStatus = savedKeyBadge(for: error)
         } else if provider == .claude,
                   EmotionAnalysisCredentials.shared.claudeSettingsConfig() != nil {
             emotionAnalysisStatus = StatusBadge(text: "Claude Code", color: TerminalColors.green)

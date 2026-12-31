@@ -18,10 +18,10 @@ final class T3RemoteService {
         case unreachable
         /// T3 Code no longer accepts the sign-in, so only pairing again helps.
         case signInEnded
-        /// macOS doesn't let this build read the saved pairing, so only pairing again helps.
-        case pairingUnreadable
+        /// A pairing is saved. notchi reads it again if the keychain was locked; otherwise only pairing again helps.
+        case pairingUnreadable(KeychainReadError)
 
-        var needsPairing: Bool { [.notPaired, .signInEnded, .pairingUnreadable].contains(self) }
+        var needsPairing: Bool { [.notPaired, .signInEnded, .pairingUnreadable(.notAllowed)].contains(self) }
     }
 
     private(set) var status: Status = .notPaired
@@ -51,14 +51,16 @@ final class T3RemoteService {
     private static let endedStatus = "ended"
 
     private let api: T3RemoteAPI
-    private let readPairing: () throws -> T3RemotePairing?
+    private let readPairing: () throws(KeychainReadError) -> T3RemotePairing?
     private let savePairing: (T3RemotePairing?) -> Bool
+    private let isKeychainLocked: () -> Bool
     private let localEnvironmentId: () -> String?
     private let sessionStore: SessionStore
     private let handleEvent: @MainActor (HookEvent) -> Void
     private let retryDelays: [Duration]
     private let heartbeatInterval: Duration
     private let renewalInterval: Duration
+    private let lockedRetryInterval: Duration
     private var connectionTask: Task<Void, Never>?
     private var connection: T3RemoteConnection?
     private var limitsAskedAt: ContinuousClock.Instant?
@@ -72,19 +74,22 @@ final class T3RemoteService {
 
     init(
         api: T3RemoteAPI = T3RemoteAPI(),
-        readPairing: @escaping () throws -> T3RemotePairing? = { try KeychainManager.getT3RemotePairing() },
+        readPairing: @escaping () throws(KeychainReadError) -> T3RemotePairing? = { try KeychainManager.getT3RemotePairing() },
         savePairing: @escaping (T3RemotePairing?) -> Bool = { KeychainManager.setT3RemotePairing($0) },
+        isKeychainLocked: @escaping () -> Bool = { KeychainManager.isLocked },
         localEnvironmentId: @escaping () -> String? = { T3ThreadOpener.localEnvironmentId() },
         sessionStore: SessionStore = .shared,
         usage: T3RemoteUsage = T3RemoteUsage(),
         handleEvent: @escaping @MainActor (HookEvent) -> Void = { NotchiStateMachine.shared.handleEvent($0) },
         retryDelays: [Duration] = T3RemoteService.defaultRetryDelays,
         heartbeatInterval: Duration = T3RemoteService.defaultHeartbeatInterval,
-        renewalInterval: Duration = T3RemoteService.defaultRenewalInterval
+        renewalInterval: Duration = T3RemoteService.defaultRenewalInterval,
+        lockedRetryInterval: Duration = KeychainManager.lockedRetryInterval
     ) {
         self.api = api
         self.readPairing = readPairing
         self.savePairing = savePairing
+        self.isKeychainLocked = isKeychainLocked
         self.localEnvironmentId = localEnvironmentId
         self.sessionStore = sessionStore
         self.usage = usage
@@ -92,15 +97,26 @@ final class T3RemoteService {
         self.retryDelays = retryDelays
         self.heartbeatInterval = heartbeatInterval
         self.renewalInterval = renewalInterval
+        self.lockedRetryInterval = lockedRetryInterval
     }
 
     func start() {
         guard connectionTask == nil else { return }
         do {
-            guard let pairing = try readPairing() else { return }
+            guard let pairing = try readPairing() else {
+                status = .notPaired
+                return
+            }
             start(pairing)
         } catch {
-            status = .pairingUnreadable
+            status = .pairingUnreadable(error)
+            guard error == .locked else { return }
+            connectionTask = Task {
+                try? await Task.sleep(for: lockedRetryInterval)
+                guard !Task.isCancelled else { return }
+                connectionTask = nil
+                start()
+            }
         }
     }
 
@@ -117,6 +133,7 @@ final class T3RemoteService {
         guard environment.environmentId != localEnvironmentId() else { throw T3RemoteError.thisMac }
         guard environment.orchestrationProtocolVersion == T3RemoteAPI.protocolVersion,
               environment.capabilities?.accessTokenRenewal == true else { throw T3RemoteError.unsupportedVersion }
+        guard !isKeychainLocked() else { throw T3RemoteError.keychainLocked }
 
         let key = T3DeviceKey()
         let token = try await api.signIn(code: T3PairingLink.code(in: code), at: address, key: key)

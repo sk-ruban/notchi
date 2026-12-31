@@ -26,8 +26,9 @@ struct DevinCloudSettingsView: View {
     }
 
     // Like a rejection, it stops applying once the user starts typing a replacement.
-    private var showsUnreadableToken: Bool {
-        service.connection == .tokenUnreadable && connectState == .idle && tokenInput.isEmpty
+    private var savedTokenProblem: String? {
+        guard case .tokenUnreadable(let error) = service.connection, connectState == .idle, tokenInput.isEmpty else { return nil }
+        return error.keyMessage
     }
 
     private var hasTokenInput: Bool {
@@ -57,8 +58,8 @@ struct DevinCloudSettingsView: View {
                 }
             }
 
-            if showsUnreadableToken {
-                SettingsProblemText(text: String(localized: "Notchi can't read the saved key. Paste it again to fix it."))
+            if let savedTokenProblem {
+                SettingsProblemText(text: savedTokenProblem)
             }
 
             if isConnected {

@@ -17,6 +17,8 @@ final class T3RemoteServiceTests: XCTestCase {
     private var deliveredEvents: [NormalizedAgentEvent] = []
     private var savedPairings: [T3RemotePairing?] = []
     private var keychainAcceptsChanges = true
+    /// Why the saved pairing can't be read, if it can't.
+    private var pairingReadError: KeychainReadError?
     private var notedClaudeAccounts = 0
 
     override func setUp() async throws {
@@ -505,16 +507,49 @@ final class T3RemoteServiceTests: XCTestCase {
         XCTAssertEqual(server.spentCodes, 0)
     }
 
-    func testPairingMacOSDoesNotLetNotchiReadIsReportedUnreadable() {
-        let service = makeService(isPairingReadable: false)
+    func testPairingWithALockedKeychainIsRefusedWithoutSpendingTheCode() async {
+        let server = Server()
+        pairingReadError = .locked
 
-        service.start()
+        await assertPairingFails(.keychainLocked, with: server)
 
-        XCTAssertEqual(service.status, .pairingUnreadable)
+        XCTAssertEqual(server.spentCodes, 0)
     }
 
-    func testUnreadablePairingOffersPairingAgain() {
-        XCTAssertTrue(T3RemoteService.Status.pairingUnreadable.needsPairing)
+    func testPairingMacOSDoesNotLetNotchiReadIsReportedNotAllowed() {
+        pairingReadError = .notAllowed
+
+        let service = start(Server())
+
+        XCTAssertEqual(service.status, .pairingUnreadable(.notAllowed))
+    }
+
+    func testPairingMacOSDoesNotLetNotchiReadOffersPairingAgain() {
+        XCTAssertTrue(T3RemoteService.Status.pairingUnreadable(.notAllowed).needsPairing)
+    }
+
+    func testPairingInALockedKeychainDoesNotOfferPairingAgain() {
+        XCTAssertFalse(T3RemoteService.Status.pairingUnreadable(.locked).needsPairing)
+    }
+
+    func testPairingInALockedKeychainIsReportedLocked() {
+        pairingReadError = .locked
+
+        let service = start(Server())
+
+        XCTAssertEqual(service.status, .pairingUnreadable(.locked))
+    }
+
+    func testPairingInALockedKeychainConnectsOnceItIsUnlocked() async throws {
+        let server = Server()
+        pairingReadError = .locked
+        let service = start(server)
+
+        pairingReadError = nil
+
+        let socket = try await connection(1, to: server)
+        socket.deliver(listMessage([]))
+        try await waitUntil { service.status == .connected }
     }
 
     func testUnpairingRemovesTheSessionsAndTheSavedSignIn() throws {
@@ -816,7 +851,6 @@ final class T3RemoteServiceTests: XCTestCase {
     private func makeService(
         server: Server? = nil,
         pairing: T3RemotePairing? = nil,
-        isPairingReadable: Bool = true,
         retryDelays: [Duration] = [.milliseconds(10)],
         heartbeatInterval: Duration = restingHeartbeat,
         renewalInterval: Duration = T3RemoteService.defaultRenewalInterval
@@ -825,14 +859,15 @@ final class T3RemoteServiceTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         return T3RemoteService(
             api: server?.api ?? T3RemoteAPI(fetch: { _ in throw T3RemoteError.connectionLost }),
-            readPairing: {
-                guard isPairingReadable else { throw KeychainReadError.notAllowed }
+            readPairing: { [weak self] () throws(KeychainReadError) in
+                if let error = self?.pairingReadError { throw error }
                 return pairing
             },
             savePairing: { [weak self] pairing in
                 self?.savedPairings.append(pairing)
                 return self?.keychainAcceptsChanges ?? false
             },
+            isKeychainLocked: { [weak self] in self?.pairingReadError == .locked },
             localEnvironmentId: { Self.localEnvironmentId },
             usage: T3RemoteUsage(
                 spendStore: T3RemoteSpendStore(url: folder.appendingPathComponent("spend.json")),
@@ -845,7 +880,8 @@ final class T3RemoteServiceTests: XCTestCase {
             },
             retryDelays: retryDelays,
             heartbeatInterval: heartbeatInterval,
-            renewalInterval: renewalInterval
+            renewalInterval: renewalInterval,
+            lockedRetryInterval: .milliseconds(10)
         )
     }
 

@@ -23,6 +23,14 @@ struct T3RemoteSettingsView: View {
         service.status.needsPairing
     }
 
+    private var savedPairingProblem: String? {
+        guard case .pairingUnreadable(let error) = service.status else { return nil }
+        return switch error {
+        case .locked: KeychainReadError.lockedMessage
+        case .notAllowed: String(localized: "Notchi can't read the saved connection. Pair again to fix it.")
+        }
+    }
+
     private var canPair: Bool {
         progress != .pairing && ![address, code].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
@@ -31,8 +39,8 @@ struct T3RemoteSettingsView: View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
             paragraph("Shows the threads, usage and costs of T3 Code on another Mac. Notchi can't change anything there.")
 
-            if service.status == .pairingUnreadable {
-                SettingsProblemText(text: String(localized: "Notchi can't read the saved connection. Pair again to fix it."))
+            if let savedPairingProblem {
+                SettingsProblemText(text: savedPairingProblem)
             }
             if needsPairing {
                 paragraph("To connect, run this on that Mac, in Terminal or in the terminal of a T3 Code thread there. Then enter the code it prints and the Mac's name or IP address.")
@@ -50,9 +58,9 @@ struct T3RemoteSettingsView: View {
                     }
                 }
                 .disabled(!canPair)
-            } else {
+            } else if let machineName = service.machineName {
                 paragraph("Costs only include agents with “Show in Usage” turned on in T3 Code, under Settings → Providers.")
-                SettingsRowView(icon: "desktopcomputer", title: LocalizedStringKey(service.machineName ?? "")) {
+                SettingsRowView(icon: "desktopcomputer", title: LocalizedStringKey(machineName)) {
                     let badge = service.status.badge
                     SettingsStatusBadge(text: badge.text, color: badge.color)
                 }
@@ -177,6 +185,8 @@ struct T3RemoteSettingsView: View {
             String(localized: "That's this Mac, whose threads already show up.")
         case .unsupportedVersion:
             String(localized: "Notchi doesn't work with that Mac's version of T3 Code. Update both, then try again.")
+        case .keychainLocked:
+            KeychainReadError.lockedMessage
         case .pairingNotSaved:
             String(localized: "Couldn't save the connection to your keychain.")
         default:
@@ -192,7 +202,8 @@ extension T3RemoteService.Status {
         case .connecting: (String(localized: "Connecting"), TerminalColors.amber)
         case .connected: (PanelUsageBadgeState.connected.text, PanelUsageBadgeState.connected.color)
         case .unreachable: (String(localized: "Offline"), TerminalColors.amber)
-        case .signInEnded, .pairingUnreadable: (String(localized: "Pair Again"), TerminalColors.red)
+        case .signInEnded, .pairingUnreadable(.notAllowed): (String(localized: "Pair Again"), TerminalColors.red)
+        case .pairingUnreadable(.locked): (String(localized: "Locked"), TerminalColors.amber)
         }
     }
 }
