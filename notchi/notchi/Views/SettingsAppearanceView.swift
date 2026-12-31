@@ -17,6 +17,8 @@ struct SettingsAppearanceView: View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
             IslandBackgroundSettingsView()
 
+            AppIconSettingsView()
+
             Divider().background(Color.white.opacity(0.08))
 
             PanelSizeSettingsView()
@@ -232,25 +234,18 @@ private struct IslandBackgroundSettingsView: View {
 
             HStack(spacing: 8) {
                 ForEach(IslandBackground.allCases) { option in
-                    Button(action: { AppSettings.islandBackground = option }) {
+                    SettingsPictureButton(
+                        name: option.displayName,
+                        isSelected: selection == option,
+                        action: { AppSettings.islandBackground = option }
+                    ) {
                         preview(for: option)
                             .frame(height: 48)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
                             .padding(6)
                             .frame(maxWidth: .infinity)
-                            .background(TerminalColors.subtleBackground)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 8)
-                                    .stroke(selection == option ? TerminalColors.green : .clear, lineWidth: 1)
-                            }
-                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(NoHighlightButtonStyle())
                     .frame(maxWidth: .infinity)
-                    .help(option.displayName)
-                    .accessibilityLabel(option.displayName)
-                    .accessibilityAddTraits(selection == option ? .isSelected : [])
                 }
             }
         }
@@ -274,5 +269,75 @@ private struct IslandBackgroundSettingsView: View {
         } else {
             IslandBackgroundView(background: option)
         }
+    }
+}
+
+private struct AppIconSettingsView: View {
+    private static let iconSize: CGFloat = 38
+    private static let iconSpacing: CGFloat = 6
+
+    @AppStorage(AppSettings.appIconKey) private var iconRaw = AppIcon.builtIn.rawValue
+    @State private var couldNotChange = false
+
+    private var selection: AppIcon { AppIcon.resolve(iconRaw) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsRowView(icon: "app.dashed", title: "App Icon") {
+                HStack(spacing: Self.iconSpacing) {
+                    ForEach(AppIcon.allCases) { option in
+                        SettingsPictureButton(
+                            name: option.displayName,
+                            isSelected: selection == option,
+                            action: { select(option) }
+                        ) {
+                            // An icon set only loads through AppKit; SwiftUI finds nothing by that name.
+                            Image(nsImage: NSImage(named: option.assetName) ?? NSImage())
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: Self.iconSize, height: Self.iconSize)
+                        }
+                    }
+                }
+            }
+
+            if couldNotChange {
+                SettingsProblemText(text: String(
+                    localized: "Notchi can't change its icon here. Move it to your Applications folder to fix it."
+                ))
+            }
+        }
+    }
+
+    private func select(_ icon: AppIcon) {
+        AppSettings.appIcon = icon
+        Task { couldNotChange = await !AppIconService.shared.apply(icon) }
+    }
+}
+
+/// One of the pictures in a row to choose from, outlined while it's the chosen one.
+private struct SettingsPictureButton<Picture: View>: View {
+    private static var cornerRadius: CGFloat { 8 }
+
+    let name: String
+    let isSelected: Bool
+    let action: () -> Void
+    @ViewBuilder let picture: () -> Picture
+
+    var body: some View {
+        Button(action: action) {
+            picture()
+                .background(TerminalColors.subtleBackground)
+                .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
+                .overlay {
+                    RoundedRectangle(cornerRadius: Self.cornerRadius)
+                        .stroke(isSelected ? TerminalColors.green : .clear, lineWidth: 1)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(NoHighlightButtonStyle())
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

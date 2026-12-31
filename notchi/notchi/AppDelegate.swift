@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SP
         observeWakeNotifications()
         startProviderServices()
         startUpdater()
+        Task { await AppIconService.shared.restore(AppSettings.appIcon) }
     }
 
     // WHY: launch preparation and hook installation can run shell probes with

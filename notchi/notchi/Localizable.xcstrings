@@ -730,6 +730,41 @@
         }
       }
     },
+    "Classic" : {
+      "comment" : "Notchi's first app icon, as a choice next to Purple and Green.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クラシック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "클래식"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cổ điển"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "经典"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "經典"
+          }
+        }
+      }
+    },
     "Claude Usage" : {
       "comment" : "Default label of a Claude usage bar.",
       "localizations" : {
@@ -1290,7 +1325,7 @@
       }
     },
     "Green" : {
-      "comment" : "A Claude account's badge color.",
+      "comment" : "A Claude account's badge color, or an app icon.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -1669,6 +1704,41 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "否"
+          }
+        }
+      }
+    },
+    "Notchi can't change its icon here. Move it to your Applications folder to fix it." : {
+      "comment" : "\"It\" is Notchi. Applications is the folder in Finder.",
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi はここではアイコンを変更できません。「アプリケーション」フォルダに移動すると解決します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi가 이 위치에서는 아이콘을 변경할 수 없습니다. “응용 프로그램” 폴더로 옮기면 해결됩니다."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi không đổi được biểu tượng ở đây. Hãy chuyển Notchi vào thư mục Ứng dụng để khắc phục."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi 无法在此处更改图标。将它移到“应用程序”文件夹即可解决。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notchi 無法在此處更改圖示。將它移到「應用程式」資料夾即可解決。"
           }
         }
       }
@@ -2194,7 +2264,7 @@
       }
     },
     "Purple" : {
-      "comment" : "A Claude account's badge color.",
+      "comment" : "A Claude account's badge color, or an app icon.",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -4405,6 +4475,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "API 金鑰"
+          }
+        }
+      }
+    },
+    "App Icon" : {
+      "localizations" : {
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリアイコン"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱 아이콘"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biểu tượng ứng dụng"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用图标"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "應用程式圖示"
           }
         }
       }
