@@ -31,6 +31,9 @@ struct T3RemoteSettingsView: View {
         VStack(alignment: .leading, spacing: SettingsLayout.sectionSpacing) {
             paragraph("Shows the threads, usage and costs of T3 Code on another Mac. Notchi can't change anything there.")
 
+            if service.status == .pairingUnreadable {
+                SettingsProblemText(text: String(localized: "Notchi can't read the saved connection. Pair again to fix it."))
+            }
             if needsPairing {
                 paragraph("To connect, run this on that Mac, in Terminal or in the terminal of a T3 Code thread there. Then enter the code it prints and the Mac's name or IP address.")
                 pairingCommand
@@ -61,10 +64,7 @@ struct T3RemoteSettingsView: View {
             }
 
             if case .failed(let message) = progress {
-                Text(message)
-                    .panelFont(size: 11)
-                    .foregroundColor(TerminalColors.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                SettingsProblemText(text: message)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -192,7 +192,7 @@ extension T3RemoteService.Status {
         case .connecting: (String(localized: "Connecting"), TerminalColors.amber)
         case .connected: (PanelUsageBadgeState.connected.text, PanelUsageBadgeState.connected.color)
         case .unreachable: (String(localized: "Offline"), TerminalColors.amber)
-        case .signInEnded: (String(localized: "Pair Again"), TerminalColors.red)
+        case .signInEnded, .pairingUnreadable: (String(localized: "Pair Again"), TerminalColors.red)
         }
     }
 }

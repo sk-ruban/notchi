@@ -233,7 +233,7 @@ struct AppSettings {
     }
 
     static func apiKey(for provider: EmotionAnalysisProvider) -> String? {
-        EmotionAnalysisCredentials.shared.apiKey(for: provider, allowInteraction: true)
+        EmotionAnalysisCredentials.shared.apiKey(for: provider)
     }
 
     @discardableResult

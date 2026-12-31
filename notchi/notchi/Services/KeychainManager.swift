@@ -2,6 +2,14 @@ import CryptoKit
 import Foundation
 import Security
 
+/// Why a saved item can't be read. Reading one that was never saved isn't an error.
+nonisolated enum KeychainReadError: Error, Equatable {
+    /// It can be read again once the user unlocks the keychain.
+    case locked
+    /// An app macOS doesn't take for this one saved it, like an Xcode build for a release. Only saving it again helps.
+    case notAllowed
+}
+
 struct ClaudeOAuthCredentials: Equatable {
     let accessToken: String
     let expiresAt: Date?
@@ -13,14 +21,21 @@ struct ClaudeOAuthCredentials: Equatable {
 nonisolated enum KeychainManager {
     private static let claudeCodeService = "Claude Code-credentials"
     private static let configDirHashLength = 8
-    private static let notchiService = "com.ruban.notchi"
+    // Neither can read what the other saved, because macOS takes an Xcode build and a release for different apps.
+    #if DEBUG
+    static let notchiService = "com.ruban.notchi.debug"
+    #else
+    static let notchiService = "com.ruban.notchi"
+    #endif
     private static let anthropicApiKeyAccount = "anthropicApiKey"
     private static let openAIApiKeyAccount = "openAIApiKey"
-    private static let devinCloudTokenAccount = "devinCloudToken"
+    static let devinCloudTokenAccount = "devinCloudToken"
     private static let t3RemotePairingAccount = "t3RemotePairing"
     private static let recentCredentialCacheTTL: TimeInterval = 5
+    private static let securityCLIPath = "/usr/bin/security"
     private static let securityCLIBackoffInterval: TimeInterval = 60
     private static let securityCLITimeout: TimeInterval = 2
+    static let lockedKeychainCheckInterval: Duration = .seconds(30)
     private static let credentialReadLock = NSLock()
     private nonisolated(unsafe) static var recentCredentialCacheEntries: [String: ClaudeCredentialCacheEntry] = [:]
     private nonisolated(unsafe) static var lastSecurityCLIFailureAt: [String: Date] = [:]
@@ -33,8 +48,10 @@ nonisolated enum KeychainManager {
     }
 
     #if DEBUG
+    /// A keychain file to use instead of the login keychain.
+    nonisolated(unsafe) static var keychainPathForTesting: String?
     private nonisolated(unsafe) static var taskSecurityCLIReadOverride: (() -> [String: Any]?)?
-    private nonisolated(unsafe) static var taskSecurityFrameworkReadOverride: ((Bool) -> [String: Any]?)?
+    private nonisolated(unsafe) static var taskSecurityFrameworkReadOverride: (() -> [String: Any]?)?
     private nonisolated(unsafe) static var taskNowOverride: (() -> Date)?
     #endif
 
@@ -50,64 +67,82 @@ nonisolated enum KeychainManager {
 
     /// Leaves caching to the caller, which first checks the login wasn't reloaded during the read.
     static func refreshAccessTokenSilently(service: String = claudeCodeService) -> String? {
-        getOAuthCredentials(service: service, allowInteraction: false)?.accessToken
+        getOAuthCredentials(service: service)?.accessToken
+    }
+
+    // MARK: - Login Keychain
+
+    static var isLocked: Bool {
+        LoginKeychain.calls.isLocked(keychain)
+    }
+
+    /// Returns right away unless the keychain is locked.
+    static func waitUntilUnlocked(checkingEvery interval: Duration = lockedKeychainCheckInterval) async {
+        while isLocked, !Task.isCancelled {
+            try? await Task.sleep(for: interval)
+        }
+    }
+
+    /// Nil for the login keychain.
+    private static var keychainPath: String? {
+        #if DEBUG
+        keychainPathForTesting
+        #else
+        nil
+        #endif
+    }
+
+    private static var keychain: SecKeychain? {
+        keychainPath.flatMap(LoginKeychain.calls.open)
     }
 
     // MARK: - Anthropic API Key
 
-    static func getAnthropicApiKey(allowInteraction: Bool = false) -> String? {
-        readString(
-            service: notchiService,
-            account: anthropicApiKeyAccount,
-            allowInteraction: allowInteraction
-        )
+    static func getAnthropicApiKey() throws(KeychainReadError) -> String? {
+        try readString(account: anthropicApiKeyAccount)
     }
 
     /// Returns whether the Keychain accepted the change.
     @discardableResult
     static func setAnthropicApiKey(_ key: String?) -> Bool {
         if let key, !key.isEmpty {
-            return saveString(key, service: notchiService, account: anthropicApiKeyAccount)
+            return saveString(key, account: anthropicApiKeyAccount)
         }
-        return deleteItem(service: notchiService, account: anthropicApiKeyAccount)
+        return deleteItem(account: anthropicApiKeyAccount)
     }
 
-    static func getOpenAIApiKey(allowInteraction: Bool = false) -> String? {
-        readString(
-            service: notchiService,
-            account: openAIApiKeyAccount,
-            allowInteraction: allowInteraction
-        )
+    static func getOpenAIApiKey() throws(KeychainReadError) -> String? {
+        try readString(account: openAIApiKeyAccount)
     }
 
     /// Returns whether the Keychain accepted the change.
     @discardableResult
     static func setOpenAIApiKey(_ key: String?) -> Bool {
         if let key, !key.isEmpty {
-            return saveString(key, service: notchiService, account: openAIApiKeyAccount)
+            return saveString(key, account: openAIApiKeyAccount)
         }
-        return deleteItem(service: notchiService, account: openAIApiKeyAccount)
+        return deleteItem(account: openAIApiKeyAccount)
     }
 
     // MARK: - Devin Cloud Token
 
-    static func getDevinCloudToken() -> String? {
-        readString(service: notchiService, account: devinCloudTokenAccount, allowInteraction: false)
+    static func getDevinCloudToken() throws(KeychainReadError) -> String? {
+        try readString(account: devinCloudTokenAccount)
     }
 
     /// Returns whether the Keychain accepted the change.
     @discardableResult
     static func setDevinCloudToken(_ token: String?) -> Bool {
         if let token, !token.isEmpty {
-            return saveString(token, service: notchiService, account: devinCloudTokenAccount)
+            return saveString(token, account: devinCloudTokenAccount)
         }
-        return deleteItem(service: notchiService, account: devinCloudTokenAccount)
+        return deleteItem(account: devinCloudTokenAccount)
     }
 
     // MARK: - T3 Code Pairing
 
-    static func getT3RemotePairing() -> T3RemotePairing? {
-        readString(service: notchiService, account: t3RemotePairingAccount, allowInteraction: false)
+    static func getT3RemotePairing() throws(KeychainReadError) -> T3RemotePairing? {
+        try readString(account: t3RemotePairingAccount)
             .flatMap { try? JSONDecoder().decode(T3RemotePairing.self, from: Data($0.utf8)) }
     }
 
@@ -115,17 +150,15 @@ nonisolated enum KeychainManager {
     @discardableResult
     static func setT3RemotePairing(_ pairing: T3RemotePairing?) -> Bool {
         guard let pairing else {
-            return deleteItem(service: notchiService, account: t3RemotePairingAccount)
+            return deleteItem(account: t3RemotePairingAccount)
         }
         guard let data = try? JSONEncoder().encode(pairing) else { return false }
-        return saveString(String(decoding: data, as: UTF8.self), service: notchiService, account: t3RemotePairingAccount)
+        return saveString(String(decoding: data, as: UTF8.self), account: t3RemotePairingAccount)
     }
 
     // MARK: - Cached OAuth Token
 
-    // Kept in memory, not notchi's keychain: writing that item prompts again whenever notchi's code
-    // signature changes (every update or rebuild). A fresh launch re-reads Claude Code's own item
-    // through /usr/bin/security, which doesn't prompt.
+    // Kept in memory, because a fresh launch re-reads Claude Code's own item through /usr/bin/security.
     private static let cachedTokenLock = NSLock()
     private nonisolated(unsafe) static var cachedTokens: [String: String] = [:]
 
@@ -143,18 +176,21 @@ nonisolated enum KeychainManager {
 
     // MARK: - Claude Code Credentials
 
-    static func getOAuthCredentials(
-        service: String = claudeCodeService,
-        allowInteraction: Bool
-    ) -> ClaudeOAuthCredentials? {
+    /// Whether Claude Code has a login saved, even one that can't be read right now.
+    static func isClaudeLoginSaved(service: String = claudeCodeService) -> Bool {
+        isSaved(itemQuery(service: service))
+    }
+
+    static func getOAuthCredentials(service: String = claudeCodeService) -> ClaudeOAuthCredentials? {
         let now = currentDate()
         if let cached = recentCredentialCache(for: service, at: now) {
             return cached.credentials
         }
         let generation = credentialReadLock.withLock { credentialReadGenerations[service, default: 0] }
 
-        // Primary: /usr/bin/security CLI (avoids ACL dialog)
-        if shouldAttemptSecurityCLI(service: service, at: now) {
+        // Primary: /usr/bin/security CLI, which Claude Code saves its login with and so may read it.
+        // On a locked keychain, it would put up a password dialog of its own.
+        if !isLocked, shouldAttemptSecurityCLI(service: service, at: now) {
             if let json = readClaudeCodeKeychainViaCLI(service: service),
                let credentials = decodeClaudeOAuthCredentials(from: json) {
                 cacheRecentCredential(credentials, for: service, at: now, generation: generation)
@@ -164,8 +200,8 @@ nonisolated enum KeychainManager {
             recordSecurityCLIFailure(service: service, at: now, generation: generation)
         }
 
-        // Fallback: Security.framework using the caller's interaction policy.
-        guard let json = readClaudeCodeKeychain(service: service, allowInteraction: allowInteraction),
+        // Fallback: Security.framework, which works if the user once allowed notchi to read the login.
+        guard let json = readClaudeCodeKeychain(service: service),
               let credentials = decodeClaudeOAuthCredentials(from: json) else {
             return nil
         }
@@ -181,7 +217,7 @@ nonisolated enum KeychainManager {
         #endif
 
         let data = runProcessWithTimeout(
-            executablePath: "/usr/bin/security",
+            executablePath: securityCLIPath,
             arguments: ["find-generic-password", "-s", service, "-w"],
             commandTimeout: securityCLITimeout
         )
@@ -192,23 +228,19 @@ nonisolated enum KeychainManager {
         return json
     }
 
-    private static func readClaudeCodeKeychain(service: String, allowInteraction: Bool) -> [String: Any]? {
+    private static func readClaudeCodeKeychain(service: String) -> [String: Any]? {
         #if DEBUG
         if let override = taskSecurityFrameworkReadOverride {
-            return override(allowInteraction)
+            return override()
         }
         #endif
 
-        var query: [String: Any] = [
+        let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
-
-        if !allowInteraction {
-            query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUISkip
-        }
 
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
@@ -311,7 +343,7 @@ nonisolated enum KeychainManager {
         taskSecurityCLIReadOverride = override
     }
 
-    static func _setSecurityFrameworkReadOverrideForTesting(_ override: ((Bool) -> [String: Any]?)?) {
+    static func _setSecurityFrameworkReadOverrideForTesting(_ override: (() -> [String: Any]?)?) {
         taskSecurityFrameworkReadOverride = override
     }
 
@@ -395,61 +427,60 @@ nonisolated enum KeychainManager {
 
     // MARK: - Generic Keychain Helpers
 
-    // Even own-service keychain items can trigger a Security dialog when the app's
-    // code signature changes between Xcode rebuilds, invalidating prior "Always Allow".
-    private static func readString(service: String, account: String, allowInteraction: Bool) -> String? {
+    private static func itemQuery(service: String = notchiService, account: String? = nil) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
+            kSecAttrService as String: service
         ]
-
-        if !allowInteraction {
-            query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUISkip
+        query[kSecAttrAccount as String] = account
+        if let keychain {
+            query[kSecMatchSearchList as String] = [keychain]
+            query[kSecUseKeychain as String] = keychain
         }
-
-        var result: AnyObject?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-
-        guard status == errSecSuccess,
-              let data = result as? Data,
-              let string = String(data: data, encoding: .utf8) else {
-            return nil
-        }
-
-        return string
+        return query
     }
 
-    private static func saveString(_ value: String, service: String, account: String) -> Bool {
+    /// Finding an item needs no permission, only reading it does.
+    private static func isSaved(_ query: [String: Any]) -> Bool {
+        SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    private static func readString(account: String) throws(KeychainReadError) -> String? {
+        guard !isLocked else { throw .locked }
+        var query = itemQuery(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+
+        var result: AnyObject?
+        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess {
+            return (result as? Data).flatMap { String(data: $0, encoding: .utf8) }
+        }
+        guard isSaved(itemQuery(account: account)) else { return nil }
+        throw .notAllowed
+    }
+
+    /// Replaces the item. Updating it would keep letting in only the app that saved it first.
+    private static func saveString(_ value: String, account: String) -> Bool {
         #if DEBUG
         keychainWritesForTesting += 1
         #endif
-        let data = Data(value.utf8)
-
-        // Try to update existing item first
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        let update: [String: Any] = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        guard status == errSecItemNotFound else { return status == errSecSuccess }
-
-        var addQuery = query
-        addQuery[kSecValueData as String] = data
-        return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+        guard deleteItem(account: account) else { return false }
+        var item = itemQuery(account: account)
+        item[kSecValueData as String] = Data(value.utf8)
+        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 
-    private static func deleteItem(service: String, account: String) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        let status = SecItemDelete(query as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
+    /// Returns whether nothing is saved any more.
+    private static func deleteItem(account: String) -> Bool {
+        guard !isLocked else { return false }
+        // Refused when an app with another file name saved the item. Apple's own tool may delete it.
+        if SecItemDelete(itemQuery(account: account) as CFDictionary) == errSecInvalidOwnerEdit {
+            _ = runProcessWithTimeout(
+                executablePath: securityCLIPath,
+                arguments: ["delete-generic-password", "-s", notchiService, "-a", account] + [keychainPath].compactMap { $0 },
+                commandTimeout: securityCLITimeout
+            )
+        }
+        return !isSaved(itemQuery(account: account))
     }
 }

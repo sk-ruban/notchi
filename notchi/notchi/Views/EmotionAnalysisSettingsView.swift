@@ -68,6 +68,9 @@ struct EmotionAnalysisSettingsView: View {
                 providerSection
                 modelSection
                 apiKeySection
+                if !hasApiKey, EmotionAnalysisCredentials.shared.isKeyUnreadable(for: provider) {
+                    SettingsProblemText(text: String(localized: "Notchi can't read the saved key. Paste it again to fix it."))
+                }
                 baseURLSection
                 testSection
                 setupSection

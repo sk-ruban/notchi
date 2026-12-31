@@ -72,13 +72,13 @@ final class KeychainManagerTests: XCTestCase {
             cliCalls += 1
             return json
         }
-        KeychainManager._setSecurityFrameworkReadOverrideForTesting { _ in
+        KeychainManager._setSecurityFrameworkReadOverrideForTesting {
             XCTFail("Security.framework fallback should not run when CLI succeeds")
             return nil
         }
 
-        let first = try XCTUnwrap(KeychainManager.getOAuthCredentials(allowInteraction: false))
-        let second = try XCTUnwrap(KeychainManager.getOAuthCredentials(allowInteraction: false))
+        let first = try XCTUnwrap(KeychainManager.getOAuthCredentials())
+        let second = try XCTUnwrap(KeychainManager.getOAuthCredentials())
 
         XCTAssertEqual(first.accessToken, "cli-token")
         XCTAssertEqual(second.accessToken, "cli-token")
@@ -95,20 +95,19 @@ final class KeychainManagerTests: XCTestCase {
             cliCalls += 1
             return nil
         }
-        KeychainManager._setSecurityFrameworkReadOverrideForTesting { allowInteraction in
+        KeychainManager._setSecurityFrameworkReadOverrideForTesting {
             frameworkCalls += 1
-            XCTAssertFalse(allowInteraction)
             return nil
         }
 
-        XCTAssertNil(KeychainManager.getOAuthCredentials(allowInteraction: false))
-        XCTAssertNil(KeychainManager.getOAuthCredentials(allowInteraction: false))
+        XCTAssertNil(KeychainManager.getOAuthCredentials())
+        XCTAssertNil(KeychainManager.getOAuthCredentials())
         XCTAssertEqual(cliCalls, 1)
         XCTAssertEqual(frameworkCalls, 2)
 
         now.addTimeInterval(61)
 
-        XCTAssertNil(KeychainManager.getOAuthCredentials(allowInteraction: false))
+        XCTAssertNil(KeychainManager.getOAuthCredentials())
         XCTAssertEqual(cliCalls, 2)
         XCTAssertEqual(frameworkCalls, 3)
     }
@@ -117,12 +116,12 @@ final class KeychainManagerTests: XCTestCase {
 
     func testForgettingCredentialReadsSkipsTheRecentlyReadCredentials() {
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "old-login-token"]] }
-        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        _ = KeychainManager.getOAuthCredentials()
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "new-login-token"]] }
 
         KeychainManager.forgetCredentialReads()
 
-        XCTAssertEqual(KeychainManager.getOAuthCredentials(allowInteraction: false)?.accessToken, "new-login-token")
+        XCTAssertEqual(KeychainManager.getOAuthCredentials()?.accessToken, "new-login-token")
     }
 
     // e.g. a read that failed while logged out, moments before logging into another account.
@@ -130,42 +129,20 @@ final class KeychainManagerTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_000)
         KeychainManager._setNowOverrideForTesting { now }
         KeychainManager._setSecurityCLIReadOverrideForTesting { nil }
-        KeychainManager._setSecurityFrameworkReadOverrideForTesting { _ in nil }
-        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        KeychainManager._setSecurityFrameworkReadOverrideForTesting { nil }
+        _ = KeychainManager.getOAuthCredentials()
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "new-login-token"]] }
 
         KeychainManager.forgetCredentialReads()
 
-        XCTAssertEqual(KeychainManager.getOAuthCredentials(allowInteraction: false)?.accessToken, "new-login-token")
+        XCTAssertEqual(KeychainManager.getOAuthCredentials()?.accessToken, "new-login-token")
     }
 
-    func testGetOAuthCredentialsPassesInteractionPolicyToSecurityFrameworkFallback() throws {
-        var seenAllowInteraction: [Bool] = []
+    func testGetOAuthCredentialsFallsBackToSecurityFrameworkWhenTheCLIFails() {
+        KeychainManager._setSecurityCLIReadOverrideForTesting { nil }
+        KeychainManager._setSecurityFrameworkReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "framework-token"]] }
 
-        KeychainManager._setSecurityCLIReadOverrideForTesting {
-            nil
-        }
-        KeychainManager._setSecurityFrameworkReadOverrideForTesting { allowInteraction in
-            seenAllowInteraction.append(allowInteraction)
-            return self.makeCredentialJSON(accessToken: allowInteraction ? "interactive" : "silent")
-        }
-
-        let interactive = try XCTUnwrap(KeychainManager.getOAuthCredentials(allowInteraction: true))
-
-        KeychainManager._resetCredentialResolutionStateForTesting()
-        KeychainManager._setSecurityCLIReadOverrideForTesting {
-            nil
-        }
-        KeychainManager._setSecurityFrameworkReadOverrideForTesting { allowInteraction in
-            seenAllowInteraction.append(allowInteraction)
-            return self.makeCredentialJSON(accessToken: allowInteraction ? "interactive" : "silent")
-        }
-
-        let silent = try XCTUnwrap(KeychainManager.getOAuthCredentials(allowInteraction: false))
-
-        XCTAssertEqual(interactive.accessToken, "interactive")
-        XCTAssertEqual(silent.accessToken, "silent")
-        XCTAssertEqual(seenAllowInteraction, [true, false])
+        XCTAssertEqual(KeychainManager.getOAuthCredentials()?.accessToken, "framework-token")
     }
 
     // MARK: - Live usage dependencies
@@ -204,24 +181,24 @@ final class KeychainManagerTests: XCTestCase {
             KeychainManager.forgetCredentialReads()
             return ["claudeAiOauth": ["accessToken": "old-login-token"]]
         }
-        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        _ = KeychainManager.getOAuthCredentials()
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "new-login-token"]] }
 
-        XCTAssertEqual(KeychainManager.getOAuthCredentials(allowInteraction: false)?.accessToken, "new-login-token")
+        XCTAssertEqual(KeychainManager.getOAuthCredentials()?.accessToken, "new-login-token")
     }
 
     func testCLIFailureFinishingAfterForgettingCredentialReadsStartsNoBackoff() {
         let now = Date(timeIntervalSince1970: 1_000)
         KeychainManager._setNowOverrideForTesting { now }
-        KeychainManager._setSecurityFrameworkReadOverrideForTesting { _ in nil }
+        KeychainManager._setSecurityFrameworkReadOverrideForTesting { nil }
         KeychainManager._setSecurityCLIReadOverrideForTesting {
             KeychainManager.forgetCredentialReads()
             return nil
         }
-        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        _ = KeychainManager.getOAuthCredentials()
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "new-login-token"]] }
 
-        XCTAssertEqual(KeychainManager.getOAuthCredentials(allowInteraction: false)?.accessToken, "new-login-token")
+        XCTAssertEqual(KeychainManager.getOAuthCredentials()?.accessToken, "new-login-token")
     }
 
     // The old read succeeds only after a read made since the reload has failed and backed off.
@@ -229,21 +206,21 @@ final class KeychainManagerTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_000)
         let recorder = CLIReadRecorder()
         KeychainManager._setNowOverrideForTesting { now }
-        KeychainManager._setSecurityFrameworkReadOverrideForTesting { _ in nil }
+        KeychainManager._setSecurityFrameworkReadOverrideForTesting { nil }
         KeychainManager._setSecurityCLIReadOverrideForTesting {
             guard !recorder.didStartOldRead else { return nil }
             recorder.didStartOldRead = true
             KeychainManager.forgetCredentialReads()
-            _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+            _ = KeychainManager.getOAuthCredentials()
             return ["claudeAiOauth": ["accessToken": "old-login-token"]]
         }
-        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        _ = KeychainManager.getOAuthCredentials()
         KeychainManager._setSecurityCLIReadOverrideForTesting {
             recorder.readsAfterBackoff += 1
             return nil
         }
 
-        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        _ = KeychainManager.getOAuthCredentials()
 
         XCTAssertEqual(recorder.readsAfterBackoff, 0)
     }
@@ -306,7 +283,7 @@ final class KeychainManagerTests: XCTestCase {
         XCTAssertNil(KeychainManager.getCachedOAuthToken())
     }
 
-    // Writing notchi's own keychain item prompts whenever notchi's code signature changes.
+    // It's Claude Code's token, which a fresh launch reads again.
     func testCachingTheOAuthTokenLeavesTheKeychainAlone() {
         KeychainManager.clearCachedOAuthToken()
 
@@ -355,10 +332,10 @@ final class KeychainManagerTests: XCTestCase {
             cliReads += 1
             return cliReads == 1 ? nil : ["claudeAiOauth": ["accessToken": "work-token"]]
         }
-        KeychainManager._setSecurityFrameworkReadOverrideForTesting { _ in nil }
-        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        KeychainManager._setSecurityFrameworkReadOverrideForTesting { nil }
+        _ = KeychainManager.getOAuthCredentials()
 
-        let work = KeychainManager.getOAuthCredentials(service: Self.workAccountService, allowInteraction: false)
+        let work = KeychainManager.getOAuthCredentials(service: Self.workAccountService)
 
         XCTAssertEqual(work?.accessToken, "work-token")
     }
@@ -373,35 +350,35 @@ final class KeychainManagerTests: XCTestCase {
     func testForgettingOneAccountsCredentialReadsKeepsAnotherAccounts() {
         let work = ClaudeUsageAccount(credentialsService: Self.workAccountService, storageSuffix: "18cc900a")
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "old-login-token"]] }
-        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
-        _ = KeychainManager.getOAuthCredentials(service: Self.workAccountService, allowInteraction: false)
+        _ = KeychainManager.getOAuthCredentials()
+        _ = KeychainManager.getOAuthCredentials(service: Self.workAccountService)
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "new-login-token"]] }
 
         ClaudeUsageServiceDependencies.live(for: work).forgetCredentialReads()
 
-        XCTAssertEqual(KeychainManager.getOAuthCredentials(allowInteraction: false)?.accessToken, "old-login-token")
+        XCTAssertEqual(KeychainManager.getOAuthCredentials()?.accessToken, "old-login-token")
     }
 
     func testForgettingAnAccountsCredentialReadsReadsThatAccountsLoginAgain() {
         let work = ClaudeUsageAccount(credentialsService: Self.workAccountService, storageSuffix: "18cc900a")
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "old-login-token"]] }
-        _ = KeychainManager.getOAuthCredentials(service: Self.workAccountService, allowInteraction: false)
+        _ = KeychainManager.getOAuthCredentials(service: Self.workAccountService)
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "new-login-token"]] }
 
         ClaudeUsageServiceDependencies.live(for: work).forgetCredentialReads()
 
         XCTAssertEqual(
-            KeychainManager.getOAuthCredentials(service: Self.workAccountService, allowInteraction: false)?.accessToken,
+            KeychainManager.getOAuthCredentials(service: Self.workAccountService)?.accessToken,
             "new-login-token"
         )
     }
 
     func testRecentCredentialsAreKeptPerAccount() throws {
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "default-token"]] }
-        _ = KeychainManager.getOAuthCredentials(allowInteraction: false)
+        _ = KeychainManager.getOAuthCredentials()
         KeychainManager._setSecurityCLIReadOverrideForTesting { ["claudeAiOauth": ["accessToken": "work-token"]] }
 
-        let work = KeychainManager.getOAuthCredentials(service: Self.workAccountService, allowInteraction: false)
+        let work = KeychainManager.getOAuthCredentials(service: Self.workAccountService)
 
         XCTAssertEqual(work?.accessToken, "work-token")
     }

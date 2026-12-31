@@ -9,16 +9,10 @@ final class EmotionAnalysisCredentials {
 
     private enum StoredKey: Equatable {
         case value(String)
-        case missing(MissSource, checkedAt: Date)
-    }
-
-    private enum MissSource: Equatable {
         /// The user cleared the key, so it is not read again.
         case cleared
-        /// A locked Keychain misses this too, so an interactive read retries it straight away.
-        case nonInteractiveRead
-        /// A locked Keychain, or a cancelled or denied prompt; retried later rather than prompting again.
-        case interactiveRead
+        /// Without an error, none is saved.
+        case missing(KeychainReadError?, checkedAt: Date)
     }
 
     private struct SettingsFileSignature: Equatable {
@@ -31,22 +25,22 @@ final class EmotionAnalysisCredentials {
     private(set) var revision = 0
     @ObservationIgnored private var storedKeys: [EmotionAnalysisProvider: StoredKey] = [:]
     @ObservationIgnored private var claudeSettings: (signature: SettingsFileSignature, config: ClaudeSettingsConfig?)?
-    @ObservationIgnored private let readKey: (EmotionAnalysisProvider, Bool) -> String?
+    @ObservationIgnored private let readKey: (EmotionAnalysisProvider) throws -> String?
     @ObservationIgnored private let writeKey: (String?, EmotionAnalysisProvider) -> Bool
     @ObservationIgnored private let claudeSettingsURL: () -> URL
     @ObservationIgnored private let loadClaudeSettings: (URL) -> ClaudeSettingsConfig?
     @ObservationIgnored private let now: () -> Date
 
     // A miss can be a locked Keychain, so it is read again after this long.
-    static let unconfirmedMissRetryInterval: TimeInterval = 5 * 60
+    static let missRetryInterval: TimeInterval = 5 * 60
 
     init(
-        readKey: @escaping (EmotionAnalysisProvider, Bool) -> String? = { provider, allowInteraction in
+        readKey: @escaping (EmotionAnalysisProvider) throws -> String? = { provider in
             switch provider {
             case .claude:
-                KeychainManager.getAnthropicApiKey(allowInteraction: allowInteraction)
+                try KeychainManager.getAnthropicApiKey()
             case .openAI:
-                KeychainManager.getOpenAIApiKey(allowInteraction: allowInteraction)
+                try KeychainManager.getOpenAIApiKey()
             }
         },
         writeKey: @escaping (String?, EmotionAnalysisProvider) -> Bool = { key, provider in
@@ -71,24 +65,33 @@ final class EmotionAnalysisCredentials {
     // The isolated-deinit back-deploy shim aborts on macOS 15; this deinit only releases stored properties.
     nonisolated deinit {}
 
-    func apiKey(for provider: EmotionAnalysisProvider, allowInteraction: Bool = false) -> String? {
+    func apiKey(for provider: EmotionAnalysisProvider) -> String? {
         switch storedKeys[provider] {
         case .value(let key):
             return key
-        case .missing(.cleared, _):
+        case .cleared:
             return nil
-        case .missing(let source, let checkedAt)
-            where now().timeIntervalSince(checkedAt) < Self.unconfirmedMissRetryInterval
-                && (source == .interactiveRead || !allowInteraction):
+        case .missing(_, let checkedAt) where now().timeIntervalSince(checkedAt) < Self.missRetryInterval:
             return nil
         case .missing, nil:
             break
         }
 
-        let key = readKey(provider, allowInteraction)
-        let source: MissSource = allowInteraction ? .interactiveRead : .nonInteractiveRead
-        storedKeys[provider] = key.map(StoredKey.value) ?? .missing(source, checkedAt: now())
-        return key
+        do {
+            let key = try readKey(provider)
+            storedKeys[provider] = key.map(StoredKey.value) ?? .missing(nil, checkedAt: now())
+            return key
+        } catch {
+            storedKeys[provider] = .missing(error as? KeychainReadError, checkedAt: now())
+            return nil
+        }
+    }
+
+    /// Whether a key is saved that macOS doesn't let this build read, so only entering it again helps.
+    func isKeyUnreadable(for provider: EmotionAnalysisProvider) -> Bool {
+        _ = apiKey(for: provider)
+        guard case .missing(.notAllowed, _) = storedKeys[provider] else { return false }
+        return true
     }
 
     /// Returns false when the Keychain write failed.
@@ -101,7 +104,7 @@ final class EmotionAnalysisCredentials {
         } else if let key, !key.isEmpty {
             storedKeys[provider] = .value(key)
         } else {
-            storedKeys[provider] = .missing(.cleared, checkedAt: now())
+            storedKeys[provider] = .cleared
         }
         revision += 1
         return didWrite

@@ -245,6 +245,89 @@ extension ClaudeUsageServiceTests {
         XCTAssertTrue(scheduler.intervals.isEmpty)
     }
 
+    // MARK: - A saved login that can't be read yet, as in a locked keychain
+
+    func testStartPollingKeepsUsageOnWhenItsSavedLoginCannotBeRead() async {
+        let service = makeServiceWithUnreadableLogin(isUsageEnabled: true)
+
+        service.startPolling()
+        await settle()
+
+        XCTAssertTrue(usageSettings.isUsageEnabled)
+    }
+
+    func testStartPollingTriesASavedLoginItCannotReadAgainInFiveMinutes() async {
+        let expectedRetryIntervals: [TimeInterval] = [300]
+        let scheduler = PollSchedulerSpy()
+        let service = makeServiceWithUnreadableLogin(isUsageEnabled: true, scheduler: scheduler)
+
+        service.startPolling()
+        await settle()
+
+        XCTAssertEqual(scheduler.intervals, expectedRetryIntervals)
+    }
+
+    // Claude Code can also keep only other sign-ins there, which notchi has no use for.
+    func testStartPollingShowsNoErrorForALoginItCannotReadWhenUsageWasOff() async {
+        let service = makeServiceWithUnreadableLogin(isUsageEnabled: false)
+
+        service.startPolling()
+        await settle()
+
+        XCTAssertNil(service.error)
+    }
+
+    func testConnectingKeepsUsageOnWhenTheSavedLoginCannotBeRead() async {
+        let service = makeServiceWithUnreadableLogin(isUsageEnabled: false)
+
+        service.connectAndStartPolling()
+        await settle()
+
+        XCTAssertTrue(usageSettings.isUsageEnabled)
+    }
+
+    func testConnectingRightAfterAFailedReadShowsTheUsage() async {
+        let expectedPercentage = 42
+        // The keychain isn't asked again for a minute after a failed read, unless that's forgotten.
+        var isFailureForgotten = false
+        let dependencies = makeDependencies(
+            scheduler: PollSchedulerSpy(),
+            resolveUserAgent: { "claude-code/2.1.77" },
+            getOAuthCredentials: { _ in
+                isFailureForgotten ? ClaudeOAuthCredentials(accessToken: "token", expiresAt: nil, scopes: ["user:profile"]) : nil
+            },
+            forgetCredentialReads: { isFailureForgotten = true },
+            fetchUsage: { _ in (self.makeSuccessPayload(utilization: 42), self.makeResponse(statusCode: 200)) }
+        )
+        let service = ClaudeUsageService(dependencies: dependencies)
+
+        service.connectAndStartPolling()
+        await settle()
+
+        XCTAssertEqual(service.currentUsage?.usagePercentage, expectedPercentage)
+    }
+
+    private func makeServiceWithUnreadableLogin(
+        isUsageEnabled: Bool,
+        scheduler: PollSchedulerSpy = PollSchedulerSpy()
+    ) -> ClaudeUsageService {
+        var dependencies = makeDependencies(
+            scheduler: scheduler,
+            resolveUserAgent: { "claude-code/2.1.77" },
+            fetchUsage: { _ in
+                XCTFail("fetchUsage should not run without a login")
+                return (Data(), self.makeResponse(statusCode: 200))
+            }
+        )
+        dependencies.isLoginSaved = { true }
+        usageSettings.isUsageEnabled = isUsageEnabled
+        return ClaudeUsageService(dependencies: dependencies)
+    }
+
+    private func settle() async {
+        for _ in 0..<10 { await Task.yield() }
+    }
+
     func testStartPollingWithoutTokenKeepsReconnectAffordanceWhenUsageIsVisible() async throws {
         let scheduler = PollSchedulerSpy()
         let dependencies = makeDependencies(
