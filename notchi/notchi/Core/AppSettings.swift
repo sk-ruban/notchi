@@ -4,6 +4,7 @@ struct AppSettings {
     static let showSpriteWhenIdleKey = "showSpriteWhenIdle"
     static let hideInFullScreenKey = "hideInFullScreen"
     static let islandBackgroundKey = "islandBackground"
+    static let appIconKey = "appIcon"
     static let showGrassIslandKey = "showGrassIsland"
     static let showGitBranchAndPullRequestKey = "showGitBranchAndPullRequest"
     static let sleepRetirementKey = "sleepRetirement"
@@ -165,6 +166,11 @@ struct AppSettings {
             }
             UserDefaults.standard.set(newValue.rawValue, forKey: islandBackgroundKey)
         }
+    }
+
+    static var appIcon: AppIcon {
+        get { AppIcon.resolve(UserDefaults.standard.string(forKey: appIconKey)) }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: appIconKey) }
     }
 
     static func hideInFullScreen(in defaults: UserDefaults) -> Bool {
